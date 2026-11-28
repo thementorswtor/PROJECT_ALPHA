@@ -1316,6 +1316,9 @@ struct Hosted {
     /// The card copies into or out of it: its host copies are made without
     /// the mip drop ([`host_resource_whole`], [`want_whole`]).
     no_drop: std::sync::atomic::AtomicBool,
+    /// A copy with more levels is due, held back by the upgrades of a frame
+    /// (`crate::budget::upgrade_allowed`): made at a later use ([`hosted`]).
+    upgrade_due: std::sync::atomic::AtomicBool,
     /// When [`slot_evict`] last let its host copy go with its slots
     /// (`crate::host::moment`; 0: not since it came back), and when a copy
     /// made after that came back: not taken so again for [`PROTECT_MS`].
@@ -1475,6 +1478,13 @@ pub(crate) static HELD: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::
 /// one go on showing it until that is done).
 #[cfg(windows)]
 pub(crate) fn want_level(this: This, first: u32) {
+    want_level_as(this, first, true);
+}
+
+/// [`want_level`]; `limited`: under this frame's upgrades
+/// (`crate::budget::upgrade_allowed`), else at once.
+#[cfg(windows)]
+fn want_level_as(this: This, first: u32, limited: bool) {
     use std::sync::atomic::Ordering::Relaxed;
     if this.is_null() || !held_only() {
         return;
@@ -1491,16 +1501,90 @@ pub(crate) fn want_level(this: This, first: u32) {
     // (The mip drop's levels stay out, unless the card copies into or out
     // of the texture: [`host_resource_whole`].)
     let floor = if r.host.no_drop.load(Relaxed) { 0 } else { mip_drop_base(&r.desc) };
-    if host.base == 0 || host.base <= base_level(&r.desc, first).max(floor) {
+    let to = base_level(&r.desc, first).max(floor);
+    if host.base == 0 || host.base <= to {
+        return;
+    }
+    // (`VICTORY_TEXTURE_UPGRADES_PER_FRAME`) Past this frame's upgrades it
+    // waits: the next use after a frame with room makes it ([`hosted`]).
+    if limited && !crate::budget::upgrade_allowed(footprint(&r.desc.levels_from(to)).map_or(0, |f| f.size)) {
+        r.host.wanted.fetch_min(first, Relaxed);
+        r.host.upgrade_due.store(true, Relaxed);
         return;
     }
     r.host.wanted.store(first, Relaxed);
+    replace_copy(this, r, &mut made);
+}
+
+/// Takes `r`'s host copy out (`made`, under its lock) to be made again with
+/// more levels at its next use: [`want_level`], a deferred upgrade.
+#[cfg(windows)]
+fn replace_copy(this: This, r: &Resource, made: &mut Option<Made>) {
+    use std::sync::atomic::Ordering::Relaxed;
     // Under the lock, as in `let_go_idle`.
     crate::texture::unstage(this);
     r.host.grown.store(true, Relaxed);
+    r.host.upgrade_due.store(false, Relaxed);
     HELD[2].fetch_add(1, Relaxed);
     if let Some(old) = made.take() {
         REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((crate::host::moment(), old));
+    }
+}
+
+/// The level a host copy of `r` would start at if made now: the first the
+/// views and [`want_level`] asked for, and no earlier than the mip drop
+/// lets it (as [`hosted`] makes it).
+#[cfg(windows)]
+fn level_due(r: &Resource) -> u32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    let wanted = r.host.wanted.load(Relaxed);
+    let viewed = crate::descriptor::host::first_viewed(r.data() as u64).unwrap_or(u32::MAX);
+    let first = wanted.min(viewed);
+    let base = if first == u32::MAX { 0 } else { base_level(&r.desc, first) };
+    let floor = if r.host.no_drop.load(Relaxed) { 0 } else { mip_drop_base(&r.desc) };
+    base.max(floor)
+}
+
+/// (`VICTORY_TEXTURE_UPGRADES_PER_FRAME`) Once the card has room again
+/// (`crate::budget::Pressure::Room`, a quarter of a gigabyte under its
+/// limit at least), host copies made without their top levels by the mip
+/// drop are marked to be made again whole at their next use, a part of
+/// them a look (2,048 looked at, 128 marked at most), under this frame's
+/// upgrades ([`hosted`]). Once a second, from [`let_go_idle`].
+#[cfg(windows)]
+fn restore_dropped(all: &std::collections::BTreeSet<usize>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    static FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if crate::budget::pressure() != crate::budget::Pressure::Room
+        || crate::budget::budget_room().is_none_or(|room| room < 256 << 20)
+        || crate::budget::DROPPED[0].load(Relaxed) == 0
+    {
+        return;
+    }
+    let from = FROM.load(Relaxed);
+    let (mut looked, mut marked) = (0, 0);
+    let mut last = None;
+    for &at in all.range(from..).take(2048) {
+        looked += 1;
+        last = Some(at);
+        // SAFETY: a texture leaves the table before it is freed, under the
+        // lock the caller holds.
+        let r = unsafe { &*(at as *const Resource) };
+        let made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+        // (The level due is told at the use, under this lock alone:
+        // `level_due` asks the descriptor heaps, which are not asked under
+        // the table of textures.)
+        if made.as_ref().is_some_and(|(host, _)| host.dropped && host.base > mip_drop_base(&r.desc)) {
+            r.host.upgrade_due.store(true, Relaxed);
+            marked += 1;
+            if marked >= 128 {
+                break;
+            }
+        }
+    }
+    FROM.store(if looked < 2048 && marked < 128 { 0 } else { last.map_or(0, |at| at + 1) }, Relaxed);
+    if marked > 0 {
+        crate::budget::UPGRADES[2].fetch_add(marked, Relaxed);
     }
 }
 
@@ -1516,7 +1600,7 @@ pub(crate) fn want_whole(this: This) {
     if r.desc.dimension != BUFFER {
         r.host.no_drop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    want_level(this, 0);
+    want_level_as(this, 0, false);
 }
 
 /// [`host_resource`] for a copy of the card's into or out of `this` by
@@ -1831,6 +1915,21 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         return None;
     }
     let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+    // (`VICTORY_TEXTURE_UPGRADES_PER_FRAME`) A copy with more levels that
+    // a frame's upgrades held back: made now if this frame has room for it,
+    // else this use takes the one there is.
+    if make
+        && r.host.upgrade_due.load(Relaxed)
+        && crate::budget::upgrades_open()
+        && let Some((host, _)) = made.as_ref()
+    {
+        let to = level_due(r);
+        if host.base <= to {
+            r.host.upgrade_due.store(false, Relaxed);
+        } else if crate::budget::upgrade_allowed(footprint(&r.desc.levels_from(to)).map_or(0, |f| f.size)) {
+            replace_copy(this, r, &mut made);
+        }
+    }
     if made.is_none() {
         if !make || r.host.refused.load(Relaxed) {
             return None;
@@ -2535,6 +2634,7 @@ pub(crate) fn let_go_idle() {
     // and the first one.
     let (mut went, mut bytes, mut first) = (0u64, 0u64, None);
     let all = textures();
+    restore_dropped(&all);
     // With a limit, the longest idle first.
     let mut by_age: Vec<(u64, usize)> = Vec::new();
     if most != u64::MAX {
@@ -3450,6 +3550,7 @@ fn hand_out_resource(
             wanted: std::sync::atomic::AtomicU32::new(u32::MAX),
             grown: std::sync::atomic::AtomicBool::new(false),
             no_drop: std::sync::atomic::AtomicBool::new(false),
+            upgrade_due: std::sync::atomic::AtomicBool::new(false),
             slot_evicted: std::sync::atomic::AtomicU64::new(0),
             slot_returned: std::sync::atomic::AtomicU64::new(0),
         },
