@@ -47,6 +47,8 @@ pub struct Inputs<'a> {
     pub hw: &'a Hardware,
     pub choices: &'a Choices,
     pub repo_found: bool,
+    /// A release folder (victory.exe beside the launcher): nothing to build, no repository.
+    pub portable: bool,
     pub exe_present: bool,
     pub exe_path: String,
     pub d3d12_present: bool,
@@ -71,7 +73,11 @@ pub fn run(i: &Inputs) -> Vec<Check> {
         v.push(check(Bad, t!("Pasta do jogo", "Game folder"), tf!("{game} não tem {}.", "{game} has no {}.", crate::paths::GAME_EXE), Fix::PickGame, t!("Escolher pasta", "Choose folder")));
     }
 
-    if !i.repo_found {
+    if i.portable && i.exe_present {
+        v.push(check(Ok, "victory.exe", tf!("{} (incluído na versão)", "{} (included in the release)", i.exe_path), Fix::None, ""));
+    } else if i.portable {
+        v.push(check(Bad, "victory.exe", tf!("Não encontrado: {}. Extraia de novo o .zip da versão inteiro (victory.exe fica ao lado do ProjectAlpha.exe).", "Not found: {}. Extract the release .zip again, all of it (victory.exe sits beside ProjectAlpha.exe).", i.exe_path), Fix::None, ""));
+    } else if !i.repo_found {
         v.push(check(Bad, t!("Repositório", "Repository"), t!("A pasta do repositório (com Cargo.toml e apps\\victory) não foi encontrada.", "The repository folder (with Cargo.toml and apps\\victory) was not found."), Fix::PickRepo, t!("Escolher pasta", "Choose folder")));
     } else if i.exe_present {
         v.push(check(Ok, "victory.exe", i.exe_path.clone(), Fix::None, ""));
@@ -182,7 +188,7 @@ mod tests {
     }
 
     fn inputs<'a>(hw: &'a Hardware, c: &'a Choices) -> Inputs<'a> {
-        Inputs { hw, choices: c, repo_found: true, exe_present: true, exe_path: "x".into(), d3d12_present: true, d3d12_sources: vec![], d3d12_fetch: true, cargo: true, dlss_script: true, streamline_present: true }
+        Inputs { hw, choices: c, repo_found: true, portable: false, exe_present: true, exe_path: "x".into(), d3d12_present: true, d3d12_sources: vec![], d3d12_fetch: true, cargo: true, dlss_script: true, streamline_present: true }
     }
 
     #[test]

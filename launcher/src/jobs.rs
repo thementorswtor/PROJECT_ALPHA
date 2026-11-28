@@ -78,6 +78,25 @@ pub fn victory_commands(exe: &Path) -> Vec<String> {
     crate::hw::capture(exe, &["--help"], std::time::Duration::from_secs(10)).map(|h| commands(&h)).unwrap_or_default()
 }
 
+/// `victory.exe --version`'s first line, asked once per file (its size and time).
+pub fn victory_version(exe: &Path) -> Option<String> {
+    type Seen = Vec<(PathBuf, Option<std::time::SystemTime>, u64, Option<String>)>;
+    static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(Vec::new());
+    let meta = std::fs::metadata(exe).ok()?;
+    let (time, size) = (meta.modified().ok(), meta.len());
+    if let Some((_, _, _, v)) = SEEN.lock().ok()?.iter().find(|(p, t, s, _)| p == exe && *t == time && *s == size) {
+        return v.clone();
+    }
+    let v = crate::hw::capture(exe, &["--version"], std::time::Duration::from_secs(10))
+        .and_then(|o| o.lines().map(|l| crate::exitreason::strip_ansi(l).trim().to_string()).find(|l| !l.is_empty()))
+        .map(|l| l.chars().take(120).collect::<String>());
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.retain(|(p, _, _, _)| p != exe);
+        seen.push((exe.to_path_buf(), time, size, v.clone()));
+    }
+    v
+}
+
 /// Lines of a stream, colour codes removed, without the empty ones.
 fn pump(r: impl Read + Send + 'static, tx: Sender<Event>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {

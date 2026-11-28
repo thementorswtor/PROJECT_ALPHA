@@ -330,17 +330,19 @@ fn pagefile(mem: &win::Memory) -> Pagefile {
 }
 
 /// The paths part, cheap enough to refresh on its own (folders picked, a build finished).
-pub fn paths_info(repo: Option<&Path>, game_dir: &str, streamline_dir: &str) -> Paths {
+pub fn paths_info(install: Option<&paths::Install>, game_dir: &str, streamline_dir: &str) -> Paths {
+    let repo = install.and_then(|i| i.repo());
     let sl_conf = if streamline_dir.trim().is_empty() { paths::default_streamline(repo).display().to_string() } else { streamline_dir.trim().to_string() };
     let sl_found = paths::find_streamline(&sl_conf, repo);
-    let rel = repo.map(|r| paths::victory_exe(r, "release"));
+    let rel = install.map(|i| i.victory_exe("release"));
+    // a release folder has one victory.exe (release)
     let diag = repo.map(|r| paths::victory_exe(r, "diag"));
-    let menu = repo.map(paths::menu_file);
+    let menu = install.map(|i| i.menu_file());
     let s = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
     let present = |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| p.is_file());
     Paths {
-        repo: repo.map(|r| r.display().to_string()).unwrap_or_default(),
-        repo_found: repo.is_some(),
+        repo: install.map(|i| i.dir().display().to_string()).unwrap_or_default(),
+        repo_found: install.is_some(),
         game_dir: game_dir.to_string(),
         game_valid: paths::valid_game(Path::new(game_dir)),
         streamline_configured: sl_conf,
@@ -358,7 +360,7 @@ pub fn paths_info(repo: Option<&Path>, game_dir: &str, streamline_dir: &str) -> 
 }
 
 /// Everything the panel shows and the rules read.
-pub fn detect(repo: Option<&Path>, game_dir: &str, streamline_dir: &str) -> Hardware {
+pub fn detect(install: Option<&paths::Install>, game_dir: &str, streamline_dir: &str) -> Hardware {
     let all = gpus();
     let pci: Vec<&GpuEntry> = all.iter().filter(|g| g.pci && g.vendor != "Microsoft").collect();
     fn best<'a>(v: &[&'a GpuEntry]) -> Option<&'a GpuEntry> {
@@ -434,7 +436,7 @@ pub fn detect(repo: Option<&Path>, game_dir: &str, streamline_dir: &str) -> Hard
         bar1_mb: bar1,
         heavy_apps: heavy_apps(),
         victory_running: victory_running(),
-        paths: paths_info(repo, game_dir, streamline_dir),
+        paths: paths_info(install, game_dir, streamline_dir),
     }
 }
 

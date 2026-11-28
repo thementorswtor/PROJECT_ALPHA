@@ -135,6 +135,9 @@ pub struct Config {
     /// The generic pads' stick dead zone (VICTORY_PAD_DEADZONE, 0..0.5).
     #[serde(default = "deadzone")]
     pub pad_deadzone: f32,
+    /// When a release folder last asked GitHub for a new version (unix seconds; once a day).
+    #[serde(default)]
+    pub update_checked_at: u64,
     /// Session reports to the project's server: off unless the player turns them on (consent).
     #[serde(default)]
     pub share_sessions: bool,
@@ -194,6 +197,7 @@ impl Default for Config {
             pad_deadzone: deadzone(),
             lang: String::new(),
             share_sessions: false,
+            update_checked_at: 0,
         }
     }
 }

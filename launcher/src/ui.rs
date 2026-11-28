@@ -435,9 +435,19 @@ impl App {
         if section_row(ui, left, "row-game", Icon::Folder, t!("Jogo", "Game"), &game_meta, st, true) {
             self.page = Page::Settings;
         }
-        let exe_meta = self.exe().map(|e| e.display().to_string()).unwrap_or_else(|| t!("Repositório não encontrado", "Repository not found").into());
-        let st = if self.exe_present() { Status { text: t!("Compilado", "Built"), color: Some(SUCCESS) } } else { Status { text: t!("Falta", "Missing"), color: Some(DANGER) } };
-        if section_row(ui, right, "row-exe", Icon::Server, &format!("victory.exe ({})", self.cfg.build), &exe_meta, st, true) {
+        let portable = self.install.as_ref().is_some_and(|i| i.portable());
+        let exe_meta = match (&self.runtime_version, self.exe()) {
+            (Some(v), _) if portable => v.clone(),
+            (_, Some(e)) => e.display().to_string(),
+            _ => t!("victory.exe não encontrado", "victory.exe not found").into(),
+        };
+        let st = match (self.exe_present(), portable) {
+            (true, true) => Status { text: t!("Incluído na versão", "Included in the release"), color: Some(SUCCESS) },
+            (true, false) => Status { text: t!("Compilado", "Built"), color: Some(SUCCESS) },
+            _ => Status { text: t!("Falta", "Missing"), color: Some(DANGER) },
+        };
+        let exe_title = if portable { "victory.exe".to_string() } else { format!("victory.exe ({})", self.cfg.build) };
+        if section_row(ui, right, "row-exe", Icon::Server, &exe_title, &exe_meta, st, true) {
             self.page = Page::Checks;
         }
         let row = take(ui, w, rh);
@@ -591,8 +601,8 @@ impl App {
         if button(ui, Rect::from_min_size(pos2(r.max.x - 226., r.center().y - 18.), vec2(226., 36.)), "pc-restore", t!("Restaurar recomendado", "Restore recommended"), Kind::Secondary, !recommended && self.rec.is_some(), Some(Icon::Refresh)) {
             self.restore_recommended();
         }
-        if let Some(repo) = self.repo.clone() {
-            let (_, from, _, _) = crate::launch::plan(&self.cfg, &repo);
+        if let Some(install) = self.install.clone() {
+            let (_, from, _, _) = crate::launch::plan(&self.cfg, &install);
             if !from.is_empty() {
                 para(ui, w, &tf!("O menu F1 do jogo salvou depois do launcher: no próximo início valem os valores dele para {}. Mudar algo aqui volta a valer o launcher.", "The game's F1 menu saved after the launcher: at the next start its values for {} apply. Changing something here makes the launcher's apply again.", from.join(", ")), 13., WARNING);
             }
@@ -834,6 +844,33 @@ impl App {
         if !game_ok {
             para(ui, w, t!("Escolha a pasta do jogo primeiro (Configurações).", "Choose the game folder first (Settings)."), 13., WARNING);
         }
+        // what victory.exe can fetch itself, from the official sources (asked before downloading)
+        let exe_dir = self.exe().and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+        let need_d3d12 = exe_dir.as_ref().is_some_and(|d| !d.join("D3D12").join("D3D12Core.dll").is_file()) && self.has_command("get-d3d12");
+        let need_dlss = paths::find_streamline(&self.cfg.streamline_dir, self.repo.as_deref()).is_none() && (self.has_command("get-dlss") || self.repo.is_some());
+        if need_d3d12 || need_dlss {
+            let busy = self.job.is_some();
+            let mut fetch = None;
+            glass_card(ui, w, |ui, iw| {
+                ui.spacing_mut().item_spacing.y = 10.;
+                let hr = take(ui, iw, 22.);
+                ui.painter().text(hr.left_center(), Align2::LEFT_CENTER, t!("Arquivos que faltam", "Missing files"), font(15., "semibold"), TEXT);
+                para(ui, iw, t!("O victory.exe baixa estes arquivos das fontes oficiais, só quando você clica (o tamanho e a origem aparecem antes).", "victory.exe downloads these files from their official sources, only when you click (the size and the source show first)."), 12.5, TEXT_MUTED);
+                let mut items: Vec<(&str, Kind, bool, Option<Icon>)> = Vec::new();
+                if need_dlss {
+                    items.push((t!("DLSS · NVIDIA GitHub · ~70 MB", "DLSS · NVIDIA GitHub · ~70 MB"), Kind::Secondary, !busy, Some(Icon::Download)));
+                }
+                if need_d3d12 {
+                    items.push((t!("Direct3D 12 · nuget.org (Microsoft) · ~22 MB", "Direct3D 12 · nuget.org (Microsoft) · ~22 MB"), Kind::Secondary, !busy, Some(Icon::Download)));
+                }
+                if let Some(k) = Self::button_row(ui, iw, "prep-fetch", &items) {
+                    fetch = Some(if need_dlss && k == 0 { Fix::FetchDlss } else { Fix::FetchD3d12 });
+                }
+            });
+            if let Some(f) = fetch {
+                self.fix(&f);
+            }
+        }
         let mut light = self.cfg.prep_light;
         let changed = glass_card(ui, w, |ui, iw| toggle_row(ui, iw, "prep-light", &mut light, t!("Deixar metade da CPU livre (--jobs)", "Leave half of the CPU free (--jobs)"), ""));
         if changed {
@@ -989,8 +1026,11 @@ impl App {
             ui.spacing_mut().item_spacing.y = 12.;
             self.game_folder_block(ui, iw);
             let repo_ok = self.repo.is_some();
-            let note = if repo_ok { t!("Repositório do Project Alpha (victory.exe em target\\release, menu F1 em victory-settings.txt).", "Project Alpha repository (victory.exe in target\\release, F1 menu in victory-settings.txt).").to_string() } else { t!("Repositório não encontrado: escolha a pasta com Cargo.toml e apps\\victory.", "Repository not found: choose the folder with Cargo.toml and apps\\victory.").to_string() };
-            self.folder_row(ui, iw, Pick::Repo, t!("Repositório", "Repository"), repo_ok, &note);
+            let portable_dir = self.install.as_ref().filter(|i| i.portable()).map(|i| i.dir().display().to_string());
+            let note = if let (false, Some(d)) = (repo_ok, &portable_dir) {
+                tf!("Opcional. Modo portátil: victory.exe em {d} (o da versão). Escolha um repositório só para compilar do código.", "Optional. Portable mode: victory.exe in {d} (the release's). Choose a repository only to build from source.")
+            } else if repo_ok { t!("Repositório do Project Alpha (victory.exe em target\\release, menu F1 em victory-settings.txt).", "Project Alpha repository (victory.exe in target\\release, F1 menu in victory-settings.txt).").to_string() } else { t!("Repositório não encontrado: escolha a pasta com Cargo.toml e apps\\victory.", "Repository not found: choose the folder with Cargo.toml and apps\\victory.").to_string() };
+            self.folder_row(ui, iw, Pick::Repo, t!("Repositório", "Repository"), repo_ok || portable_dir.is_some(), &note);
             let sl = paths::find_streamline(&self.cfg.streamline_dir, self.repo.as_deref());
             let note = match &sl {
                 Some(p) => tf!("Streamline em uso: {}", "Streamline in use: {}", p.display()),
@@ -1055,6 +1095,7 @@ impl App {
             },
             Some(Ok(i)) => match i.commits_ahead {
                 Some(_) => tf!("Em dia com o GitHub (branch {}).", "Up to date with GitHub (branch {}).", i.branch),
+                None if self.repo.is_none() => t!("Em dia: nenhuma versão nova no GitHub.", "Up to date: no new version on GitHub.").to_string(),
                 None => t!("Nenhuma versão nova. (Commits locais não comparados: branch ou commit desconhecido no GitHub.)", "No new version. (Local commits not compared: branch or commit unknown to GitHub.)").to_string(),
             },
         };
@@ -2174,7 +2215,7 @@ impl App {
         glass_card(ui, w, |ui, iw| {
             ui.spacing_mut().item_spacing.y = 12.;
             self.game_folder_block(ui, iw);
-            if self.repo.is_none() {
+            if self.install.is_none() {
                 self.folder_row(ui, iw, Pick::Repo, t!("Repositório", "Repository"), false, t!("Repositório não encontrado: escolha a pasta com Cargo.toml e apps\\victory.", "Repository not found: choose the folder with Cargo.toml and apps\\victory."));
             }
         });

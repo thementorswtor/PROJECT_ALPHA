@@ -71,8 +71,8 @@ fn print(text: &str) {
 /// `--detect`: what the launcher reads and decides, as JSON.
 fn detect_json() -> String {
     let (mut cfg, fresh) = app::initial_config();
-    let repo = paths::find_repo(&cfg.repo_dir);
-    let hw = hw::detect(repo.as_deref(), &cfg.game_dir, &cfg.streamline_dir);
+    let install = paths::find_install(&cfg.repo_dir);
+    let hw = hw::detect(install.as_ref(), &cfg.game_dir, &cfg.streamline_dir);
     let rec = rules::recommend(&hw);
     if fresh {
         // no saved settings: a start would use the recommendation (as --play does)
@@ -81,11 +81,11 @@ fn detect_json() -> String {
         cfg.game_dir = game;
         cfg.saved_at = None;
     }
-    let start = repo.as_deref().map(|r| {
-        let (choices, from_menu, set, source) = launch::plan(&cfg, r);
+    let start = install.as_ref().map(|i| {
+        let (choices, from_menu, set, source) = launch::plan(&cfg, i);
         serde_json::json!({ "choices": choices, "from_menu": from_menu, "switch_source": source, "variables": set.0.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>() })
     });
-    let v = serde_json::json!({ "hardware": hw, "recommendation": rec, "start": start, "launcher": { "version": app::VERSION, "config": paths::config_path(), "config_saved": !fresh } });
+    let v = serde_json::json!({ "hardware": hw, "recommendation": rec, "start": start, "launcher": { "version": app::VERSION, "config": paths::config_path(), "config_saved": !fresh, "install": install.as_ref().map(|i| i.dir().display().to_string()), "portable": install.as_ref().is_some_and(|i| i.portable()), "victory_exe": install.as_ref().map(|i| i.victory_exe(&cfg.build).display().to_string()) } });
     serde_json::to_string_pretty(&v).unwrap_or_default()
 }
 
@@ -95,22 +95,22 @@ fn detect_json() -> String {
 fn play() -> i32 {
     let preload = std::env::var("VICTORY_PRELOAD").is_ok_and(|v| v == "1");
     let (mut cfg, fresh) = app::initial_config();
-    let Some(repo) = paths::find_repo(&cfg.repo_dir) else {
-        let e = "Repositório não encontrado (pasta com Cargo.toml e apps\\victory). Abra o launcher e escolha-o em Configurações.";
+    let Some(install) = paths::find_install(&cfg.repo_dir) else {
+        let e = "victory.exe não encontrado: nem o repositório (pasta com Cargo.toml e apps\\victory) nem victory.exe ao lado do ProjectAlpha.exe.";
         print(e);
         win::message_box("Project Alpha", e, true);
         return 1;
     };
     if fresh {
         print("Sem configuração salva do launcher: detectando o PC e usando a recomendação...");
-        let hw = hw::detect(Some(&repo), &cfg.game_dir, &cfg.streamline_dir);
+        let hw = hw::detect(Some(&install), &cfg.game_dir, &cfg.streamline_dir);
         let rec = rules::recommend(&hw);
         let game = cfg.game_dir.clone();
         cfg = config::Config::from_recommendation(&rec, &hw);
         cfg.game_dir = game;
         cfg.saved_at = None;
     }
-    match launch::start(&cfg, &repo, preload) {
+    match launch::start(&cfg, &install, preload) {
         Ok(s) => {
             let mut line = format!("Jogo iniciado (pid {}): {}", s.pid, launch::describe(&s.choices, &s.framegen));
             if !s.from_menu.is_empty() {
@@ -172,11 +172,11 @@ fn main() {
         if cfg.install_id.is_empty() {
             cfg.install_id = "00000000-0000-4000-8000-000000000000".into();
         }
-        let repo = paths::find_repo(&cfg.repo_dir);
-        let hw = hw::detect(repo.as_deref(), &cfg.game_dir, &cfg.streamline_dir);
+        let install = paths::find_install(&cfg.repo_dir);
+        let hw = hw::detect(install.as_ref(), &cfg.game_dir, &cfg.streamline_dir);
         let mut folders: Vec<(String, &'static str)> = vec![(cfg.game_dir.clone(), "<jogo>")];
-        if let Some(r) = &repo {
-            folders.push((r.display().to_string(), "<repo>"));
+        if let Some(i) = &install {
+            folders.push((i.dir().display().to_string(), "<repo>"));
         }
         let runs: Vec<_> = history::load(&paths::history_path())
             .into_iter()
@@ -197,15 +197,16 @@ fn main() {
         if cfg.install_id.is_empty() {
             cfg.install_id = "00000000-0000-4000-8000-000000000000".into();
         }
-        let repo = paths::find_repo(&cfg.repo_dir);
-        let hw = hw::detect(repo.as_deref(), &cfg.game_dir, &cfg.streamline_dir);
+        let install = paths::find_install(&cfg.repo_dir);
+        let hw = hw::detect(install.as_ref(), &cfg.game_dir, &cfg.streamline_dir);
         let Some(run) = history::load(&paths::history_path()).into_iter().next() else {
             print("Nenhuma sessão no histórico.");
             return;
         };
         let log = if run.log.is_empty() { String::new() } else { std::fs::read_to_string(paths::logs_dir().join(format!("{}.err.log", run.log))).unwrap_or_default() };
         let s = sessions::Scrub::from_env(&cfg.game_dir);
-        let commit = sessions::runtime_commit(&log, repo.as_deref());
+        let version = install.as_ref().and_then(|i| jobs::victory_version(&i.victory_exe(&cfg.build)));
+        let commit = sessions::runtime_commit(&log, install.as_ref().and_then(|i| i.repo()), version.as_deref());
         print(&serde_json::to_string_pretty(&sessions::report(&cfg.install_id, &hw, &cfg, &run, &log, &s, &commit)).unwrap_or_default());
         return;
     }

@@ -150,6 +150,83 @@ pub fn menu_file(repo: &Path) -> PathBuf {
     repo.join("victory-settings.txt")
 }
 
+/// Where victory.exe lives: the repository (built there), or a release folder with victory.exe
+/// beside this program (portable mode: no sources, no Rust).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Install {
+    Repo(PathBuf),
+    Portable(PathBuf),
+}
+
+impl Install {
+    pub fn dir(&self) -> &Path {
+        match self {
+            Install::Repo(d) | Install::Portable(d) => d,
+        }
+    }
+
+    pub fn repo(&self) -> Option<&Path> {
+        match self {
+            Install::Repo(d) => Some(d),
+            Install::Portable(_) => None,
+        }
+    }
+
+    pub fn portable(&self) -> bool {
+        matches!(self, Install::Portable(_))
+    }
+
+    /// The repository's `target\<build>\victory.exe`, or the release folder's victory.exe
+    /// (`bin\victory.exe` accepted too).
+    pub fn victory_exe(&self, build: &str) -> PathBuf {
+        match self {
+            Install::Repo(r) => victory_exe(r, build),
+            Install::Portable(d) => portable_exe(d),
+        }
+    }
+
+    /// The F1 menu's file: the repository's, or beside victory.exe when that folder can be
+    /// written (else %LOCALAPPDATA%\victory, e.g. under Program Files).
+    pub fn menu_file(&self) -> PathBuf {
+        match self {
+            Install::Repo(r) => menu_file(r),
+            Install::Portable(d) if writable(d) => d.join("victory-settings.txt"),
+            Install::Portable(_) => victory_home().join("victory-settings.txt"),
+        }
+    }
+}
+
+fn portable_exe(dir: &Path) -> PathBuf {
+    let beside = dir.join("victory.exe");
+    let bin = dir.join("bin").join("victory.exe");
+    if !beside.is_file() && bin.is_file() { bin } else { beside }
+}
+
+/// A release folder: this program's folder when victory.exe is beside it (or in `bin\`).
+pub fn portable_dir() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    portable_exe(&dir).is_file().then_some(dir)
+}
+
+/// Whether a file can be made in `dir` (asked once per folder).
+pub fn writable(dir: &Path) -> bool {
+    static SEEN: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, w)) = seen.iter().find(|(d, _)| d == dir) {
+        return *w;
+    }
+    let probe = dir.join(format!(".project-alpha-write-test-{}", std::process::id()));
+    let w = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    seen.push((dir.to_path_buf(), w));
+    w
+}
+
+/// The repository (it takes precedence), else the release folder this program sits in.
+pub fn find_install(configured: &str) -> Option<Install> {
+    find_repo(configured).map(Install::Repo).or_else(|| portable_dir().map(Install::Portable))
+}
+
 /// `<repo>\target\<build>\victory.exe` (build: release or diag).
 pub fn victory_exe(repo: &Path, build: &str) -> PathBuf {
     repo.join("target").join(if build == "diag" { "diag" } else { "release" }).join("victory.exe")
@@ -250,6 +327,25 @@ mod tests {
         let p = d.join("a.json");
         std::fs::write(&p, b"\xEF\xBB\xBF{\"game_dir\": \"D:\\\\G\"}").unwrap();
         assert_eq!(read_json(&p).unwrap()["game_dir"].as_str(), Some("D:\\G"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn portable_install() {
+        let d = std::env::temp_dir().join(format!("pa-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("bin")).unwrap();
+        let p = Install::Portable(d.clone());
+        assert!(p.portable() && p.repo().is_none());
+        assert_eq!(p.victory_exe("release"), d.join("victory.exe"), "beside, when neither is there");
+        std::fs::write(d.join("bin").join("victory.exe"), b"").unwrap();
+        assert_eq!(p.victory_exe("diag"), d.join("bin").join("victory.exe"));
+        std::fs::write(d.join("victory.exe"), b"").unwrap();
+        assert_eq!(p.victory_exe("release"), d.join("victory.exe"), "beside wins");
+        assert_eq!(p.menu_file(), d.join("victory-settings.txt"));
+        let r = Install::Repo("G:\\repo".into());
+        assert_eq!(r.victory_exe("diag"), Path::new("G:\\repo\\target\\diag\\victory.exe"));
+        assert_eq!(r.menu_file(), Path::new("G:\\repo\\victory-settings.txt"));
         let _ = std::fs::remove_dir_all(d);
     }
 

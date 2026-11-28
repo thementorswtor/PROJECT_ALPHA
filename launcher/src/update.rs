@@ -5,7 +5,8 @@ use std::path::Path;
 
 pub const REPO: &str = "thementorswtor/PROJECT_ALPHA";
 pub const REPO_URL: &str = "https://github.com/thementorswtor/PROJECT_ALPHA";
-const AGENT: &str = concat!("ProjectAlpha-launcher/", env!("CARGO_PKG_VERSION"));
+/// A generic name (no version, nothing about the PC).
+const AGENT: &str = "ProjectAlpha-Launcher";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Info {

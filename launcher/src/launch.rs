@@ -24,34 +24,36 @@ pub struct Started {
     pub switch_source: &'static str,
 }
 
-/// The places a start names, for a repository.
-pub fn places(repo: &Path, choices: &Choices) -> Places {
+/// The places a start names, for a repository or a release folder.
+pub fn places(install: &paths::Install, choices: &Choices) -> Places {
+    let repo = install.repo();
     Places {
-        menu_file: paths::menu_file(repo),
+        menu_file: install.menu_file(),
         menu_play: paths::self_exe(),
         menu_args: "--play".into(),
         cache_dir: paths::cache_dir(),
         data_dir: paths::data_dir(),
-        streamline_found: paths::find_streamline(&choices.streamline_dir, Some(repo)),
+        streamline_found: paths::find_streamline(&choices.streamline_dir, repo),
         mnk_bindings: paths::mnk_bindings_path(),
         pad_mappings: Some(paths::pad_mappings_path()).filter(|p| p.is_file()),
     }
 }
 
 /// The choices and environment a start would use now (also shown in the launcher).
-pub fn plan(cfg: &Config, repo: &Path) -> (Choices, Vec<&'static str>, Vars, &'static str) {
-    let (menu, menu_time) = env::read_menu(&paths::menu_file(repo));
+pub fn plan(cfg: &Config, install: &paths::Install) -> (Choices, Vec<&'static str>, Vars, &'static str) {
+    let (menu, menu_time) = env::read_menu(&install.menu_file());
     let (choices, from) = env::resolve(&cfg.choices(), cfg.saved_at, &menu, menu_time);
     let switches = paths::vilauncher_switches();
-    let (set, source) = env::build(&choices, &menu, switches.as_deref(), &places(repo, &choices));
+    let (set, source) = env::build(&choices, &menu, switches.as_deref(), &places(install, &choices));
     (choices, from, set, source)
 }
 
 /// Starts the game detached. `preload`: the F1 menu's PRELOAD SHADERS asked for it
 /// (`VICTORY_PRELOAD=1`, for this start alone).
-pub fn start(cfg: &Config, repo: &Path, preload: bool) -> Result<Started, String> {
-    let (choices, from_menu, mut set, switch_source) = plan(cfg, repo);
-    let exe = paths::victory_exe(repo, &choices.build);
+pub fn start(cfg: &Config, install: &paths::Install, preload: bool) -> Result<Started, String> {
+    let (choices, from_menu, mut set, switch_source) = plan(cfg, install);
+    let exe = install.victory_exe(&choices.build);
+    let repo = install.dir();
     if !exe.is_file() {
         return Err(tf!("victory.exe não encontrado: {}", "victory.exe not found: {}", exe.display()));
     }
@@ -59,7 +61,7 @@ pub fn start(cfg: &Config, repo: &Path, preload: bool) -> Result<Started, String
     if !game_exe.is_file() {
         return Err(tf!("Jogo não encontrado: {}", "Game not found: {}", game_exe.display()));
     }
-    if choices.dlss != "off" && paths::find_streamline(&choices.streamline_dir, Some(repo)).is_none() {
+    if choices.dlss != "off" && paths::find_streamline(&choices.streamline_dir, install.repo()).is_none() {
         return Err(tf!("DLSS ligado, mas a pasta do Streamline não tem sl.interposer.dll: {}", "DLSS on, but the Streamline folder has no sl.interposer.dll: {}", choices.streamline_dir));
     }
     if preload {

@@ -14,6 +14,18 @@ cargo build --release          # -> launcher\target\release\ProjectAlpha.exe
 cargo test
 ```
 
+**Portable mode (the release zip).** Without a repository, the launcher uses its own folder:
+`victory.exe` beside `ProjectAlpha.exe` (or in `bin\`), the F1 menu's `victory-settings.txt` beside
+them (in `%LOCALAPPDATA%\victory\` when the folder cannot be written, e.g. under Program Files). A
+repository, when found, takes precedence. Nothing is built there and no Rust is needed: the
+"victory.exe" card says "Incluído na versão" with `victory.exe --version`; missing pieces are fetched
+by victory.exe itself, on an explicit click with the size and source shown first (`get-dlss`: NVIDIA's
+GitHub, ~70 MB, to `%LOCALAPPDATA%\victory\nvidia-sdk`; `get-d3d12`: nuget.org, ~22 MB, to `D3D12\`
+beside victory.exe, or a message to move the folder when it cannot be written). New versions: GitHub
+Releases of thementorswtor/PROJECT_ALPHA, at most once a day (User-Agent `ProjectAlpha-Launcher`,
+nothing about the PC), shown as a notice that opens the release page; nothing is downloaded or
+replaced. Session reports name the runtime by `victory.exe --version` when its log has no commit.
+
 A standalone crate (its own `[workspace]` and `Cargo.lock`), not a member of the repository's
 workspace. It finds the repository from its own place (it is built in `<repo>\launcher\target\release`),
 from `VICTORY_REPO`, or from the folder picked in Settings.
@@ -69,7 +81,7 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lan
   only for runs this launcher started (or followed from its own F1 restart), never over the
   first-run wizard; a run found already open at start just goes to the history.
 - **Teclado e mouse** (`src/keys.rs`): "Jogar com teclado e mouse" sets `VICTORY_MNK=1` and
-  `VICTORY_MNK_BINDINGS=%LOCALAPPDATA%ictoryindings.ini` (the repository's `bindings.ini`
+  `VICTORY_MNK_BINDINGS=%LOCALAPPDATA%\victory\bindings.ini` (the repository's `bindings.ini`
   written there the first time, as victory.exe does; the F1 menu's MOUSE AND KEYBOARD saved later
   stands in, like the other choices). The page edits that file: each pad control's keys as chips
   (+ captures the next key or mouse button with GetAsyncKeyState, Esc or Cancelar stops), the

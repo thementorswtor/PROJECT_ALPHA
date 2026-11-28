@@ -282,8 +282,9 @@ pub fn clean(text: &str, s: &Scrub, max: usize) -> Option<String> {
 }
 
 /// victory.exe's commit or version as a short id: `commit <id>` in the log's first lines, else
-/// the repository's HEAD (what the exe is built from), else "unknown".
-pub fn runtime_commit(log: &str, repo: Option<&Path>) -> String {
+/// what `victory.exe --version` says (a commit-like token, else the version number), else the
+/// repository's HEAD (what the exe is built from), else "unknown".
+pub fn runtime_commit(log: &str, repo: Option<&Path>, version: Option<&str>) -> String {
     let ok = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || ".+_-".contains(c));
     for l in log.lines().take(200) {
         let l = crate::exitreason::strip_ansi(l);
@@ -295,6 +296,14 @@ pub fn runtime_commit(log: &str, repo: Option<&Path>) -> String {
                     return id;
                 }
             }
+        }
+    }
+    if let Some(v) = version {
+        let tokens: Vec<String> = v.split(|c: char| c.is_whitespace() || "()[],;".contains(c)).map(|t| t.trim_start_matches('v').to_string()).filter(|t| ok(t)).collect();
+        let hexish = |t: &String| t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit());
+        let numeric = |t: &String| t.chars().next().is_some_and(|c| c.is_ascii_digit()) && t.contains('.');
+        if let Some(t) = tokens.iter().find(|t| hexish(t)).or_else(|| tokens.iter().find(|t| numeric(t))) {
+            return t.clone();
         }
     }
     if let Some((_, sha)) = repo.and_then(crate::update::local_head) {
@@ -535,7 +544,7 @@ mod tests {
         assert_eq!(controller(log, false), "generic");
         assert_eq!(controller("nothing", true), "keyboard");
         assert_eq!(controller("nothing", false), "none");
-        assert_eq!(runtime_commit(log, None), "abc1234");
+        assert_eq!(runtime_commit(log, None, None), "abc1234");
         let long: String = (0..5000).map(|i| format!(" WARN line {i} {}\n", "x".repeat(600))).collect();
         let kept = filtered_log(&long, &s);
         assert_eq!(kept.len(), MAX_LINES);
@@ -553,8 +562,10 @@ mod tests {
         assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_utc(1_795_903_021), "2026-11-28T21:57:01Z");
         assert_eq!(frames("a frame=12 b frame=5190 c"), 5190);
-        assert_eq!(runtime_commit("x\nvictory 0.5.7 commit abc1234def\n", None), "abc1234def");
-        assert_eq!(runtime_commit("nothing", None), "unknown");
+        assert_eq!(runtime_commit("x\nvictory 0.5.7 commit abc1234def\n", None, None), "abc1234def");
+        assert_eq!(runtime_commit("nothing", None, None), "unknown");
+        assert_eq!(runtime_commit("nothing", None, Some("victory 0.5.7 (ed5fb2d48fde)")), "ed5fb2d48fde");
+        assert_eq!(runtime_commit("nothing", None, Some("victory v0.5.7")), "0.5.7");
         assert_eq!(clean("\u{1b}[32m INFO\u{1b}[0m a\u{7}b\tc", &ctx(), 500).as_deref(), Some(" INFO ab\tc"));
     }
 
@@ -582,7 +593,7 @@ mod tests {
         let reason = ExitReason { kind: "gpu_command".into(), title: "x".into(), detail: String::new(), line: None, exit_code: Some(0) };
         let run = Run { started: "28/11/2026 18:51".into(), started_unix: 1_795_903_021, seconds: 61, reason, fps: Some(FpsStats { average: 28.2, min: 2.6, max: 30.4, samples: 35 }), setup: String::new(), log: String::new() };
         let log = "\u{1b}[2m2026\u{1b}[0m victory starting, commit 0123abcd\n 2026 WARN host: cache at C:\\Users\\lsilva\\AppData\\Local\\victory\\x.bin\nthe card has 6833 MB in use of a budget of 6947 MB\n ERROR present failed code=0x887A0005 frame=5190 mail lsilva@example.com\n";
-        let v = report(&cfg.install_id, &hw, &cfg, &run, log, &ctx(), &runtime_commit(log, None));
+        let v = report(&cfg.install_id, &hw, &cfg, &run, log, &ctx(), &runtime_commit(log, None, None));
         assert_eq!(v["runtime_commit"], "0123abcd");
         assert_eq!(v["settings"]["overrides"], json!({ "VICTORY_THIN": "0" }));
         assert_eq!(v["session"]["device_removed_code"], "0x887A0005");

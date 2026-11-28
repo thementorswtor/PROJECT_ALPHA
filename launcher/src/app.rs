@@ -75,7 +75,7 @@ pub enum Pick {
 
 pub enum Msg {
     Detected(Box<Hardware>),
-    Commands(PathBuf, Vec<String>),
+    Commands(PathBuf, Vec<String>, Option<String>),
     Update(Result<update::Info, String>),
     Job(jobs::Event),
     Fps(String, Option<FpsStats>),
@@ -175,7 +175,12 @@ pub struct Art {
 pub struct App {
     pub page: Page,
     pub cfg: Config,
+    /// The repository (when there is one: building, its scripts).
     pub repo: Option<PathBuf>,
+    /// Where victory.exe is: the repository, or the release folder this program sits in.
+    pub install: Option<paths::Install>,
+    /// `victory.exe --version`, asked with its commands.
+    pub runtime_version: Option<String>,
     pub hw: Option<Hardware>,
     pub rec: Option<Recommendation>,
     pub detecting: bool,
@@ -291,7 +296,8 @@ impl App {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let (tx, rx) = channel();
         let (cfg, fresh) = initial_config();
-        let repo = paths::find_repo(&cfg.repo_dir);
+        let install = paths::find_install(&cfg.repo_dir);
+        let repo = install.as_ref().and_then(|i| i.repo().map(Path::to_path_buf));
         let ctx = &cc.egui_ctx;
         let splash = image::load_from_memory(SPLASH_PNG).ok();
         let backdrop = splash.as_ref().map(|img| ctx.load_texture("backdrop", crate::theme::glass::backdrop(img), egui::TextureOptions::LINEAR));
@@ -306,6 +312,8 @@ impl App {
             sl_edit: cfg.streamline_dir.clone(),
             cfg,
             repo,
+            install,
+            runtime_version: None,
             hw: None,
             rec: None,
             detecting: false,
@@ -384,7 +392,17 @@ impl App {
         app.detect();
         app.ask_commands();
         if app.cfg.check_updates && app.shot.is_none() {
-            app.check_update();
+            // a release folder asks GitHub at most once a day (a repository at every start, for
+            // its commits)
+            let portable = app.install.as_ref().is_some_and(|i| i.portable());
+            let now = config::now_unix();
+            if !portable || now.saturating_sub(app.cfg.update_checked_at) >= 86_400 {
+                app.check_update();
+                if portable {
+                    app.cfg.update_checked_at = now;
+                    let _ = config::save(&paths::config_path(), &app.cfg);
+                }
+            }
         }
         if let Some(p) = opt("--page").and_then(|p| Page::from_name(&p)) {
             app.page = p;
@@ -436,7 +454,7 @@ impl App {
     }
 
     pub fn exe(&self) -> Option<PathBuf> {
-        self.repo.as_ref().map(|r| paths::victory_exe(r, &self.cfg.build))
+        self.install.as_ref().map(|i| i.victory_exe(&self.cfg.build))
     }
 
     pub fn exe_present(&self) -> bool {
@@ -446,9 +464,9 @@ impl App {
     /// The paths part of the detection and the recommendation, again (a folder changed).
     pub fn refresh_paths(&mut self) {
         self.recheck();
-        let repo = self.repo.clone();
+        let install = self.install.clone();
         if let Some(hw) = &mut self.hw {
-            hw.paths = hw::paths_info(repo.as_deref(), &self.cfg.game_dir, &self.cfg.streamline_dir);
+            hw.paths = hw::paths_info(install.as_ref(), &self.cfg.game_dir, &self.cfg.streamline_dir);
             self.rec = Some(rules::recommend(hw));
         }
         self.ask_commands();
@@ -459,9 +477,9 @@ impl App {
             return;
         }
         self.detecting = true;
-        let (repo, game, sl, tx) = (self.repo.clone(), self.cfg.game_dir.clone(), self.cfg.streamline_dir.clone(), self.tx.clone());
+        let (install, game, sl, tx) = (self.install.clone(), self.cfg.game_dir.clone(), self.cfg.streamline_dir.clone(), self.tx.clone());
         std::thread::spawn(move || {
-            let hw = hw::detect(repo.as_deref(), &game, &sl);
+            let hw = hw::detect(install.as_ref(), &game, &sl);
             let _ = tx.send(Msg::Detected(Box::new(hw)));
         });
     }
@@ -480,7 +498,8 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let c = jobs::victory_commands(&exe);
-            let _ = tx.send(Msg::Commands(exe, c));
+            let v = jobs::victory_version(&exe);
+            let _ = tx.send(Msg::Commands(exe, c, v));
         });
     }
 
@@ -511,12 +530,12 @@ impl App {
                 return (set.clone(), menu.clone());
             }
         }
-        let (set, menu) = match &self.repo {
-            Some(repo) => {
+        let (set, menu) = match &self.install {
+            Some(install) => {
                 let mut cfg = self.cfg.clone();
                 cfg.overrides.clear();
-                let (_, _, set, _) = launch::plan(&cfg, repo);
-                (set, crate::env::read_menu(&paths::menu_file(repo)).0)
+                let (_, _, set, _) = launch::plan(&cfg, install);
+                (set, crate::env::read_menu(&install.menu_file()).0)
             }
             None => Default::default(),
         };
@@ -580,8 +599,8 @@ impl App {
         self.ai_preview_busy = true;
         let (cfg, hist, tx) = (self.cfg.clone(), self.history.clone(), self.tx.clone());
         let mut folders: Vec<(String, &'static str)> = vec![(cfg.game_dir.clone(), "<jogo>")];
-        if let Some(r) = &self.repo {
-            folders.push((r.display().to_string(), "<repo>"));
+        if let Some(i) = &self.install {
+            folders.push((i.dir().display().to_string(), "<repo>"));
         }
         let lang = crate::ai::lang_code(self.portuguese());
         std::thread::spawn(move || {
@@ -684,7 +703,7 @@ impl App {
         let hw = self.hw.as_ref()?;
         let log = if run.log.is_empty() { String::new() } else { std::fs::read_to_string(paths::logs_dir().join(format!("{}.err.log", run.log))).unwrap_or_default() };
         let s = crate::sessions::Scrub::from_env(&self.cfg.game_dir);
-        let commit = crate::sessions::runtime_commit(&log, self.repo.as_deref());
+        let commit = crate::sessions::runtime_commit(&log, self.repo.as_deref(), self.runtime_version.as_deref());
         Some(crate::sessions::report(&self.cfg.install_id, hw, &self.cfg, run, &log, &s, &commit))
     }
 
@@ -991,6 +1010,7 @@ impl App {
                 if paths::is_repo(&dir) {
                     self.cfg.repo_dir = dir.display().to_string();
                     self.repo = Some(dir.clone());
+                    self.install = Some(paths::Install::Repo(dir.clone()));
                     self.set_status(tf!("Repositório: {}", "Repository: {}", dir.display()), Level::Ok);
                 } else {
                     self.set_status(t!("Essa pasta não é o repositório (precisa de Cargo.toml e apps\\victory).", "That folder is not the repository (it needs Cargo.toml and apps\\victory)."), Level::Bad);
@@ -1055,6 +1075,7 @@ impl App {
             hw,
             choices: &choices,
             repo_found: repo.is_some(),
+            portable: self.install.as_ref().is_some_and(|i| i.portable()),
             exe_present: exe.as_ref().is_some_and(|e| e.is_file()),
             exe_path: exe.as_ref().map(|e| e.display().to_string()).unwrap_or_default(),
             d3d12_present: exe_dir.as_ref().is_some_and(|d| d.join("D3D12").join("D3D12Core.dll").is_file()),
@@ -1093,12 +1114,18 @@ impl App {
                 t!("Baixar", "Download"),
                 Action::FetchD3d12,
             ),
-            Fix::FetchDlss => self.confirm(
-                t!("Baixar o DLSS da NVIDIA", "Download NVIDIA's DLSS"),
-                t!("Baixa os arquivos do Streamline/DLSS e da geração de quadros (~70 MB) do GitHub da própria NVIDIA para nvidia-sdk no repositório (o mesmo que Get-NVIDIA-DLSS.cmd faz). São da NVIDIA, sob as licenças da NVIDIA, salvas ao lado deles.", "Downloads the Streamline/DLSS and frame generation files (~70 MB) from NVIDIA's own GitHub into nvidia-sdk in the repository (what Get-NVIDIA-DLSS.cmd does). They are NVIDIA's, under NVIDIA's licences, saved beside them."),
-                t!("Baixar", "Download"),
-                Action::FetchDlss,
-            ),
+            Fix::FetchDlss => {
+                let body = if self.repo.is_some() {
+                    t!("Baixa os arquivos do Streamline/DLSS e da geração de quadros (~70 MB) do GitHub da própria NVIDIA para nvidia-sdk no repositório (o mesmo que Get-NVIDIA-DLSS.cmd faz). São da NVIDIA, sob as licenças da NVIDIA, salvas ao lado deles.", "Downloads the Streamline/DLSS and frame generation files (~70 MB) from NVIDIA's own GitHub into nvidia-sdk in the repository (what Get-NVIDIA-DLSS.cmd does). They are NVIDIA's, under NVIDIA's licences, saved beside them.").to_string()
+                } else {
+                    tf!(
+                        "O próprio victory.exe baixa (victory.exe get-dlss) os arquivos do Streamline/DLSS e da geração de quadros (~70 MB) do GitHub da NVIDIA para {}. São da NVIDIA, sob as licenças da NVIDIA, salvas ao lado deles.",
+                        "victory.exe itself downloads (victory.exe get-dlss) the Streamline/DLSS and frame generation files (~70 MB) from NVIDIA's GitHub into {}. They are NVIDIA's, under NVIDIA's licences, saved beside them.",
+                        paths::victory_home().join("nvidia-sdk").display()
+                    )
+                };
+                self.confirm(t!("Baixar o DLSS da NVIDIA", "Download NVIDIA's DLSS"), &body, t!("Baixar", "Download"), Action::FetchDlss)
+            }
             Fix::OpenGraphicsSettings => paths::open_url("ms-settings:display-advancedgraphics"),
             Fix::OpenPagefileSettings => {
                 let _ = std::process::Command::new("SystemPropertiesPerformance.exe").spawn();
@@ -1190,9 +1217,9 @@ impl App {
                 self.run_job(jobs::Kind::Build, t!("Compilando o victory.exe", "Building victory.exe").into(), cargo, args, repo, Vec::new(), false);
             }
             Action::FetchDlss => {
-                let Some(repo) = self.repo.clone() else { return };
+                let repo = self.repo.clone().or_else(|| self.install.as_ref().map(|i| i.dir().to_path_buf())).unwrap_or_default();
                 let script = repo.join("scripts").join("get-nvidia-sdks.ps1");
-                if script.is_file() {
+                if self.repo.is_some() && script.is_file() {
                     let (ps, args) = jobs::powershell(&script, &[]);
                     self.run_job(jobs::Kind::Dlss, t!("Baixando o DLSS da NVIDIA", "Downloading NVIDIA's DLSS").into(), ps, args, repo, Vec::new(), true);
                 } else if let Some(exe) = self.exe().filter(|e| e.is_file()) {
@@ -1203,6 +1230,10 @@ impl App {
             Action::FetchD3d12 => {
                 let Some(exe) = self.exe() else { return };
                 let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+                if !paths::writable(&dir) {
+                    self.info(t!("Pasta protegida", "Protected folder"), &tf!("A pasta {} não aceita arquivos novos (por exemplo, dentro de Arquivos de Programas). Mova a pasta do Project Alpha para outro lugar (como Documentos ou C:\\Jogos) e tente de novo.", "The folder {} does not accept new files (for example, inside Program Files). Move the Project Alpha folder elsewhere (like Documents or C:\\Games) and try again.", dir.display()));
+                    return;
+                }
                 if self.has_command("get-d3d12") {
                     self.run_job(jobs::Kind::D3d12, t!("Baixando o D3D12 da Microsoft", "Downloading Microsoft's D3D12").into(), exe, vec!["get-d3d12".into()], dir, Vec::new(), true);
                 } else if let Some(repo) = self.repo.clone() {
@@ -1244,12 +1275,13 @@ impl App {
 
     /// victory.exe preload / shaders / warm over the game folder, with the start's environment.
     pub fn start_prep(&mut self, cmd: &str) {
-        let (Some(repo), Some(exe)) = (self.repo.clone(), self.exe().filter(|e| e.is_file())) else { return };
+        let (Some(install), Some(exe)) = (self.install.clone(), self.exe().filter(|e| e.is_file())) else { return };
+        let repo = install.dir().to_path_buf();
         if !hw::victory_running().is_empty() {
             self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.", "Close the game before preparing shaders: both together run out of memory."));
             return;
         }
-        let (choices, _, set, _) = launch::plan(&self.cfg, &repo);
+        let (choices, _, set, _) = launch::plan(&self.cfg, &install);
         let env: Vec<(String, String)> = set.iter().filter(|(k, _)| !k.starts_with("VICTORY_MENU_")).cloned().collect();
         let mut args = vec![cmd.to_string()];
         if cmd != "warm" && !choices.game_dir.is_empty() {
@@ -1339,9 +1371,9 @@ impl App {
     }
 
     fn launch(&mut self, ctx: &egui::Context) {
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(install) = self.install.clone() else { return };
         self.save_choices();
-        match launch::start(&self.cfg, &repo, false) {
+        match launch::start(&self.cfg, &install, false) {
             Ok(s) => {
                 let setup = launch::describe(&s.choices, &s.framegen);
                 let mut note = tf!("Jogo rodando (pid {}): {setup}. Variáveis: {}. Log: {}.", "Game running (pid {}): {setup}. Variables: {}. Log: {}.", s.pid, s.switch_source, s.log.display());
@@ -1512,15 +1544,15 @@ impl App {
         self.report_busy = true;
         self.report_note = t!("Montando o pacote de logs...", "Packing the logs...").into();
         let mut folders: Vec<(String, &'static str)> = vec![(self.cfg.game_dir.clone(), "<jogo>")];
-        if let Some(r) = &self.repo {
-            folders.push((r.display().to_string(), "<repo>"));
+        if let Some(i) = &self.install {
+            folders.push((i.dir().display().to_string(), "<repo>"));
         }
         let hw = self.hw.clone();
         let rec = self.rec.clone();
         // never the API key (even encrypted) nor the install id in a report
         let cfg = Config { api_key: String::new(), install_id: String::new(), ..self.cfg.clone() };
         let hist = self.history.clone();
-        let repo = self.repo.clone();
+        let install = self.install.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let mut entries = Vec::new();
@@ -1529,8 +1561,8 @@ impl App {
             json("recomendacao.json", serde_json::to_value(&rec).unwrap_or_default());
             json("configuracao.json", serde_json::to_value(&cfg).unwrap_or_default());
             json("historico.json", serde_json::to_value(&hist).unwrap_or_default());
-            if let Some(r) = &repo {
-                let (choices, from, set, source) = launch::plan(&cfg, r);
+            if let Some(i) = &install {
+                let (choices, from, set, source) = launch::plan(&cfg, i);
                 json("inicio.json", serde_json::json!({ "choices": choices, "from_menu": from, "switch_source": source, "env": set.0 }));
             }
             json("launcher.json", serde_json::json!({ "version": VERSION, "windows": hw.as_ref().map(|h| h.windows.clone()) }));
@@ -1567,9 +1599,10 @@ impl App {
                     self.recheck();
                     self.ask_commands();
                 }
-                Msg::Commands(exe, c) => {
+                Msg::Commands(exe, c, v) => {
                     if self.commands_for.as_ref() == Some(&exe) {
                         self.commands = c;
+                        self.runtime_version = v;
                     }
                 }
                 Msg::Update(r) => {
