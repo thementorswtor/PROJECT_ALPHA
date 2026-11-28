@@ -281,9 +281,11 @@ impl Detached {
 }
 
 /// A host list that has run and waits to be used again, the bytes of
-/// upload memory it keeps, and when it was put there ([`idle_trim`]).
+/// upload memory it keeps, when it was put there ([`idle_trim`]), and the
+/// submission stamp then (`crate::host::idle_stamp`): it is freed only once
+/// the bury lag after that passed (`crate::host::idle_buried`).
 #[cfg(windows)]
-struct Idle(crate::host::HostList, u64, u64);
+struct Idle(crate::host::HostList, u64, u64, u64);
 
 // SAFETY: D3D12 objects are free-threaded, and an idle list is touched by
 // nobody until it is taken out again.
@@ -343,7 +345,9 @@ fn stale(pushed_at: impl Iterator<Item = u64>, now: u64, max_age: u64) -> usize 
 
 /// An emergency reclaim (`crate::host::maybe_emergency_reclaim`): every idle
 /// host list but the newest `keep` goes, oldest first, and how many went.
-/// They have run and were reset; nothing names them. After
+/// They have run and were reset; nothing names them. Those put aside within
+/// the bury lag stay (`crate::host::idle_buried`): on the synchronous path a
+/// list comes here right as its fence is reached. After
 /// crossducking/RAZDA4A-XEN 7e9c3b9 (`drain_idle`, which keeps none) and
 /// ScarlettPort.
 #[cfg(windows)]
@@ -351,6 +355,7 @@ pub(crate) fn drain_idle(keep: usize) -> usize {
     let gone: Vec<Idle> = {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         let over = idle.0.len().saturating_sub(keep);
+        let over = crate::host::buried_prefix(idle.0.iter().map(|i| i.3), over);
         let gone: Vec<Idle> = idle.0.drain(..over).collect();
         idle.1 -= gone.iter().map(|g| g.1).sum::<u64>();
         gone
@@ -401,6 +406,7 @@ pub(crate) fn let_go_idle() {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         let parked: Vec<u64> = idle.0.iter().map(|i| i.2).collect();
         let n = idle_to_drop(&parked, crate::host::now_ms(), idle_ms, pressured);
+        let n = crate::host::buried_prefix(idle.0.iter().map(|i| i.3), n);
         let gone: Vec<Idle> = idle.0.drain(..n).collect();
         idle.1 -= gone.iter().map(|i| i.1).sum::<u64>();
         gone
@@ -428,13 +434,13 @@ fn fresh_list() -> Option<crate::host::HostList> {
     let idle = {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         let taken = idle.0.pop();
-        if let Some(Idle(_, bytes, _)) = &taken {
+        if let Some(Idle(_, bytes, _, _)) = &taken {
             idle.1 -= bytes;
         }
         taken
     };
     match idle {
-        Some(Idle(list, _, _)) => Some(list),
+        Some(Idle(list, _, _, _)) => Some(list),
         None => crate::host::host().and_then(|h| h.new_list().ok()),
     }
 }
@@ -467,7 +473,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         if idle.0.len() < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
             let now = crate::host::now_ms();
-            idle.0.push(Idle(host, bytes, now));
+            idle.0.push(Idle(host, bytes, now, crate::host::idle_stamp()));
             idle.1 += bytes;
             // With `VICTORY_ALLOCATOR_TRIM=1` (memory stack by skornuta,
             // skornuta/victory-memory-stack 57fb136, GPL-3.0): lists the
@@ -475,6 +481,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
             // allocators. Their submissions have run, as every idle list's.
             if let Some(secs) = idle_trim() {
                 let n = stale(idle.0.iter().map(|i| i.2), now, secs * 1000);
+                let n = crate::host::buried_prefix(idle.0.iter().map(|i| i.3), n);
                 let gone: Vec<Idle> = idle.0.drain(..n).collect();
                 idle.1 -= gone.iter().map(|i| i.1).sum::<u64>();
                 TRIMMED_LISTS.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);

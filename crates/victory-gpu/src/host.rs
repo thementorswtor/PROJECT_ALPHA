@@ -534,6 +534,46 @@ fn bury(finished: u64) {
     drop(done);
 }
 
+/// The stamp of something put aside idle now (a host list, a prelude, a
+/// scratch chunk): the newest submission begun, the last that may have used
+/// it ([`idle_buried`]).
+pub(crate) fn idle_stamp() -> u64 {
+    STARTED.load(Ordering::Acquire)
+}
+
+/// Whether something put aside idle with `stamp` ([`idle_stamp`]) may be
+/// freed: every submission begun by then finished, and [`bury_lag`] more
+/// after it, as [`bury`] drops what [`retire`] kept. Idle things reach their
+/// pools only after the fence of their last submission was reached, but on
+/// the synchronous path (a queue's submission waited for, `execute`) right
+/// then, without the lag the line of flights keeps (`land`); reusing them
+/// then is the driver's rule, freeing them waits as everything else freed
+/// here does.
+pub(crate) fn idle_buried(stamp: u64) -> bool {
+    lag_passed(stamp, FINISHED.load(Ordering::Acquire), bury_lag())
+}
+
+/// How many of the first `most` of `stamps` (oldest first) may be freed now
+/// ([`idle_buried`]): up to the first that may not.
+pub(crate) fn buried_prefix(stamps: impl Iterator<Item = u64>, most: usize) -> usize {
+    let (finished, lag) = (FINISHED.load(Ordering::Acquire), bury_lag());
+    stamps.take(most).take_while(|&s| lag_passed(s, finished, lag)).count()
+}
+
+fn lag_passed(stamp: u64, finished: u64, lag: u64) -> bool {
+    stamp.saturating_add(lag) <= finished
+}
+
+#[cfg(test)]
+#[test]
+fn idle_things_are_freed_only_after_the_bury_lag() {
+    assert!(lag_passed(10, 10, 0));
+    assert!(!lag_passed(10, 9, 0));
+    assert!(!lag_passed(10, 25, 16));
+    assert!(lag_passed(10, 26, 16));
+    assert!(!lag_passed(u64::MAX, u64::MAX - 1, 16));
+}
+
 /// Objects [`retire`] dropped at once (no submission was running) and
 /// kept until a running submission finished, since the start.
 static RETIREMENTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
@@ -1384,8 +1424,9 @@ type Prelude = (ID3D12CommandAllocator, ID3D12GraphicsCommandList);
 /// prelude is used only while its list's submission runs, so a list takes
 /// one then and gives it back at its reset; the lists in the air hold
 /// theirs. `VICTORY_PRELUDE_POOL=0`: each list keeps its own, as before.
-/// (Each with when its allocator was made, for [`allocator_trim`].)
-static PRELUDES: Mutex<Vec<(Prelude, u64)>> = Mutex::new(Vec::new());
+/// (Each with when its allocator was made, for [`allocator_trim`], and when
+/// it was given back, [`idle_stamp`].)
+static PRELUDES: Mutex<Vec<((Prelude, u64), u64)>> = Mutex::new(Vec::new());
 
 impl Drop for HostList {
     fn drop(&mut self) {
@@ -1406,13 +1447,15 @@ fn prelude_pool() -> bool {
 /// Preludes alive (held by a list or kept), for the memory line.
 pub(crate) static PRELUDES_ALIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Every prelude in [`PRELUDES`] but the newest `keep` goes; how many went.
-/// No list holds them: a list gives its prelude back only after its last
-/// submission finished.
+/// Every prelude in [`PRELUDES`] but the newest `keep` goes, oldest first,
+/// once the bury lag after its giving back passed ([`idle_buried`]); how
+/// many went. No list holds them: a list gives its prelude back only after
+/// its last submission finished.
 fn trim_preludes(keep: usize) -> usize {
-    let gone: Vec<(Prelude, u64)> = {
+    let gone: Vec<((Prelude, u64), u64)> = {
         let mut kept = PRELUDES.lock().unwrap_or_else(|e| e.into_inner());
         let over = kept.len().saturating_sub(keep);
+        let over = buried_prefix(kept.iter().map(|k| k.1), over);
         kept.drain(..over).collect()
     };
     let n = gone.len();
@@ -1483,9 +1526,13 @@ const EMERGENCY_KEEP: usize = 16;
 /// (largely locked) memory for: idle host lists past the newest few (their
 /// allocators keep the memory of their largest recording), idle preludes,
 /// spare scratch chunks (upload heaps) and empty staging and texture blocks.
-/// Nothing in flight: idle lists and preludes have run and were reset, spare
-/// chunks belong to no list, and blocks go only once all their pieces rested
-/// back (`crate::pool::shed`).
+/// Nothing in flight: idle lists, preludes and spare chunks reach their
+/// pools only after the fence of their last submission was reached (a
+/// list's reset, `crate::list::recycle`, from the line of flights `land`
+/// keeps [`bury_lag`] behind, or after a submission waited for), and of
+/// those only the ones put aside before the bury lag go ([`idle_buried`]);
+/// a list not yet sent holds its own chunks and prelude, never pooled ones.
+/// Blocks go only once all their pieces rested back (`crate::pool::shed`).
 ///
 /// At most once a second ahead of need and every 100 ms when forced
 /// ([`crate::residency::reclaim_due`]); one thread at a time (a forced one
@@ -2366,10 +2413,12 @@ impl Drop for Counted {
 }
 
 /// A chunk of upload memory for lists' scratch data: the buffer, its
-/// mapping.
+/// mapping, and when a list last gave it back ([`idle_stamp`]; for
+/// [`trim_spare_chunks`]).
 struct Chunk {
     buffer: ID3D12Resource,
     data: usize,
+    given: u64,
 }
 
 // SAFETY: a D3D12 resource (free-threaded) and its persistent mapping,
@@ -2490,6 +2539,7 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
     Some(Chunk {
         buffer,
         data: data as usize,
+        given: 0,
     })
 }
 
@@ -2503,7 +2553,9 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
     let mut freed = Vec::new();
     {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        for (chunk, size) in chunks {
+        let given = idle_stamp();
+        for (mut chunk, size) in chunks {
+            chunk.given = given;
             let back = if scratch_pool() {
                 let limit = if keep_freed() && !crate::residency::limited_host_ram() {
                     SPARE_KEPT
@@ -2556,15 +2608,20 @@ pub(crate) static SPARE_TRIMMED: std::sync::atomic::AtomicU64 = std::sync::atomi
 
 /// Drops spare scratch chunks kept idle when host memory is pressured; how
 /// many went and their bytes.
+/// Only chunks given back before the bury lag ([`idle_buried`]): the newest
+/// may have been given back right as their list's fence was reached.
 fn trim_spare_chunks() -> (u64, u64) {
     let freed: Vec<(Chunk, u64)> = {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
         if spare.kept.is_empty() {
             return (0, 0);
         }
-        spare.bytes = 0;
-        spare.low = 0;
-        std::mem::take(&mut spare.kept)
+        let (freed, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut spare.kept).into_iter().partition(|(chunk, _)| idle_buried(chunk.given));
+        spare.kept = kept;
+        spare.bytes = spare.kept.iter().map(|(_, s)| *s).sum();
+        spare.low = spare.low.min(spare.bytes);
+        freed
     };
     let count = freed.len() as u64;
     let bytes: u64 = freed.iter().map(|(_, s)| *s).sum();
@@ -7218,7 +7275,7 @@ impl HostList {
         };
         let mut kept = PRELUDES.lock().unwrap_or_else(|e| e.into_inner());
         if kept.len() < PRELUDES_KEPT {
-            kept.push(prelude);
+            kept.push((prelude, idle_stamp()));
         } else {
             drop(kept);
             drop(prelude);
@@ -7715,7 +7772,7 @@ impl HostList {
         }
         let mut held = self.prelude.lock().unwrap_or_else(|e| e.into_inner());
         if held.is_none() {
-            let kept = if prelude_pool() { PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).pop() } else { None };
+            let kept = if prelude_pool() { PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).pop().map(|(p, _)| p) } else { None };
             *held = kept.or_else(|| host().and_then(|h| h.make_prelude_patient()).map(|p| (p, now_ms())));
         }
         let Some(((allocator, list), made)) = held.as_mut() else {
