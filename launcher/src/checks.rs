@@ -164,6 +164,9 @@ mod tests {
             residency_off: true,
             mnk: false,
             overrides: Default::default(),
+            pad_generic: true,
+            pad_layout: "ps".into(),
+            pad_deadzone: 0.04,
         }
     }
 

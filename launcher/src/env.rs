@@ -136,6 +136,8 @@ pub struct Places {
     pub streamline_found: Option<PathBuf>,
     /// The mouse and keyboard bindings file (VICTORY_MNK_BINDINGS).
     pub mnk_bindings: PathBuf,
+    /// The generic pads' mapping file, when there is one (VICTORY_PAD_MAPPINGS).
+    pub pad_mappings: Option<PathBuf>,
 }
 
 /// The environment of a start (Get-VnEnvironment). `switches`: VILauncher's, or None for the
@@ -180,6 +182,20 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
         set.set("VICTORY_MNK", "1");
         set.set("VICTORY_MNK_BINDINGS", places.mnk_bindings.display().to_string());
     }
+    // generic pads (WinMM): off, the built-in layout, the dead zone, the wizard's mappings
+    if !c.pad_generic {
+        set.set("VICTORY_PAD_GENERIC", "0");
+    } else {
+        if c.pad_layout != "ps" && !c.pad_layout.is_empty() {
+            set.set("VICTORY_DINPUT_PAD", c.pad_layout.clone());
+        }
+        if (c.pad_deadzone - crate::pad::DEFAULT_DEADZONE).abs() > 1e-4 {
+            set.set("VICTORY_PAD_DEADZONE", format!("{:.2}", c.pad_deadzone.clamp(0., 0.5)));
+        }
+        if let Some(p) = &places.pad_mappings {
+            set.set("VICTORY_PAD_MAPPINGS", p.display().to_string());
+        }
+    }
     set.set("VICTORY_MENU_CONSOLE", c.console.clone());
     set.set("VICTORY_MENU_DLSS", dlss);
     let fg_menu = if set.get("VICTORY_FRAMEGEN") == Some("1") { fg_x.to_string() } else { "0".into() };
@@ -215,6 +231,9 @@ mod tests {
             residency_off: true,
             mnk: false,
             overrides: Default::default(),
+            pad_generic: true,
+            pad_layout: "ps".into(),
+            pad_deadzone: crate::pad::DEFAULT_DEADZONE,
         }
     }
 
@@ -227,6 +246,7 @@ mod tests {
             data_dir: "C:\\data".into(),
             streamline_found: Some("G:\\repo\\nvidia-sdk\\Streamline\\bin\\x64".into()),
             mnk_bindings: "C:\\victory\\bindings.ini".into(),
+            pad_mappings: None,
         }
     }
 
@@ -319,6 +339,24 @@ mod tests {
         assert_eq!(set.get("VICTORY_HDR"), Some(""), "empty: removed at the start");
         assert_eq!(set.get("VICTORY_TEXTURE_MIP_DROP"), Some("3"), "over the rules' choice");
         assert_eq!(set.0.last().map(|(k, _)| k.as_str()), Some("VICTORY_NEW_ONE"));
+    }
+
+    #[test]
+    fn generic_pads() {
+        let (set, _) = build(&choices(), &Vars::default(), None, &places());
+        assert_eq!((set.get("VICTORY_PAD_GENERIC"), set.get("VICTORY_DINPUT_PAD"), set.get("VICTORY_PAD_DEADZONE"), set.get("VICTORY_PAD_MAPPINGS")), (None, None, None, None), "defaults: nothing set");
+        let mut c = choices();
+        c.pad_layout = "xbox".into();
+        c.pad_deadzone = 0.1;
+        let mut p = places();
+        p.pad_mappings = Some("C:\\victory\\gamepad-mappings.txt".into());
+        let (set, _) = build(&c, &Vars::default(), None, &p);
+        assert_eq!(set.get("VICTORY_DINPUT_PAD"), Some("xbox"));
+        assert_eq!(set.get("VICTORY_PAD_DEADZONE"), Some("0.10"));
+        assert_eq!(set.get("VICTORY_PAD_MAPPINGS"), Some("C:\\victory\\gamepad-mappings.txt"));
+        c.pad_generic = false;
+        let (set, _) = build(&c, &Vars::default(), None, &p);
+        assert_eq!((set.get("VICTORY_PAD_GENERIC"), set.get("VICTORY_PAD_MAPPINGS")), (Some("0"), None));
     }
 
     #[test]

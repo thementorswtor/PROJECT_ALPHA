@@ -32,6 +32,7 @@ pub enum Page {
     Keys,
     Advanced,
     Ai,
+    Pad,
     About,
     Wizard,
 }
@@ -50,6 +51,7 @@ impl Page {
             "keys" | "teclado" | "mnk" | "keyboard" => Page::Keys,
             "advanced" | "avancado" | "switches" => Page::Advanced,
             "ai" | "ia" => Page::Ai,
+            "pad" | "controle" | "gamepad" | "controller" => Page::Pad,
             "about" | "sobre" => Page::About,
             "wizard" | "assistente" => Page::Wizard,
             _ => return None,
@@ -91,6 +93,16 @@ pub enum Msg {
     AiPreview(serde_json::Value),
     Ai(Result<crate::ai::Answer, crate::ai::Failure>),
     AiKeyTest(Result<String, crate::ai::Failure>),
+}
+
+/// The Controle page's mapping wizard: the pad, the step, the pad at rest when the step began,
+/// what was recorded, and whether it waits for the pad to go back to rest.
+pub struct PadWizard {
+    pub pad: crate::pad::Pad,
+    pub step: usize,
+    pub rest: Option<crate::pad::Info>,
+    pub got: Vec<(String, crate::pad::Raw)>,
+    pub settle: bool,
 }
 
 /// The AI page's last answer, checked and ready for the player's OK.
@@ -227,6 +239,16 @@ pub struct App {
     pub ai_key_edit: String,
     pub ai_note: (String, Level),
     pub ai_server_edit: String,
+    /// Controle: the pads connected (looked at every second), the one picked, the generic pads
+    /// seen so far (a new one gets a notice), the mappings file, the wizard, a notice.
+    pub pads: Vec<crate::pad::Pad>,
+    pads_at: Option<Instant>,
+    pub pad_sel: usize,
+    pads_seen: Vec<(u16, u16)>,
+    pub pad_maps: Vec<crate::pad::Mapping>,
+    pub pad_wizard: Option<PadWizard>,
+    pub toast: Option<(String, Instant, bool)>,
+    pub pad_note: (String, Level),
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
 }
@@ -331,6 +353,14 @@ impl App {
             ai_key_edit: String::new(),
             ai_note: (String::new(), Level::Ok),
             ai_server_edit: String::new(),
+            pads: Vec::new(),
+            pads_at: None,
+            pad_sel: 0,
+            pads_seen: Vec::new(),
+            pad_maps: crate::pad::parse_file(&std::fs::read_to_string(paths::pad_mappings_path()).unwrap_or_default()),
+            pad_wizard: None,
+            toast: None,
+            pad_note: (String::new(), Level::Ok),
             checks_cache: std::cell::RefCell::new(None),
         };
         if fresh {
@@ -623,6 +653,104 @@ impl App {
         self.ai_result = None;
         self.ai_preview = None;
         self.set_status(format!("{n} mudança(s) da IA aplicada(s)."), Level::Ok);
+    }
+
+    // ------------------------------------------------------------------ controllers
+
+    /// Looks at the connected pads once a second; a generic pad not seen before (and not
+    /// mapped) gets a notice with a way to the wizard.
+    pub fn pads_poll(&mut self) {
+        if self.pads_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        let first = self.pads_at.is_none();
+        self.pads_at = Some(Instant::now());
+        self.pads = crate::pad::scan();
+        for p in self.pads.iter().filter(|p| p.kind == crate::pad::Kind::Generic) {
+            let key = (p.vendor, p.product);
+            if !self.pads_seen.contains(&key) {
+                self.pads_seen.push(key);
+                let mapped = self.pad_maps.iter().any(|m| (m.vendor, m.product) == key);
+                if !first && !mapped {
+                    self.toast = Some((format!("Controle genérico conectado: {}", p.name), Instant::now(), true));
+                }
+            }
+        }
+        if self.pad_sel >= self.pads.len() {
+            self.pad_sel = 0;
+        }
+    }
+
+    pub fn pad_mapped(&self, p: &crate::pad::Pad) -> Option<&crate::pad::Mapping> {
+        self.pad_maps.iter().find(|m| (m.vendor, m.product) == (p.vendor, p.product))
+    }
+
+    /// The live state of a pad for the diagram (its mapping, else the built-in layout).
+    pub fn pad_state(&self, p: &crate::pad::Pad) -> Option<(crate::pad::State, Option<crate::pad::Info>)> {
+        match p.from {
+            crate::pad::Source::XInput(slot) => crate::pad::xinput(slot).map(|s| (s, None)),
+            crate::pad::Source::WinMM(joy) => {
+                let info = crate::pad::info(joy)?;
+                let s = match self.pad_mapped(p) {
+                    Some(m) => crate::pad::by_mapping(m, &info, &p.caps),
+                    None if p.kind == crate::pad::Kind::PlayStation => crate::pad::by_layout(&info, &p.caps, "sony"),
+                    None => crate::pad::by_layout(&info, &p.caps, &self.cfg.pad_layout),
+                };
+                Some((s, Some(info)))
+            }
+        }
+    }
+
+    pub fn wizard_start(&mut self, pad: crate::pad::Pad) {
+        self.pad_note = (String::new(), Level::Ok);
+        self.pad_wizard = Some(PadWizard { pad, step: 0, rest: None, got: Vec::new(), settle: false });
+        self.page = Page::Pad;
+    }
+
+    /// One frame of the wizard: waits for the pad at rest, then for the step's input.
+    pub fn wizard_poll(&mut self, ctx: &egui::Context) {
+        let Some(w) = &mut self.pad_wizard else { return };
+        ctx.request_repaint();
+        let crate::pad::Source::WinMM(joy) = w.pad.from else { return };
+        let Some(now) = crate::pad::info(joy) else { return };
+        if w.step >= crate::pad::STEPS.len() {
+            return;
+        }
+        let quiet = |a: &crate::pad::Info, b: &crate::pad::Info| a.buttons == b.buttons && a.pov == b.pov;
+        match w.rest {
+            None => w.rest = Some(now),
+            Some(rest) if w.settle => {
+                // the pad back where it rested (buttons let go, hat centred, the axis home)
+                let target = crate::pad::STEPS[w.step].0;
+                if quiet(&rest, &now) && crate::pad::detect(target, &rest, &now, &w.pad.caps).is_none() {
+                    w.settle = false;
+                    w.rest = Some(now);
+                }
+            }
+            Some(rest) => {
+                let target = crate::pad::STEPS[w.step].0;
+                if let Some(raw) = crate::pad::detect(target, &rest, &now, &w.pad.caps) {
+                    w.got.retain(|(t, _)| t != target);
+                    w.got.push((target.to_string(), raw));
+                    w.step += 1;
+                    w.settle = true;
+                }
+            }
+        }
+    }
+
+    pub fn wizard_save(&mut self) {
+        let Some(w) = self.pad_wizard.take() else { return };
+        let line = crate::pad::mapping_line(w.pad.vendor, w.pad.product, &w.pad.name, &w.got);
+        let path = paths::pad_mappings_path();
+        match crate::pad::save_mapping(&path, w.pad.vendor, w.pad.product, &line) {
+            Ok(()) => {
+                self.pad_maps = crate::pad::parse_file(&std::fs::read_to_string(&path).unwrap_or_default());
+                self.pad_note = (format!("Mapeamento salvo em {} (vale no próximo início do jogo).", path.display()), Level::Ok);
+                self.recheck();
+            }
+            Err(e) => self.pad_note = (format!("Falha ao salvar: {e}"), Level::Bad),
+        }
     }
 
     // ------------------------------------------------------------------ mouse and keyboard
@@ -1427,6 +1555,10 @@ impl App {
             }
         }
         self.poll_game(ctx);
+        self.pads_poll();
+        if self.pad_wizard.is_some() {
+            self.wizard_poll(ctx);
+        }
         if self.running.is_none() {
             self.refresh_live(false);
         }

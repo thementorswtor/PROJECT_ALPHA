@@ -145,6 +145,7 @@ impl App {
                 Page::Keys => "Teclado e mouse",
                 Page::Advanced => "Avançado",
                 Page::Ai => "Configurar com IA",
+                Page::Pad => "Controle",
                 Page::About => "Sobre",
                 Page::Wizard => "Bem-vindo ao Project Alpha",
             };
@@ -163,10 +164,12 @@ impl App {
                 Page::Keys => scrolled(self, ui, area, "keys", |me, ui, w| me.keys_page(ui, w)),
                 Page::Advanced => scrolled(self, ui, area, "advanced", |me, ui, w| me.advanced_page(ui, w)),
                 Page::Ai => scrolled(self, ui, area, "ai", |me, ui, w| me.ai_page(ui, w)),
+                Page::Pad => scrolled(self, ui, area, "pad", |me, ui, w| me.pad_page(ui, w)),
                 Page::About => scrolled(self, ui, area, "about", |me, ui, w| me.about_page(ui, w)),
                 Page::Wizard => self.wizard_page(ui, area),
             }
             self.status_bar(ui, Rect::from_min_max(pos2(left, r.max.y - OUTER - 36.), pos2(r.max.x - OUTER - 30., r.max.y - OUTER)));
+            self.toast(ui, r);
             self.resize_grips(ui, r);
             ui.painter().rect_stroke(r, 0., Stroke::new(1.0_f32, white(0.10)), egui::StrokeKind::Inside);
         });
@@ -229,6 +232,7 @@ impl App {
             entries.push((Page::Prep, Icon::Download, "Shaders e pipelines", false));
         }
         entries.push((Page::Keys, Icon::Keyboard, "Teclado e mouse", false));
+        entries.push((Page::Pad, Icon::Gamepad, "Controle", false));
         entries.push((Page::Ai, Icon::Sparkle, "Configurar com IA", false));
         entries.push((Page::Saves, Icon::History, "Saves", false));
         entries.push((Page::Logs, Icon::News, "Logs e histórico", false));
@@ -1567,6 +1571,210 @@ impl App {
         ui.put(inner, egui::TextEdit::singleline(value).id_salt(id).password(true).frame(false).margin(egui::Margin::ZERO).desired_width(inner.width()).font(font(14., "regular")).text_color(TEXT));
     }
 
+    // ------------------------------------------------------------------ controllers
+
+    /// A notice in the bottom right for 12 s (a generic pad was connected).
+    fn toast(&mut self, ui: &mut Ui, r: Rect) {
+        let Some((text, at, map)) = self.toast.clone() else { return };
+        let age = at.elapsed().as_secs_f32();
+        if age > 12. {
+            self.toast = None;
+            return;
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
+        let t = ease((age / 0.25).min(1.)) * (1. - ((age - 11.6) / 0.4).clamp(0., 1.));
+        let f = font(13.5, "semibold");
+        let w = (text_width(ui, &text, f.clone()) + if map { 200. } else { 70. }).min(r.width() - 340.);
+        let rect = Rect::from_min_size(pos2(r.max.x - OUTER - 6. - w, r.max.y - OUTER - 64. + 12. * (1. - t)), vec2(w, 54.));
+        let p = ui.painter().clone();
+        glass::paint(&p, rect, 27., &Style { tint: fade(Color32::from_rgb(0x22, 0x14, 0x30), 0.85 * t), ..Style::MODAL.faded(t) });
+        icon(&p, Icon::Gamepad, pos2(rect.min.x + 26., rect.center().y), 18., fade(ACCENT, t));
+        p.text(pos2(rect.min.x + 46., rect.center().y), Align2::LEFT_CENTER, fit(ui, &text, f.clone(), w - if map { 230. } else { 100. }), f, fade(TEXT, t));
+        if map && button(ui, Rect::from_min_size(pos2(rect.max.x - 178., rect.center().y - 17.), vec2(124., 34.)), "toast-map", "Mapear", Kind::Primary, true, Some(Icon::Gamepad)) {
+            if let Some(p) = self.pads.iter().find(|p| p.kind == crate::pad::Kind::Generic && self.pad_mapped(p).is_none()).cloned() {
+                self.wizard_start(p);
+            }
+            self.toast = None;
+        }
+        if icon_button(ui, Rect::from_min_size(pos2(rect.max.x - 44., rect.center().y - 15.), vec2(30., 30.)), "toast-x", Icon::Close, false, "") {
+            self.toast = None;
+        }
+    }
+
+    fn pad_page(&mut self, ui: &mut Ui, w: f32) {
+        let w = w.min(1000.);
+        // options
+        let mut generic = self.cfg.pad_generic;
+        let layout_now = self.cfg.pad_layout.clone();
+        let mut dz = self.cfg.pad_deadzone;
+        let (flip, layout_pick, dz_changed) = glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 12.;
+            let flip = toggle_row(ui, iw, "pad-generic", &mut generic, "Controles genéricos", "Lê controles DirectInput/USB genéricos pelo WinMM, nas posições que o XInput (Xbox) e o leitor de PlayStation deixam livres. Desligado: VICTORY_PAD_GENERIC=0.");
+            hairline(ui, iw);
+            let r = take(ui, iw, 36.);
+            ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, "Botões sem mapeamento", font(14., "semibold"), TEXT);
+            let sel = if layout_now == "xbox" { 1 } else { 0 };
+            let pick = segmented(ui, Rect::from_min_size(pos2(r.max.x - 360f32.min(iw * 0.6), r.min.y), vec2(360f32.min(iw * 0.6), 36.)), "pad-layout", &["Estilo PlayStation", "Estilo Xbox"], Some(sel), generic);
+            para(ui, iw, "Estilo PlayStation: botão 1 = Y, 2 = B, 3 = A, 4 = X (o comum em controles genéricos). Estilo Xbox: 1 = A, 2 = B, 3 = X, 4 = Y. Um controle mapeado no assistente usa o mapeamento.", 12.5, TEXT_MUTED);
+            hairline(ui, iw);
+            let r = take(ui, iw, 24.);
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Zona morta dos analógicos", font(14., "semibold"), TEXT);
+            ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, format!("{:.2}", dz), font(14., "semibold"), ACCENT);
+            let sr = take(ui, iw, 28.);
+            let ch = slider(ui, sr, "pad-dz", &mut dz, 0.0..=0.5, false);
+            para(ui, iw, "Só para controles genéricos (VICTORY_PAD_DEADZONE; padrão 0,04). Aumente se o personagem anda sozinho.", 12.5, TEXT_MUTED);
+            (flip, pick, ch)
+        });
+        if flip {
+            self.cfg.pad_generic = generic;
+            self.save_choices();
+        }
+        if let Some(k) = layout_pick {
+            self.cfg.pad_layout = if k == 1 { "xbox" } else { "ps" }.into();
+            self.save_choices();
+        }
+        if dz_changed {
+            self.cfg.pad_deadzone = (dz * 100.).round() / 100.;
+            self.save_choices();
+        }
+        if !self.pad_note.0.is_empty() {
+            let (t, l) = self.pad_note.clone();
+            para(ui, w, &t, 13., level_color(l));
+        }
+        if self.pad_wizard.is_some() {
+            self.wizard_card(ui, w);
+            return;
+        }
+
+        // the pads
+        heading(ui, w, "Controles conectados");
+        if self.pads.is_empty() {
+            glass_card(ui, w, |ui, iw| para(ui, iw, "Nenhum controle encontrado. Conecte um controle (a lista se atualiza sozinha a cada segundo).", 13.5, TEXT_MUTED));
+            return;
+        }
+        let pads = self.pads.clone();
+        for (k, p) in pads.iter().enumerate() {
+            let (kind, tone) = match p.kind {
+                crate::pad::Kind::Xbox => ("Xbox / XInput", SUCCESS),
+                crate::pad::Kind::PlayStation => ("PlayStation", SUCCESS),
+                crate::pad::Kind::Generic => ("Genérico", WARNING),
+            };
+            let mapped = self.pad_mapped(p).is_some();
+            let meta = match p.kind {
+                crate::pad::Kind::Xbox => "Lido pelo XInput do jogo; não precisa de mapeamento.".to_string(),
+                crate::pad::Kind::PlayStation => format!("{} · lido pelo leitor de PlayStation (HID) do jogo.", p.id()),
+                crate::pad::Kind::Generic => format!("{} · GUID SDL {} · {}", p.id(), crate::pad::sdl_guid(p.vendor, p.product), if mapped { "mapeado no assistente" } else { "sem mapeamento (usa o estilo acima)" }),
+            };
+            let r = take(ui, w, 70.);
+            let id = ui.id().with(("pad", k));
+            let resp = ui.interact(r, id, Sense::click());
+            let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), QUICK);
+            let sel = k == self.pad_sel;
+            let style = if sel { Style::CARD.hovered(1.).rimmed(ACCENT) } else { Style::CARD.hovered(h) };
+            let pnt = ui.painter().clone();
+            glass::paint(&pnt, r, RADIUS_CARD - 2., &style);
+            icon_tile(&pnt, pos2(r.min.x + 36., r.center().y), 40., Icon::Gamepad, TEXT, if sel { 1. } else { h });
+            let chip_w = glass::chip_width(ui, kind, true);
+            glass::chip(&pnt, pos2(r.max.x - 18. - chip_w, r.center().y), kind, Some(tone));
+            let tw = r.width() - 68. - chip_w - 40.;
+            let tf = font(15., "semibold");
+            pnt.text(pos2(r.min.x + 68., r.center().y - 10.), Align2::LEFT_CENTER, fit(ui, &p.name, tf.clone(), tw), tf, TEXT);
+            let mf = font(12.5, "regular");
+            pnt.text(pos2(r.min.x + 68., r.center().y + 11.), Align2::LEFT_CENTER, fit(ui, &meta, mf.clone(), tw), mf, TEXT_MUTED);
+            hand(ui, &resp);
+            if resp.clicked() {
+                self.pad_sel = k;
+            }
+        }
+
+        // live test
+        let Some(p) = pads.get(self.pad_sel).cloned() else { return };
+        heading(ui, w, "Teste ao vivo");
+        ui.ctx().request_repaint();
+        let state = self.pad_state(&p);
+        let generic = p.kind == crate::pad::Kind::Generic;
+        let mut start = false;
+        glass_card(ui, w, |ui, iw| {
+            let r = take(ui, iw, 250.);
+            let s = state.map(|(s, _)| s).unwrap_or_default();
+            pad_diagram(ui.painter(), Rect::from_center_size(r.center(), vec2(r.width().min(520.), 240.)), &s);
+            if let Some((_, Some(info))) = state {
+                let pressed: Vec<String> = (0..32).filter(|b| info.buttons & (1 << b) != 0).map(|b| format!("b{b}")).collect();
+                let axes: Vec<String> = ["x", "y", "z", "r", "u", "v"].iter().zip(info.axes).map(|(n, v)| format!("{n} {v}")).collect();
+                let pov = if info.pov >= 0xFFFF { "centro".to_string() } else { format!("{}°", info.pov / 100) };
+                para(ui, iw, &format!("Entradas brutas (WinMM): botões [{}] · eixos {} · direcional {pov}", pressed.join(" "), axes.join(", ")), 12., TEXT_FAINT);
+            }
+            if generic {
+                let r = take(ui, iw, 42.);
+                start = button(ui, Rect::from_min_size(r.min, vec2(260., 42.)), "pad-map", if self.pad_mapped(&p).is_some() { "Mapear de novo" } else { "Mapear este controle" }, Kind::Primary, true, Some(Icon::Gamepad));
+            }
+        });
+        if start {
+            self.wizard_start(p);
+        }
+    }
+
+    fn wizard_card(&mut self, ui: &mut Ui, w: f32) {
+        let Some(wz) = &self.pad_wizard else { return };
+        let total = crate::pad::STEPS.len();
+        let step = wz.step;
+        let name = wz.pad.name.clone();
+        let done = step >= total;
+        let settle = wz.settle;
+        let got = wz.got.clone();
+        let mut action = None;
+        heading(ui, w, &format!("Mapear: {name}"));
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 12.;
+            let pr = take(ui, iw, 6.);
+            progress(ui.painter(), pr, Some(step as f32 / total as f32), 0.);
+            if done {
+                para(ui, iw, "Pronto. Confira e salve: a linha vai para gamepad-mappings.txt e o jogo a usa no próximo início (VICTORY_PAD_MAPPINGS).", 14., TEXT);
+            } else {
+                let (target, prompt) = crate::pad::STEPS[step];
+                let r = take(ui, iw, 40.);
+                ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, format!("Passo {} de {total}", step + 1), font(13., "semibold"), TEXT_MUTED);
+                let t = ui.input(|i| i.time) as f32;
+                let pulse = 0.6 + 0.4 * (t * 3.).sin().abs();
+                let pf = font(22., "bold");
+                ui.painter().text(pos2(r.min.x + 120., r.center().y), Align2::LEFT_CENTER, format!("{prompt}…"), pf, fade(TEXT, if settle { 0.5 } else { pulse }));
+                para(ui, iw, if settle { "Solte o controle…" } else { "Esperando o controle (as teclas não contam). Se ele não tiver esse botão, pule." }, 12.5, TEXT_MUTED);
+                let _ = target;
+            }
+            if !got.is_empty() {
+                let line = got.iter().map(|(t, r)| format!("{t}:{}", r.text())).collect::<Vec<_>>().join(", ");
+                para(ui, iw, &line, 12., TEXT_FAINT);
+            }
+            let items: Vec<(&str, Kind, bool, Option<Icon>)> = if done {
+                vec![("Salvar mapeamento", Kind::Primary, !got.is_empty(), Some(Icon::Check)), ("Voltar", Kind::Ghost, true, None), ("Cancelar", Kind::Ghost, true, None)]
+            } else {
+                vec![("Pular", Kind::Secondary, true, Some(Icon::Chevron)), ("Voltar", Kind::Ghost, step > 0, None), ("Cancelar", Kind::Ghost, true, None)]
+            };
+            action = Self::button_row(ui, iw, "pad-wiz", &items);
+        });
+        match (done, action) {
+            (true, Some(0)) => self.wizard_save(),
+            (false, Some(0)) => {
+                if let Some(wz) = &mut self.pad_wizard {
+                    wz.step += 1;
+                    wz.settle = false;
+                    wz.rest = None;
+                }
+            }
+            (_, Some(1)) => {
+                if let Some(wz) = &mut self.pad_wizard {
+                    wz.step = wz.step.saturating_sub(1);
+                    let t = crate::pad::STEPS[wz.step].0;
+                    wz.got.retain(|(x, _)| x != t);
+                    wz.settle = false;
+                    wz.rest = None;
+                }
+            }
+            (_, Some(2)) => self.pad_wizard = None,
+            _ => {}
+        }
+    }
+
     // ------------------------------------------------------------------ mouse and keyboard
 
     fn keys_page(&mut self, ui: &mut Ui, w: f32) {
@@ -1967,6 +2175,61 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint();
+    }
+}
+
+/// A glass controller lighting what is pressed.
+fn pad_diagram(p: &egui::Painter, r: Rect, s: &crate::pad::State) {
+    let c = r.center();
+    let lit = |on: bool| if on { ACCENT_A } else { white(0.10) };
+    // the body: one glass capsule
+    let body = Rect::from_center_size(c + vec2(0., 14.), vec2(r.width() * 0.8, r.height() * 0.7));
+    glass::paint(p, body, body.height() * 0.5, &Style { fill: 0.12, shadow: 0.5, ..Style::CARD });
+    // triggers and shoulders
+    for (gx, tv, sh) in [(-1f32, s.lt, s.pressed("leftshoulder")), (1., s.rt, s.pressed("rightshoulder"))] {
+        let x = c.x + gx * r.width() * 0.27;
+        let tr = Rect::from_center_size(pos2(x, r.min.y + 14.), vec2(64., 18.));
+        p.rect_filled(tr, 9., white(0.08));
+        p.rect_stroke(tr, 9., Stroke::new(1.0_f32, white(0.25)), egui::StrokeKind::Inside);
+        if tv > 0.02 {
+            glass::accent_fill(p, Rect::from_min_size(tr.min, vec2(tr.width() * tv.clamp(0., 1.), tr.height())), 9., Color32::WHITE);
+        }
+        p.text(tr.center(), Align2::CENTER_CENTER, if gx < 0. { "LT" } else { "RT" }, font(10.5, "bold"), TEXT);
+        let sr = Rect::from_center_size(pos2(x, r.min.y + 40.), vec2(84., 14.));
+        p.rect_filled(sr, 7., lit(sh));
+        p.rect_stroke(sr, 7., Stroke::new(1.0_f32, white(0.3)), egui::StrokeKind::Inside);
+        p.text(sr.center(), Align2::CENTER_CENTER, if gx < 0. { "LB" } else { "RB" }, font(9.5, "bold"), TEXT);
+    }
+    // face buttons
+    let fc = pos2(c.x + r.width() * 0.25, c.y - 6.);
+    for (name, off, label) in [("y", vec2(0., -26.), "Y"), ("a", vec2(0., 26.), "A"), ("x", vec2(-26., 0.), "X"), ("b", vec2(26., 0.), "B")] {
+        let on = s.pressed(name);
+        p.circle_filled(fc + off, 13., lit(on));
+        p.circle_stroke(fc + off, 13., Stroke::new(1.0_f32, white(if on { 0.7 } else { 0.3 })));
+        p.text(fc + off, Align2::CENTER_CENTER, label, font(12., "bold"), TEXT);
+    }
+    // d-pad
+    let dc = pos2(c.x - r.width() * 0.25, c.y - 6.);
+    for (name, off) in [("dpup", vec2(0., -20.)), ("dpdown", vec2(0., 20.)), ("dpleft", vec2(-20., 0.)), ("dpright", vec2(20., 0.))] {
+        let rr = Rect::from_center_size(dc + off, vec2(20., 20.));
+        p.rect_filled(rr, 5., lit(s.pressed(name)));
+        p.rect_stroke(rr, 5., Stroke::new(1.0_f32, white(0.3)), egui::StrokeKind::Inside);
+    }
+    // view / menu
+    for (name, gx) in [("back", -1f32), ("start", 1.)] {
+        let rr = Rect::from_center_size(pos2(c.x + gx * 26., c.y - 22.), vec2(26., 12.));
+        p.rect_filled(rr, 6., lit(s.pressed(name)));
+        p.rect_stroke(rr, 6., Stroke::new(1.0_f32, white(0.3)), egui::StrokeKind::Inside);
+    }
+    // sticks
+    for (gx, x, y, name) in [(-1f32, s.lx, s.ly, "leftstick"), (1., s.rx, s.ry, "rightstick")] {
+        let sc = pos2(c.x + gx * r.width() * 0.11, c.y + r.height() * 0.17);
+        p.circle_filled(sc, 26., black(0.3));
+        p.circle_stroke(sc, 26., Stroke::new(1.0_f32, white(0.25)));
+        let knob = sc + vec2(x, -y) * 14.;
+        let on = s.pressed(name);
+        p.circle_filled(knob, 15., if on { ACCENT_A } else { white(0.22) });
+        p.circle_stroke(knob, 15., Stroke::new(1.0_f32, white(0.5)));
     }
 }
 

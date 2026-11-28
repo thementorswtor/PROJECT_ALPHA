@@ -23,6 +23,7 @@ mod hw;
 mod jobs;
 mod keys;
 mod launch;
+mod pad;
 mod paths;
 mod report;
 mod rules;

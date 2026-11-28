@@ -34,6 +34,7 @@ pub fn places(repo: &Path, choices: &Choices) -> Places {
         data_dir: paths::data_dir(),
         streamline_found: paths::find_streamline(&choices.streamline_dir, Some(repo)),
         mnk_bindings: paths::mnk_bindings_path(),
+        pad_mappings: Some(paths::pad_mappings_path()).filter(|p| p.is_file()),
     }
 }
 
@@ -163,6 +164,9 @@ mod tests {
             residency_off: true,
             mnk: false,
             overrides: Default::default(),
+            pad_generic: true,
+            pad_layout: "ps".into(),
+            pad_deadzone: 0.04,
         };
         assert_eq!(describe(&c, "0"), "series-s, DLSS performance, sem geração de quadros, mip drop 1, build release");
         assert!(describe(&c, "2").contains("geração de quadros 2x"));

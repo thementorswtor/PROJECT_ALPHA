@@ -84,6 +84,20 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
   reset; values set here are saved in project-alpha.json and applied last to a start, over the
   rules, VILauncher's switches and the F1 menu (the page shows what those already set). Presets
   export and import as `NAME=value` text files; "Restaurar tudo" clears them.
+- **Controle** (`src/pad.rs`): the connected controllers and their kind, decided as the
+  runtime's generic reader does (`gameinput/generic.rs`): XInput slots are Xbox; WinMM joysticks
+  (joyGetDevCapsW's wMid/wPid are the USB VID/PID) with Microsoft's vendor id or an XInput HID
+  collection (`&ig_` in the device path) are left to XInput, Sony's (054C) are PlayStation,
+  anything else generic, with its VID/PID, SDL GUID and whether it is mapped. Looked at every
+  second; a new unmapped generic pad gets a notice with "Mapear". A glass pad diagram lights what
+  is pressed (XInput state, or WinMM through the mapping or the built-in layout), with the raw WinMM
+  inputs below. The wizard steps through A, B, X, Y, LB, RB, LT, RT, LS, RS, View, Menu, the D-pad
+  and both sticks (skip/back/cancel), records the raw WinMM button bit, hat direction or axis
+  (`+z`/`-z` halves for triggers on a shared axis, `~` for an inverted stick) and writes one line
+  per pad to `%LOCALAPPDATA%\victory\gamepad-mappings.txt` (`VVVV:PPPP,Name,target:source,...`,
+  the runtime's format; that pad's earlier line replaced). A start sets `VICTORY_PAD_MAPPINGS` to
+  it when it exists, `VICTORY_PAD_GENERIC=0` when "Controles genéricos" is off, `VICTORY_DINPUT_PAD`
+  for "Estilo Xbox" and `VICTORY_PAD_DEADZONE` when the slider is off the default 0.04.
 - **Configurar com IA** (`src/ai.rs`): a recommendation from Claude, applied only item by item
   after the player ticks it. By default through the project's server (`server/` in the
   repository; `POST <server>/v1/recommend` with `X-Project-Alpha: <version>`; the API key lives

@@ -35,6 +35,11 @@ pub fn mnk_bindings_path() -> PathBuf {
     victory_home().join("bindings.ini")
 }
 
+/// The generic pads' mappings the Controle wizard writes (VICTORY_PAD_MAPPINGS).
+pub fn pad_mappings_path() -> PathBuf {
+    victory_home().join("gamepad-mappings.txt")
+}
+
 pub fn backups_dir() -> PathBuf {
     victory_home().join("save-backups")
 }

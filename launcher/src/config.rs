@@ -106,6 +106,23 @@ pub struct Config {
     /// The player's key, encrypted for this Windows user (DPAPI), base64. Never exported.
     #[serde(default)]
     pub api_key: String,
+    /// Controle: generic (DirectInput/HID) pads read at all (VICTORY_PAD_GENERIC).
+    #[serde(default = "yes")]
+    pub pad_generic: bool,
+    /// The built-in layout for pads without a mapping (VICTORY_DINPUT_PAD: "ps" or "xbox").
+    #[serde(default = "s_ps")]
+    pub pad_layout: String,
+    /// The generic pads' stick dead zone (VICTORY_PAD_DEADZONE, 0..0.5).
+    #[serde(default = "deadzone")]
+    pub pad_deadzone: f32,
+}
+
+fn s_ps() -> String {
+    "ps".into()
+}
+
+fn deadzone() -> f32 {
+    crate::pad::DEFAULT_DEADZONE
 }
 
 /// The recommendation server the project runs (server/ in the repository).
@@ -146,6 +163,9 @@ impl Default for Config {
             ai_model: s_opus(),
             ai_fallbacks: true,
             api_key: String::new(),
+            pad_generic: true,
+            pad_layout: s_ps(),
+            pad_deadzone: deadzone(),
         }
     }
 }
@@ -189,6 +209,9 @@ impl Config {
             residency_off: self.residency_off,
             mnk: self.mnk,
             overrides: self.overrides.clone(),
+            pad_generic: self.pad_generic,
+            pad_layout: self.pad_layout.clone(),
+            pad_deadzone: self.pad_deadzone,
         }
     }
 }
@@ -209,6 +232,10 @@ pub struct Choices {
     pub mnk: bool,
     /// Variables set by hand (Avançado), applied after everything else.
     pub overrides: std::collections::BTreeMap<String, String>,
+    /// Generic pads: on, the built-in layout, the dead zone.
+    pub pad_generic: bool,
+    pub pad_layout: String,
+    pub pad_deadzone: f32,
 }
 
 pub fn now_unix() -> u64 {
