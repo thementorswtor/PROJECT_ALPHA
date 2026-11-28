@@ -1,3 +1,7 @@
+<p align="center"><img src="launcher/assets/resource_splash.png" alt="Project Alpha" width="100%"></p>
+
+<p align="center"><a href="https://discord.gg/YhvqMpd7d"><b>Discord do Project Alpha</b></a> · <a href="https://github.com/thementorswtor/PROJECT_ALPHA">GitHub</a></p>
+
 # Project Alpha
 
 **VIctory-NVIDIA ajustado para placas NVIDIA de 8 GB e PCs com 16 GB de RAM.**
@@ -121,6 +125,12 @@ Os logs ficam em `%LOCALAPPDATA%\victory\logs\` (`play-vn-<data>.err.log`). Junt
 `switches.txt` da mesma sessão ao relatar um problema.
 
 ---
+
+## Comunidade
+
+Dúvidas, testes e novidades no **[Discord do Project Alpha](https://discord.gg/YhvqMpd7d)**.
+
+<p align="center"><img src="launcher/assets/resource_480.png" alt="Project Alpha" width="360"></p>
 
 ## Créditos
 

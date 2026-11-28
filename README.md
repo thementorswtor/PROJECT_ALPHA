@@ -1,3 +1,7 @@
+<p align="center"><img src="launcher/assets/resource_splash.png" alt="Project Alpha" width="100%"></p>
+
+<p align="center"><a href="https://discord.gg/YhvqMpd7d"><b>Project Alpha Discord</b></a> · <a href="https://github.com/thementorswtor/PROJECT_ALPHA">GitHub</a></p>
+
 # Project Alpha — VIctory-NVIDIA for 8 GB cards and 16 GB PCs
 
 **[Leia em português (README.pt-BR.md)](README.pt-BR.md)**
@@ -44,6 +48,10 @@ world and cutscenes at the title's 30 fps cap with the budget on. Builds `f728a5
 3. Double-click **`launcher-sp\launcher-sp.cmd`**: it detects your GPU, VRAM, RAM, CPU and HAGS, picks the console
    profile, DLSS mode, frame generation, ray tracing and mip drop for your PC (each with its reason), warns about apps
    holding RAM, and tells you in plain words why the game closed if it does. Every choice can be changed by hand.
+
+## Community
+
+Questions, test reports and news on the **[Project Alpha Discord](https://discord.gg/YhvqMpd7d)**.
 
 ## Credits
 
