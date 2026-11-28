@@ -1,4 +1,4 @@
-# VIctory-NVIDIA 8 GB — fork for 8 GB cards and 16 GB PCs
+# Project Alpha — VIctory-NVIDIA for 8 GB cards and 16 GB PCs
 
 A fork of [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) (base: `9ce3cf9`) tuned for
 **8 GB NVIDIA cards with 16 GB of RAM** (tested on an RTX 4060 8 GB, 16 GB DDR5, i5-14600KF, Windows 11). Everything
