@@ -46,6 +46,17 @@
 //! with a 64 MB file written past the system's cache, mapped and replaced:
 //! 16,352 of 16,384 pages read zeros with the handle closed, none with it
 //! open (the test below). `VICTORY_LIBRARY_HANDLE=0`: closed, as before.
+//!
+//! The library's file is this branch's own ([`library_file`]):
+//! `host-pipelines-<switches>.bin`, named by a short hash of the switches
+//! that change translations (those the shader cache's key lists, and
+//! whether ray-tracing node tests all miss). VILauncher keeps its
+//! `host-pipelines.bin` in the same folder; with `VICTORY_RT_MISS` the two
+//! translate some shaders differently, and each run of one replaced the
+//! file the other had filled. On its first start ours begins as a copy of
+//! that file (its pipelines our translations share load from it); VILauncher's
+//! file is never written. The early and slow lists stay shared.
+//! `VICTORY_LIBRARY_OWN=0`: `host-pipelines.bin`, as before.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -207,13 +218,15 @@ enum Blob {
 
 impl Blob {
     /// The library file in `dir`: a library a save left beside it
-    /// ([`NEXT_FILE`]) takes its place first.
+    /// ([`next_file`]) takes its place first; with none, a copy of the
+    /// shared one ([`seed`]).
     fn of(dir: &std::path::Path) -> Blob {
-        let path = dir.join(LIBRARY_FILE);
-        let next = dir.join(NEXT_FILE);
+        let path = dir.join(library_file());
+        let next = dir.join(next_file());
         if next.exists() && std::fs::rename(&next, &path).is_err() {
             tracing::warn!("the host pipeline library saved last could not take the old one's place");
         }
+        seed(dir, &path);
         if mapped()
             && let Some(file) = Mapped::open(&path)
         {
@@ -482,11 +495,97 @@ fn one_call() -> Option<MutexGuard<'static, ()>> {
         .then(|| CALLING.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-const LIBRARY_FILE: &str = "host-pipelines.bin";
-/// A saved library that could not replace [`LIBRARY_FILE`] while this run
+/// The library's file shared with VILauncher (and this branch's own before
+/// [`library_file`]).
+const SHARED_FILE: &str = "host-pipelines.bin";
+
+/// The switches whose values change translations: those the shader cache's
+/// key lists (`crate::shader_cache`'s `build`; kept the same).
+const TRANSLATION_SWITCHES: [&str; 17] = [
+    "VICTORY_WAVE_WIDE",
+    "VICTORY_WAVE_DEEP_SKIPS",
+    "VICTORY_WAVE_OWN_BITS",
+    "VICTORY_WAVE_LOCAL",
+    "VICTORY_F16_NEAREST",
+    "VICTORY_FILTER_3D",
+    "VICTORY_HELPER_OWN",
+    "VICTORY_FIRSTLANE_OWN",
+    "VICTORY_FIRST_HALF",
+    "VICTORY_STRICT_JOINS",
+    "VICTORY_MESH_OUTPUT_STRICT",
+    "VICTORY_BVH_FENCES",
+    "VICTORY_BVH_BOUNDS",
+    "VICTORY_THREAD_TICKET",
+    "VICTORY_LDS_LOOP_ATOMICS",
+    "VICTORY_LDS_BOUNDS",
+    "VICTORY_RT_MISS",
+];
+
+/// What the switches that change translations are set to in this run
+/// ([`TRANSLATION_SWITCHES`], and the effective ray-tracing miss and early
+/// depth states, which other switches decide too).
+fn translation_switches() -> String {
+    let mut text = String::new();
+    for name in TRANSLATION_SWITCHES {
+        let value = std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()).unwrap_or_default();
+        text.push_str(&format!("{name}={value};"));
+    }
+    text.push_str(&format!(
+        "rt_miss={};early_depth={};",
+        u8::from(victory_shader::emit::rt_miss()),
+        u8::from(victory_shader::emit::early_depth())
+    ));
+    text
+}
+
+/// The library's file name for switches `switches` ([`translation_switches`]):
+/// `host-pipelines-<8 hex digits>.bin` (`own`), else [`SHARED_FILE`].
+fn library_file_for(own: bool, switches: &str) -> String {
+    if !own {
+        return SHARED_FILE.to_owned();
+    }
+    format!("host-pipelines-{}.bin", &blake3::hash(switches.as_bytes()).to_hex()[..8])
+}
+
+/// The library's file in the cache folder ([`library_file_for`]; the
+/// module's notes). `VICTORY_LIBRARY_OWN=0`: [`SHARED_FILE`].
+fn library_file() -> &'static str {
+    static FILE: OnceLock<String> = OnceLock::new();
+    FILE.get_or_init(|| {
+        let own = std::env::var_os("VICTORY_LIBRARY_OWN").is_none_or(|v| v != "0");
+        let file = library_file_for(own, &translation_switches());
+        if own {
+            tracing::info!(file, "host pipeline library: this branch's own file (VICTORY_LIBRARY_OWN=0: {SHARED_FILE})");
+        }
+        file
+    })
+}
+
+/// A saved library that could not replace [`library_file`] while this run
 /// had it mapped (a system that refuses to replace a mapped file): the next
 /// start renames it over the library first ([`Blob::of`]).
-const NEXT_FILE: &str = "host-pipelines.next";
+fn next_file() -> String {
+    std::path::Path::new(library_file()).with_extension("next").to_string_lossy().into_owned()
+}
+
+/// On the first start with a file of our own ([`library_file`]), that file
+/// begins as a copy of the shared one ([`SHARED_FILE`]), if there is one:
+/// the pipelines whose translations are the same load from it. Copied
+/// beside it, then renamed: the shared file is only read.
+fn seed(dir: &std::path::Path, path: &std::path::Path) {
+    let shared = dir.join(SHARED_FILE);
+    if path == shared || path.exists() || dir.join(next_file()).exists() || !shared.exists() {
+        return;
+    }
+    let tmp = path.with_extension("seed");
+    match std::fs::copy(&shared, &tmp).and_then(|bytes| std::fs::rename(&tmp, path).map(|()| bytes)) {
+        Ok(bytes) => tracing::info!(bytes, "host pipeline library: this branch's own file begins as a copy of {SHARED_FILE}"),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            tracing::info!(error = %e, "host pipeline library: {SHARED_FILE} not copied; starting without it");
+        }
+    }
+}
 const EARLY_FILE: &str = "early-pipelines.txt";
 /// Title pipelines listed for an early start, at most.
 const EARLY_MAX: usize = 100_000;
@@ -580,12 +679,49 @@ pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> Stri
     h.finalize().to_hex()[..32].to_owned()
 }
 
+/// Pipelines stored under [`stale_name`] since the start: their name held
+/// another description (a stale entry), which the library cannot replace.
+pub(crate) static STALE: AtomicU64 = AtomicU64::new(0);
+
+/// Where a pipeline whose name holds a stale entry is stored instead, and
+/// looked for after its name: the library keeps an entry for good, and
+/// stores nothing under a name it holds.
+fn stale_name(name: &str) -> String {
+    format!("{name}~")
+}
+
+/// Whether a library call's error is E_INVALIDARG: what `LoadPipeline`
+/// answers both for a name the library does not hold and for one that holds
+/// another description, and `StorePipeline` for a name it holds.
+fn invalid_arg(e: &windows::core::Error) -> bool {
+    e.code() == windows::Win32::Foundation::E_INVALIDARG
+}
+
+/// How a pipeline that was made went into the library: `refused` the load's
+/// error, `stored` the store's under its name, `beside` the store's under
+/// [`stale_name`] (if tried). Not in the library (E_INVALIDARG) and stored
+/// is an ordinary miss, not a failure.
+fn made_note(
+    refused: &windows::core::Error,
+    stored: &windows::core::Result<()>,
+    beside: Option<&windows::core::Result<()>>,
+) -> String {
+    let not_loaded = if invalid_arg(refused) { "not in the library".to_owned() } else { format!("the library did not load it: {refused}") };
+    match (stored, beside) {
+        (Ok(()), _) => format!("{not_loaded}; stored"),
+        (Err(_), Some(Ok(()))) => format!("{not_loaded}; its name holds a stale entry: stored beside it"),
+        (Err(_), Some(Err(e))) => format!("{not_loaded}; its name holds a stale entry, and beside it too: not stored ({e})"),
+        (Err(e), None) => format!("{not_loaded}; not stored ({e})"),
+    }
+}
+
 /// The pipeline named `name`: loaded from the library by `load` if it is
-/// there with the same description, else made by `create` and stored. While
-/// memory is short, one at a time (`super::make::ram_gate`).
+/// there with the same description (or under [`stale_name`]), else made by
+/// `create` and stored, under [`stale_name`] if the name holds a stale
+/// entry. While memory is short, one at a time (`super::make::ram_gate`).
 pub(crate) fn pipeline(
     name: &str,
-    load: impl FnOnce(&ID3D12PipelineLibrary1, PCWSTR) -> windows::core::Result<ID3D12PipelineState>,
+    load: impl Fn(&ID3D12PipelineLibrary1, PCWSTR) -> windows::core::Result<ID3D12PipelineState>,
     create: impl FnOnce() -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
     let _gate = super::make::ram_gate();
@@ -595,11 +731,24 @@ pub(crate) fn pipeline(
         return create();
     };
     let began = std::time::Instant::now();
+    let beside = stale_name(name);
+    let wide_beside = HSTRING::from(beside.as_str());
     let loaded = {
         let _all = one_call();
-        let _one = same_name(name);
-        let _call = call("load", name);
-        load(&library.library, PCWSTR(wide.as_ptr()))
+        let loaded = {
+            let _one = same_name(name);
+            let _call = call("load", name);
+            load(&library.library, PCWSTR(wide.as_ptr()))
+        };
+        match loaded {
+            // Not there, or a stale entry: the one stored beside it, if any.
+            Err(e) if invalid_arg(&e) => {
+                let _one = same_name(&beside);
+                let _call = call("load", &beside);
+                load(&library.library, PCWSTR(wide_beside.as_ptr())).map_err(|_| e)
+            }
+            loaded => loaded,
+        }
     };
     // The load read the library's file (see `trim`).
     LOADED_AT.store(crate::host::now_ms(), Ordering::Relaxed);
@@ -621,21 +770,35 @@ pub(crate) fn pipeline(
         create()?
     };
     MADE.fetch_add(1, Ordering::Relaxed);
+    let made_ms = began.elapsed().as_secs_f64() * 1e3;
+    let (stored, beside_stored) = {
+        let _all = one_call();
+        let _stores = library.saving.read().unwrap_or_else(|e| e.into_inner());
+        let stored = {
+            let _call = call("store", name);
+            // SAFETY: a live pipeline; a name already stored (a description
+            // that differs) is refused, which leaves the library as it was.
+            unsafe { library.library.StorePipeline(PCWSTR(wide.as_ptr()), &pso) }
+        };
+        // The name holds a stale entry (it would have loaded otherwise):
+        // stored beside it, where the next run looks after the name.
+        let beside_stored = stored.as_ref().err().filter(|e| invalid_arg(e)).map(|_| {
+            let _call = call("store", &beside);
+            // SAFETY: as above.
+            unsafe { library.library.StorePipeline(PCWSTR(wide_beside.as_ptr()), &pso) }
+        });
+        if stored.is_ok() || beside_stored.as_ref().is_some_and(Result::is_ok) {
+            library.added.fetch_add(1, Ordering::Relaxed);
+        }
+        if beside_stored.as_ref().is_some_and(Result::is_ok) {
+            STALE.fetch_add(1, Ordering::Relaxed);
+        }
+        (stored, beside_stored)
+    };
     crate::host::trail(|| {
         let label = LABEL.with(|l| l.borrow().clone());
-        format!(
-            "pipeline library: made {label} in {:.1} ms (the library did not load it: {refused})",
-            began.elapsed().as_secs_f64() * 1e3
-        )
+        format!("pipeline library: made {label} in {made_ms:.1} ms ({})", made_note(&refused, &stored, beside_stored.as_ref()))
     });
-    let _all = one_call();
-    let _stores = library.saving.read().unwrap_or_else(|e| e.into_inner());
-    let _call = call("store", name);
-    // SAFETY: a live pipeline; a name already stored (a description that
-    // differs) is refused, which leaves the library as it was.
-    if unsafe { library.library.StorePipeline(PCWSTR(wide.as_ptr()), &pso) }.is_ok() {
-        library.added.fetch_add(1, Ordering::Relaxed);
-    }
     Ok(pso)
 }
 
@@ -656,7 +819,7 @@ pub(crate) fn save(now: bool) {
         tracing::warn!(error = %e, "host pipeline library not saved");
         return;
     }
-    let tmp = dir.join(LIBRARY_FILE).with_extension("tmp");
+    let tmp = dir.join(library_file()).with_extension("tmp");
     // The bytes of the library written to `tmp`; 0 when no pipeline was
     // added: the library on disk is then what it was, and only the early
     // list is written (a title pipeline first drawn with wrote all 1,352 MB
@@ -691,7 +854,7 @@ pub(crate) fn save(now: bool) {
     let library_written = if bytes > 0 { replace_library(dir, &tmp) } else { Ok(()) };
     if bytes > 0 && library_written.is_ok() {
         // In place unless the system refused and the new one waits beside it.
-        let in_place = !dir.join(NEXT_FILE).exists();
+        let in_place = !dir.join(next_file()).exists();
         if in_place && VIEW[0].load(Ordering::Relaxed) != 0 {
             REPLACED[1].store(crate::host::now_ms(), Ordering::Relaxed);
             REPLACED[0].fetch_add(1, Ordering::Relaxed);
@@ -714,6 +877,8 @@ pub(crate) fn save(now: bool) {
             made = MADE.load(Ordering::Relaxed),
             loaded = LOADED.load(Ordering::Relaxed),
             started_early = EARLY.load(Ordering::Relaxed),
+            stale = STALE.load(Ordering::Relaxed),
+            file = library_file(),
             "host pipeline library saved"
         ),
         Err(e) => tracing::warn!(error = %e, "host pipeline library not saved"),
@@ -744,9 +909,9 @@ fn serialise(library: &ID3D12PipelineLibrary1, tmp: &std::path::Path, size: usiz
 /// the mapping goes on reading the old one for as long as a handle on it
 /// is open ([`holds`]; with none, only the pages in memory at that moment
 /// stay: the rest read as zeros). Where a system refuses, the new library
-/// is left beside it as [`NEXT_FILE`] for the next start.
+/// is left beside it as [`next_file`] for the next start.
 fn replace_library(dir: &std::path::Path, tmp: &std::path::Path) -> std::io::Result<()> {
-    std::fs::rename(tmp, dir.join(LIBRARY_FILE)).or_else(|_| std::fs::rename(tmp, dir.join(NEXT_FILE)))
+    std::fs::rename(tmp, dir.join(library_file())).or_else(|_| std::fs::rename(tmp, dir.join(next_file())))
 }
 
 /// Writes `bytes` to a temporary file beside `path`, then renames it over
@@ -866,6 +1031,55 @@ mod tests {
         assert_ne!(a, name("graphics", b"root", &[b"vsp", b"s"], "state"));
     }
 
+    /// The library's own file is named by the switches that change
+    /// translations; without it, the shared name.
+    #[test]
+    fn the_library_file_is_named_by_the_translation_switches() {
+        let a = library_file_for(true, "VICTORY_RT_MISS=;rt_miss=1;");
+        assert_eq!(a, library_file_for(true, "VICTORY_RT_MISS=;rt_miss=1;"));
+        assert_ne!(a, library_file_for(true, "VICTORY_RT_MISS=;rt_miss=0;"));
+        assert!(a.starts_with("host-pipelines-") && a.ends_with(".bin"));
+        assert_eq!(a.len(), "host-pipelines-".len() + 8 + ".bin".len());
+        assert!(a["host-pipelines-".len()..a.len() - 4].bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(library_file_for(false, "rt_miss=1;"), SHARED_FILE);
+        assert!(translation_switches().contains("rt_miss="));
+        assert!(next_file().ends_with(".next"));
+    }
+
+    /// The own file begins as a copy of the shared one, which stays as it
+    /// was; an own file already there is left alone.
+    #[test]
+    fn the_own_library_file_begins_as_a_copy_of_the_shared_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("host-pipelines-0123abcd.bin");
+        seed(dir.path(), &own);
+        assert!(!own.exists(), "no shared file: nothing to copy");
+        std::fs::write(dir.path().join(SHARED_FILE), b"shared library").unwrap();
+        seed(dir.path(), &own);
+        assert_eq!(std::fs::read(&own).unwrap(), b"shared library");
+        std::fs::write(&own, b"ours").unwrap();
+        seed(dir.path(), &own);
+        assert_eq!(std::fs::read(&own).unwrap(), b"ours");
+        assert_eq!(std::fs::read(dir.path().join(SHARED_FILE)).unwrap(), b"shared library");
+        // The shared name itself is never copied over itself.
+        seed(dir.path(), &dir.path().join(SHARED_FILE));
+        assert!(!dir.path().join("host-pipelines.seed").exists());
+    }
+
+    /// A load refused with E_INVALIDARG and stored is a miss, not a failure;
+    /// a name that holds a stale entry is stored beside it.
+    #[test]
+    fn a_stale_entry_is_stored_beside_its_name() {
+        let invalid = windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG);
+        let other = windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY);
+        assert_eq!(made_note(&invalid, &Ok(()), None), "not in the library; stored");
+        assert!(made_note(&invalid, &Err(invalid.clone()), Some(&Ok(()))).contains("stale entry: stored beside it"));
+        assert!(made_note(&invalid, &Err(invalid.clone()), Some(&Err(invalid.clone()))).contains("not stored"));
+        assert!(made_note(&other, &Ok(()), None).starts_with("the library did not load it"));
+        assert_eq!(stale_name("abc"), "abc~");
+        assert_ne!(stale_name("abc"), "abc");
+    }
+
     /// A pipeline with static samplers is made, not looked up in the library
     /// (with or without a host); the guard gives the setting back.
     #[test]
@@ -909,7 +1123,7 @@ mod tests {
     #[test]
     fn the_library_file_is_mapped_and_replaced() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(LIBRARY_FILE);
+        let path = dir.path().join(library_file());
         assert!(matches!(Blob::of(dir.path()), Blob::None), "no file yet");
         std::fs::write(&path, b"").unwrap();
         assert!(matches!(Blob::of(dir.path()), Blob::None), "an empty file");
@@ -933,7 +1147,7 @@ mod tests {
         drop(blob);
         // The next start reads the new one, wherever the save left it.
         assert_eq!(Blob::of(dir.path()).bytes(), &new[..]);
-        assert!(!dir.path().join(NEXT_FILE).exists());
+        assert!(!dir.path().join(next_file()).exists());
     }
 
     /// The bytes at `at` of the pattern the test below writes.
@@ -985,7 +1199,7 @@ mod tests {
     fn a_replaced_library_file_still_reads_from_the_disk() {
         const LEN: usize = 8 << 20;
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(LIBRARY_FILE);
+        let path = dir.path().join(library_file());
         if !write_uncached(&path, LEN) {
             return; // no uncached writes here: nothing to show
         }
