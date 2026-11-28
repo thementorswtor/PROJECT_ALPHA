@@ -1880,6 +1880,12 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
     if filled < floor {
         return true;
     }
+    // (`VICTORY_VRAM_BUDGET`) Over the card's limit, or the card overflowing
+    // into the PC's memory: new copies only while the texture blocks have
+    // free room for them, which takes none of the card's memory more.
+    if crate::budget::over_budget() && crate::pool::texture_room() < OVER_BLOCK_ROOM {
+        return false;
+    }
     match memory {
         // What is kept for card copies of title buffers not made yet
         // (`crate::shadow::card_room_kept`) and for the render targets a
@@ -1890,6 +1896,32 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
                 < room_line(budget)
         }
         None => filled < WITHOUT_BUDGET,
+    }
+}
+
+/// Free bytes of the texture blocks below which [`room`] makes no new copy
+/// while the card is over its budget (`crate::budget::over_budget`).
+#[cfg(windows)]
+const OVER_BLOCK_ROOM: u64 = 64 << 20;
+
+/// Bytes of the host copies of textures the title fills alive now.
+#[cfg(windows)]
+pub(crate) fn filled_bytes() -> u64 {
+    KINDS[1].load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What [`let_go_idle`] lets go with the card over its budget or
+/// overflowing (`over`): when its own rule would let nothing go (`most` of
+/// `u64::MAX` and an idle time of more than five seconds), those idle five
+/// seconds up to 256 MiB a look, the longest idle first; else its own rule.
+#[cfg(any(windows, test))]
+fn over_shrink(idle_ms: u64, most: u64, over: bool) -> (u64, u64) {
+    const IDLE_MS: u64 = 5_000;
+    const MOST: u64 = 256 << 20;
+    if over && (most == u64::MAX || idle_ms > IDLE_MS) {
+        (idle_ms.min(IDLE_MS), most.min(MOST))
+    } else {
+        (idle_ms, most)
     }
 }
 
@@ -2029,6 +2061,7 @@ pub(crate) fn room_lately() -> bool {
     if last >> 1 == tenth {
         return last & 1 != 0;
     }
+    crate::budget::poll();
     let room = room(crate::host::host().and_then(|h| h.video_memory()));
     LAST.store((tenth << 1) | u64::from(room), Relaxed);
     room
@@ -2351,6 +2384,7 @@ pub(crate) fn let_go_idle() {
         }
         _ => (crate::host::vram_idle_ms(memory), u64::MAX),
     };
+    let (idle_ms, most) = over_shrink(idle_ms, most, crate::budget::over_budget());
     // For the trail (`crate::host::trail`): how many went, their bytes,
     // and the first one.
     let (mut went, mut bytes, mut first) = (0u64, 0u64, None);
@@ -3883,6 +3917,19 @@ pub(crate) fn test_buffer(width: u64) -> This {
 mod tests {
     use super::*;
     use crate::object::slot;
+
+    /// Over the budget, a look that would let nothing go lets the idle
+    /// copies of five seconds go, 256 MiB at most; one that lets go already
+    /// keeps its own rule.
+    #[test]
+    fn over_the_budget_idle_copies_go_a_part_at_a_time() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(over_shrink(600_000, u64::MAX, false), (600_000, u64::MAX));
+        assert_eq!(over_shrink(600_000, u64::MAX, true), (5_000, 256 * MIB));
+        assert_eq!(over_shrink(1_500, 900 * MIB, true), (1_500, 900 * MIB));
+        assert_eq!(over_shrink(1_500, 100 * MIB, true), (1_500, 100 * MIB));
+        assert_eq!(over_shrink(1_500, 900 * MIB, false), (1_500, 900 * MIB));
+    }
 
     // Slot eviction's tests: memory stack by skornuta (skornuta/victory-memory-stack 57fb136,
     // GPL-3.0).
