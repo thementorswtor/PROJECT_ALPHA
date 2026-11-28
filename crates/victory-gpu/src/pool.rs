@@ -69,6 +69,29 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     }
 }
 
+/// An emergency reclaim (`crate::host::maybe_emergency_reclaim`): every empty
+/// block of staging buffers (upload heaps: the card's share of the PC's
+/// memory) and the empty texture blocks past [`SPARE`] go, as [`room`] lets
+/// them go: only blocks whose pieces all rested back ([`REST`]). A pool busy
+/// on another thread is left as it is. The blocks of each that went.
+/// After crossducking/RAZDA4A-XEN 7e9c3b9 (`pool::room(.., true)`) and
+/// ScarlettPort.
+pub(crate) fn shed() -> (usize, usize) {
+    let tick = now();
+    let mut gone = (0, 0);
+    if let Ok(mut pool) = STAGING.try_lock() {
+        let before = pool.blocks();
+        pool.reclaim(tick, 0, true);
+        gone.0 = before - pool.blocks();
+    }
+    if let Ok(mut pool) = TEXTURES.try_lock() {
+        let before = pool.blocks();
+        pool.reclaim(tick, SPARE, true);
+        gone.1 = before - pool.blocks();
+    }
+    gone
+}
+
 fn spares(memory: Option<[u64; 4]>, keep: bool) -> usize {
     match memory {
         Some([budget, used, ..]) if keep && u128::from(used) * 100 < u128::from(budget) * 85 => SPARE_KEPT,

@@ -103,6 +103,105 @@ fn next_pressure(was: bool, physical: u64, commit: u64) -> bool {
     }
 }
 
+/// The card's share of the PC's memory: its budget and what is in use, if
+/// the system says and `VICTORY_SHARED_PRESSURE` is not 0.
+fn shared_use() -> Option<(u64, u64)> {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_SHARED_PRESSURE").is_none_or(|v| v != "0")) {
+        return None;
+    }
+    let [_, _, budget, used] = crate::host::host()?.video_memory()?;
+    (budget > 0).then_some((budget, used))
+}
+
+/// What calls for an emergency reclaim (`crate::host::maybe_emergency_reclaim`)
+/// before a host list or prelude is made. After crossducking/RAZDA4A-XEN
+/// 7e9c3b9 (`classify_pressure`: free commit under 2.5 GiB or shared GPU use
+/// at 88 %) and ScarlettPort. On a 16 GB PC (RTX 4060, 64 GB page file)
+/// commit never ran out: runs ended with E_OUTOFMEMORY making or closing host
+/// lists with the card's share of the PC's memory near its budget and
+/// physical memory nearly all taken, since lists and shared GPU memory need
+/// locked RAM. So the card's share and free physical memory come first;
+/// commit stays as a last line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Emergency {
+    SharedGpu = 1,
+    PhysicalRam = 2,
+    Commit = 3,
+}
+
+impl Emergency {
+    pub(crate) fn why(self) -> &'static str {
+        match self {
+            Emergency::SharedGpu => "shared GPU memory at 88 % of its budget",
+            Emergency::PhysicalRam => "free physical memory under 512 MiB",
+            Emergency::Commit => "free commit under 2.5 GiB",
+        }
+    }
+
+    fn from_code(code: u8) -> Option<Emergency> {
+        match code {
+            1 => Some(Emergency::SharedGpu),
+            2 => Some(Emergency::PhysicalRam),
+            3 => Some(Emergency::Commit),
+            _ => None,
+        }
+    }
+}
+
+/// Shared GPU use (percent of its budget), free physical memory and free
+/// commit at which [`emergency`] says so.
+const EMERGENCY_SHARED_PERCENT: u64 = 88;
+const EMERGENCY_PHYSICAL: u64 = 512 * MIB;
+const EMERGENCY_COMMIT: u64 = 2560 * MIB;
+
+/// [`emergency`]'s decision: `shared` is the card's share's (budget, use).
+fn emergency_for(physical: u64, commit: u64, shared: Option<(u64, u64)>) -> Option<Emergency> {
+    if shared.is_some_and(|(budget, used)| {
+        budget > 0 && u128::from(used) * 100 >= u128::from(budget) * u128::from(EMERGENCY_SHARED_PERCENT)
+    }) {
+        Some(Emergency::SharedGpu)
+    } else if physical < EMERGENCY_PHYSICAL {
+        Some(Emergency::PhysicalRam)
+    } else if commit < EMERGENCY_COMMIT {
+        Some(Emergency::Commit)
+    } else {
+        None
+    }
+}
+
+/// [`emergency`]'s last answer (0: none) and when it is asked again.
+static EMERGENCY_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static NEXT_EMERGENCY_SAMPLE: AtomicU64 = AtomicU64::new(0);
+
+/// Whether memory is short enough for an emergency reclaim, and why
+/// ([`emergency_for`]); sampled at most every 50 ms, as host lists are made
+/// on many threads.
+pub(crate) fn emergency() -> Option<Emergency> {
+    let now = crate::host::coarse_ms();
+    let next = NEXT_EMERGENCY_SAMPLE.load(Ordering::Relaxed);
+    if now >= next
+        && NEXT_EMERGENCY_SAMPLE
+            .compare_exchange(next, now.saturating_add(50), Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        && let Some(status) = memory_status()
+    {
+        let found = emergency_for(status.ullAvailPhys, status.ullAvailPageFile, shared_use());
+        EMERGENCY_STATE.store(found.map_or(0, |e| e as u8), Ordering::Relaxed);
+    }
+    Emergency::from_code(EMERGENCY_STATE.load(Ordering::Relaxed))
+}
+
+/// Whether an emergency reclaim may run at `now` (milliseconds), the last
+/// having run at `last`: a forced one (after E_OUTOFMEMORY) 100 ms after the
+/// last, one ahead of need 1 s after it, so that lists and preludes let go
+/// are not made again and let go once more frame after frame. (RAZDA4A-XEN
+/// 7e9c3b9 waits 100 and 250 ms.)
+pub(crate) fn reclaim_due(now: u64, last: Option<u64>, forced: bool) -> bool {
+    let rest = if forced { 100 } else { 1000 };
+    last.is_none_or(|last| now.saturating_sub(last) >= rest)
+}
+
 /// Called by the once-per-second submission sweep. A failed sample keeps the last good state.
 pub(crate) fn refresh() {
     let Some(status) = memory_status() else { return };
@@ -185,6 +284,42 @@ mod tests {
         assert!(next_pressure(true, 6 * GIB, 5 * GIB));
         assert!(!next_pressure(true, 5 * GIB, 6 * GIB));
         assert!(!next_pressure(false, 4 * GIB, 5 * GIB));
+    }
+
+    #[test]
+    fn emergency_comes_from_shared_gpu_use_then_physical_then_commit() {
+        let plenty = (8 * GIB, 16 * GIB);
+        assert_eq!(emergency_for(plenty.0, plenty.1, None), None);
+        assert_eq!(emergency_for(plenty.0, plenty.1, Some((100, 87))), None);
+        assert_eq!(emergency_for(plenty.0, plenty.1, Some((100, 88))), Some(Emergency::SharedGpu));
+        // The RTX 4060 PC: 5.8 GB of a 7.4 GB budget is 78 %, 6.6 GB is 89 %.
+        assert_eq!(emergency_for(plenty.0, plenty.1, Some((7400 * MIB, 5800 * MIB))), None);
+        assert_eq!(emergency_for(plenty.0, plenty.1, Some((7400 * MIB, 6600 * MIB))), Some(Emergency::SharedGpu));
+        // A budget the system does not give is no emergency.
+        assert_eq!(emergency_for(plenty.0, plenty.1, Some((0, 5 * GIB))), None);
+        assert_eq!(emergency_for(511 * MIB, plenty.1, Some((100, 50))), Some(Emergency::PhysicalRam));
+        assert_eq!(emergency_for(512 * MIB, plenty.1, Some((100, 50))), None);
+        assert_eq!(emergency_for(plenty.0, 2559 * MIB, None), Some(Emergency::Commit));
+        assert_eq!(emergency_for(plenty.0, 2560 * MIB, None), None);
+        // Shared GPU use is named first when several hold.
+        assert_eq!(emergency_for(100 * MIB, 100 * MIB, Some((100, 99))), Some(Emergency::SharedGpu));
+        assert_eq!(emergency_for(100 * MIB, 100 * MIB, None), Some(Emergency::PhysicalRam));
+        for e in [Emergency::SharedGpu, Emergency::PhysicalRam, Emergency::Commit] {
+            assert_eq!(Emergency::from_code(e as u8), Some(e));
+        }
+        assert_eq!(Emergency::from_code(0), None);
+    }
+
+    #[test]
+    fn emergency_reclaims_rest_100_ms_forced_and_1_s_ahead_of_need() {
+        assert!(reclaim_due(0, None, false));
+        assert!(reclaim_due(0, None, true));
+        assert!(!reclaim_due(1099, Some(1000), true));
+        assert!(reclaim_due(1100, Some(1000), true));
+        assert!(!reclaim_due(1999, Some(1000), false));
+        assert!(reclaim_due(2000, Some(1000), false));
+        // A clock behind the last one (another thread's sample) waits.
+        assert!(!reclaim_due(900, Some(1000), true));
     }
 
     #[test]

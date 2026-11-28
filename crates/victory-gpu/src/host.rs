@@ -456,11 +456,15 @@ fn sweep() {
     if crate::residency::pressured() {
         trim_spare_chunks();
     }
+    // After crossducking/RAZDA4A-XEN 7e9c3b9 and ScarlettPort: the sweep
+    // reclaims as well.
+    maybe_emergency_reclaim("sweep");
     crate::pool::room(host().and_then(|h| h.video_memory()));
     crate::pipeline::trim_library();
     crate::shadow::let_go_idle();
     crate::texture::let_go_idle();
     crate::resource::let_go_idle();
+    crate::list::let_go_idle();
 }
 
 /// The number of the newest submission begun, and of the newest of which all
@@ -1401,6 +1405,154 @@ fn prelude_pool() -> bool {
 
 /// Preludes alive (held by a list or kept), for the memory line.
 pub(crate) static PRELUDES_ALIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Every prelude in [`PRELUDES`] but the newest `keep` goes; how many went.
+/// No list holds them: a list gives its prelude back only after its last
+/// submission finished.
+fn trim_preludes(keep: usize) -> usize {
+    let gone: Vec<(Prelude, u64)> = {
+        let mut kept = PRELUDES.lock().unwrap_or_else(|e| e.into_inner());
+        let over = kept.len().saturating_sub(keep);
+        kept.drain(..over).collect()
+    };
+    let n = gone.len();
+    PRELUDES_ALIVE.fetch_sub(n as u64, Ordering::Relaxed);
+    // Freed outside the lock.
+    drop(gone);
+    n
+}
+
+/// Whether memory running out (or nearly) lets go of what the host keeps
+/// idle at once ([`maybe_emergency_reclaim`], [`reclaim_for_oom`]): on by
+/// default; `VICTORY_EMERGENCY_RECLAIM=0`: not, as before.
+/// After crossducking/RAZDA4A-XEN 7e9c3b9 and ScarlettPort.
+pub(crate) fn emergency_reclaim_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_EMERGENCY_RECLAIM").is_none_or(|v| v != "0"))
+}
+
+/// Before a host list or prelude is made, closed, and at the sweep: if the
+/// card's share of the PC's memory, free physical memory or free commit is
+/// short ([`crate::residency::emergency`]), what is kept idle goes
+/// ([`emergency_reclaim`]), at most once a second. `at` names the place.
+/// After crossducking/RAZDA4A-XEN 7e9c3b9 (`maybe_emergency_reclaim`).
+pub(crate) fn maybe_emergency_reclaim(at: &str) {
+    if !emergency_reclaim_on() {
+        return;
+    }
+    if let Some(why) = crate::residency::emergency() {
+        emergency_reclaim(false, at, why.why());
+    }
+}
+
+/// After E_OUTOFMEMORY at `at`: everything kept idle goes
+/// ([`emergency_reclaim`], forced), and whether the caller should try again
+/// (false with `VICTORY_EMERGENCY_RECLAIM=0`). After
+/// crossducking/RAZDA4A-XEN 7e9c3b9 (`reclaim_for_oom`).
+pub(crate) fn reclaim_for_oom(at: &str) -> bool {
+    if !emergency_reclaim_on() {
+        return false;
+    }
+    emergency_reclaim(true, at, "E_OUTOFMEMORY");
+    true
+}
+
+/// Whether a prelude that could not be made or recorded for want of memory
+/// is tried again after what is kept idle went ([`Host::make_prelude_patient`],
+/// [`HostList::prelude`]); `VICTORY_PRELUDE_RETRY=0`: one try, as before.
+fn prelude_retry() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_RETRY").is_none_or(|v| v != "0"))
+}
+
+/// The idle host lists and preludes an emergency reclaim ahead of need
+/// keeps, so that the next frame does not make them all again; a forced one
+/// keeps none.
+const EMERGENCY_KEEP: usize = 16;
+
+/// Lets go of what the host keeps idle that the driver holds the PC's
+/// (largely locked) memory for: idle host lists past the newest few (their
+/// allocators keep the memory of their largest recording), idle preludes,
+/// spare scratch chunks (upload heaps) and empty staging and texture blocks.
+/// Nothing in flight: idle lists and preludes have run and were reset, spare
+/// chunks belong to no list, and blocks go only once all their pieces rested
+/// back (`crate::pool::shed`).
+///
+/// At most once a second ahead of need and every 100 ms when forced
+/// ([`crate::residency::reclaim_due`]); one thread at a time (a forced one
+/// waits for the reclaim under way, then finds it was just done). Each is
+/// logged with what went, those ahead of need at most every 5 s.
+///
+/// After crossducking/RAZDA4A-XEN 7e9c3b9 (`emergency_reclaim`), as ported
+/// to ScarlettPort. Not ported: its forced settle and immediate bury
+/// (`bury_raw(u64::MAX)`), since objects let go while nothing runs wait
+/// [`bury_lag`] here on purpose (lists recorded and not yet sent may name
+/// them), and `settle` cannot run from inside a submission or with the
+/// relay; the trims of pools only `host`'s submodules see (`send`,
+/// `card_steps`); thin recordings' back lists (`VICTORY_THIN`).
+fn emergency_reclaim(forced: bool, at: &str, why: &str) {
+    thread_local! {
+        static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    static LAST: Mutex<Option<u64>> = Mutex::new(None);
+    static LOGGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static UNSAID: AtomicU32 = AtomicU32::new(0);
+    struct Inside;
+    impl Drop for Inside {
+        fn drop(&mut self) {
+            INSIDE.set(false);
+        }
+    }
+    if INSIDE.get() {
+        return;
+    }
+    let mut last = if forced {
+        LAST.lock().unwrap_or_else(|e| e.into_inner())
+    } else {
+        match LAST.try_lock() {
+            Ok(last) => last,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        }
+    };
+    let now = now_ms();
+    if !crate::residency::reclaim_due(now, *last, forced) {
+        return;
+    }
+    *last = Some(now);
+    INSIDE.set(true);
+    let _inside = Inside;
+    let started = std::time::Instant::now();
+    let keep = if forced { 0 } else { EMERGENCY_KEEP };
+    // The lists first: their scratch chunks go to the spare ones, trimmed next.
+    let lists = crate::list::drain_idle(keep);
+    let preludes = trim_preludes(keep);
+    let (chunks, chunk_bytes) = trim_spare_chunks();
+    let (staging_blocks, texture_blocks) = crate::pool::shed();
+    trail(|| format!("emergency reclaim ({at}: {why}): {lists} lists, {preludes} preludes, {chunks} chunks"));
+    let anything = lists + preludes + staging_blocks + texture_blocks > 0 || chunks > 0;
+    let logged = LOGGED.load(Ordering::Relaxed);
+    let said_lately = logged != 0 && now.saturating_sub(logged) < 5000;
+    if !forced && (!anything || said_lately) {
+        UNSAID.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    LOGGED.store(now.max(1), Ordering::Relaxed);
+    tracing::info!(
+        at,
+        why,
+        forced,
+        idle_lists = lists,
+        preludes,
+        scratch_chunks = chunks,
+        scratch_mib = chunk_bytes >> 20,
+        staging_blocks,
+        texture_blocks,
+        ms = started.elapsed().as_millis() as u64,
+        unlogged_since = UNSAID.swap(0, Ordering::Relaxed),
+        "emergency reclaim: idle host memory let go (VICTORY_EMERGENCY_RECLAIM=0: not)"
+    );
+}
 
 /// Whether the new host list each of the title's lists gets when it is
 /// submitted is left open for the title's next reset ([`HostList::leave_open`];
@@ -2393,12 +2545,13 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
 /// since the start.
 pub(crate) static SPARE_TRIMMED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Drops spare scratch chunks kept idle when host memory is pressured.
-fn trim_spare_chunks() {
+/// Drops spare scratch chunks kept idle when host memory is pressured; how
+/// many went and their bytes.
+fn trim_spare_chunks() -> (u64, u64) {
     let freed: Vec<(Chunk, u64)> = {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
         if spare.kept.is_empty() {
-            return;
+            return (0, 0);
         }
         spare.bytes = 0;
         spare.low = 0;
@@ -2411,6 +2564,7 @@ fn trim_spare_chunks() {
     ALIVE[3].fetch_sub(count, Ordering::Relaxed);
     ALIVE[4].fetch_sub(bytes, Ordering::Relaxed);
     drop(freed);
+    (count, bytes)
 }
 
 /// What the host keeps for copies in the card's own memory
@@ -4545,11 +4699,44 @@ impl Host {
         list
     }
 
-    /// An allocator and a closed list for a prelude.
+    /// [`Host::make_prelude`], and if memory ran out even after the emergency
+    /// reclaim, what is kept idle goes again and, after a short rest, the
+    /// allocator and list are asked for again, up to three more times. After
+    /// Marvisak/VIctory PR #3519 (a prelude retried on E_OUTOFMEMORY), as
+    /// ported to ScarlettPort: on a 16 GB PC (RTX 4060, 2026-11-27) runs ended
+    /// at "no host list for a state prelude" with the PC's memory nearly all
+    /// locked, and a moment later there was room.
+    /// `VICTORY_PRELUDE_RETRY=0`: one try, as before.
+    fn make_prelude_patient(&self) -> Option<Prelude> {
+        let rests: &[u64] = if prelude_retry() { &[0, 20, 100, 400] } else { &[0] };
+        for (n, &rest) in rests.iter().enumerate() {
+            if n > 0 {
+                // (The emergency reclaim lets go of idle preludes, scratch and
+                // blocks too: After crossducking/RAZDA4A-XEN 7e9c3b9.)
+                if !reclaim_for_oom("making a prelude, again") {
+                    crate::list::drain_idle(crate::list::IDLE_FLOOR);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(rest));
+            }
+            if let Some(prelude) = self.make_prelude() {
+                if n > 0 {
+                    tracing::warn!(tries = n + 1, "a prelude was made after memory ran out and idle host memory was let go");
+                }
+                return Some(prelude);
+            }
+        }
+        None
+    }
+
+    /// An allocator and a closed list for a prelude. Memory short, what is
+    /// kept idle goes first; out of memory, everything kept idle goes and it
+    /// is asked for once more ([`maybe_emergency_reclaim`],
+    /// [`reclaim_for_oom`]; After crossducking/RAZDA4A-XEN 7e9c3b9).
     fn make_prelude(&self) -> Option<Prelude> {
-        // SAFETY: plain object creation.
-        let made: windows::core::Result<Prelude> = unsafe {
-            (|| {
+        maybe_emergency_reclaim("making a prelude");
+        let make = || -> windows::core::Result<Prelude> {
+            // SAFETY: plain object creation.
+            unsafe {
                 let allocator: ID3D12CommandAllocator =
                     self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
                 let list: ID3D12GraphicsCommandList =
@@ -4557,7 +4744,14 @@ impl Host {
                         .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
                 list.Close()?;
                 Ok((allocator, list))
-            })()
+            }
+        };
+        let made = match make() {
+            Err(e) if e.code() == windows::Win32::Foundation::E_OUTOFMEMORY => {
+                crate::residency::allocation_error(&e);
+                if reclaim_for_oom("making a prelude") { make() } else { Err(e) }
+            }
+            made => made,
         };
         LISTS[1].fetch_add(1, Ordering::Relaxed);
         match made {
@@ -4572,18 +4766,38 @@ impl Host {
         }
     }
 
+    /// Memory short, what is kept idle goes first; out of memory, everything
+    /// kept idle goes and the allocator and list are asked for once more
+    /// ([`maybe_emergency_reclaim`], [`reclaim_for_oom`]; After
+    /// crossducking/RAZDA4A-XEN 7e9c3b9).
     fn make_list(&self) -> windows::core::Result<HostList> {
-        // SAFETY: plain object creation.
-        unsafe {
-            let allocator: ID3D12CommandAllocator = self
-                .device
-                .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
-            let list: ID3D12GraphicsCommandList = self.device.CreateCommandList(
-                0,
-                D3D12_COMMAND_LIST_TYPE_DIRECT,
-                &allocator,
-                None,
-            )?;
+        maybe_emergency_reclaim("making a host list");
+        let make = || -> windows::core::Result<(ID3D12CommandAllocator, ID3D12GraphicsCommandList)> {
+            // SAFETY: plain object creation.
+            unsafe {
+                let allocator: ID3D12CommandAllocator = self
+                    .device
+                    .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                let list: ID3D12GraphicsCommandList = self.device.CreateCommandList(
+                    0,
+                    D3D12_COMMAND_LIST_TYPE_DIRECT,
+                    &allocator,
+                    None,
+                )?;
+                Ok((allocator, list))
+            }
+        };
+        let (allocator, list) = match make() {
+            Err(e) if e.code() == windows::Win32::Foundation::E_OUTOFMEMORY => {
+                crate::residency::allocation_error(&e);
+                if !reclaim_for_oom("making a host list") {
+                    return Err(e);
+                }
+                make()?
+            }
+            made => made?,
+        };
+        {
             let prelude = Mutex::new(None);
             if !lazy_prelude() {
                 *prelude.lock().unwrap_or_else(|e| e.into_inner()) = self.make_prelude().map(|p| (p, now_ms()));
@@ -6851,11 +7065,64 @@ impl HostList {
                 self.list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1, back, 0);
             }
         }
+        maybe_emergency_reclaim("closing a host list");
         // SAFETY: our list.
-        if let Err(e) = unsafe { self.list.Close() } {
-            fail(format_args!(
+        match unsafe { self.list.Close() } {
+            Ok(()) => {}
+            Err(e) if e.code() == windows::Win32::Foundation::E_OUTOFMEMORY && reclaim_for_oom("closing a host list") => {
+                crate::residency::allocation_error(&e);
+                self.close_after_oom(&e);
+            }
+            Err(e) => fail(format_args!(
                 "a host command list did not close ({e}): a command recorded into it was invalid"
-            ));
+            )),
+        }
+    }
+
+    /// The list did not close for want of memory (`error`) and what is kept
+    /// idle was let go ([`reclaim_for_oom`]): it is closed once more. If that
+    /// fails too (the driver keeps an error met while recording until the
+    /// list is reset) the run ends as before, unless `VICTORY_CLOSE_EMPTY=1`:
+    /// then its commands are given up, allocator and list are reset and
+    /// closed empty, and the textures it moved are left as they were before
+    /// it (its states and twins go, so its prelude moves nothing). That frame
+    /// misses what the list drew, and the title may wait for a value one of
+    /// its commands writes (a hang instead of a crash), hence opt-in. After
+    /// crossducking/RAZDA4A-XEN 7e9c3b9 (`HostList::close`, `oom_retired`)
+    /// and ScarlettPort.
+    fn close_after_oom(&self, error: &windows::core::Error) {
+        // SAFETY: our list.
+        let again = unsafe { self.list.Close() };
+        if again.is_ok() {
+            tracing::warn!(%error, "a host list closed after memory ran out and idle host memory was let go");
+            return;
+        }
+        if std::env::var_os("VICTORY_CLOSE_EMPTY").is_none_or(|v| v != "1") {
+            fail(format_args!("a host command list did not close ({error}), nor after idle host memory was let go"));
+        }
+        self.states.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.changed_something();
+        let allocator = self.allocator.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the list was not sent since its last reset (it is being
+        // closed), and its allocator's earlier runs finished before that
+        // reset; nothing else records into either.
+        let emptied = unsafe {
+            allocator
+                .0
+                .Reset()
+                .and_then(|()| self.list.Reset(&allocator.0, None))
+                .and_then(|()| self.list.Close())
+        };
+        drop(allocator);
+        match emptied {
+            Ok(()) => tracing::error!(
+                %error,
+                "a host list did not close for want of memory: its commands were given up and it goes empty (a frame misses what it drew; VICTORY_CLOSE_EMPTY=1)"
+            ),
+            Err(e) => fail(format_args!(
+                "a host command list did not close ({error}), nor after idle host memory was let go and it was emptied ({e})"
+            )),
         }
     }
 
@@ -7440,7 +7707,7 @@ impl HostList {
         let mut held = self.prelude.lock().unwrap_or_else(|e| e.into_inner());
         if held.is_none() {
             let kept = if prelude_pool() { PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).pop() } else { None };
-            *held = kept.or_else(|| host().and_then(|h| h.make_prelude()).map(|p| (p, now_ms())));
+            *held = kept.or_else(|| host().and_then(|h| h.make_prelude_patient()).map(|p| (p, now_ms())));
         }
         let Some(((allocator, list), made)) = held.as_mut() else {
             fail(format_args!("no host list for a state prelude"));
@@ -7452,7 +7719,9 @@ impl HostList {
         let (allocator, list) = (&*allocator, &*list);
         // SAFETY: the prelude is not executing (every submission is waited
         // for); the textures are live. A fresh allocator is new and empty.
-        let recorded = unsafe {
+        // Out of memory, what is kept idle goes and it is recorded once more
+        // (after crossducking/RAZDA4A-XEN 7e9c3b9 and ScarlettPort).
+        let record = |fresh: bool| unsafe {
             (if fresh { Ok(()) } else { allocator.Reset() }).and_then(|()| {
                 list.Reset(allocator, None)?;
                 if !aliasing.is_empty() {
@@ -7473,6 +7742,19 @@ impl HostList {
                 list.Close()
             })
         };
+        let mut recorded = record(fresh);
+        if prelude_retry() && recorded.as_ref().is_err_and(|e| e.code() == windows::Win32::Foundation::E_OUTOFMEMORY) {
+            // Idle preludes, scratch and blocks go too (other lists' idle
+            // things only: this list's prelude stays held).
+            if !reclaim_for_oom("recording a state prelude") {
+                crate::list::drain_idle(crate::list::IDLE_FLOOR);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            recorded = record(false);
+            if recorded.is_ok() {
+                tracing::warn!("a host state prelude recorded after memory ran out and idle host memory was let go");
+            }
+        }
         if let Err(e) = recorded {
             fail(format_args!("a host state prelude did not record ({e})"));
         }

@@ -1978,6 +1978,23 @@ fn dynamic_slots(count: u32, null: u32) -> u32 {
     null.saturating_sub(count).min(most).max(DYNAMIC)
 }
 
+/// A descriptor heap from `make`, asked for once more when the driver is
+/// out of memory and the host let go of what it keeps idle
+/// (`crate::host::reclaim_for_oom`, at `at`). After crossducking/RAZDA4A-XEN
+/// 7e9c3b9 (`CpuViews::heap`) and ScarlettPort.
+fn heap_with_reclaim(
+    at: &str,
+    make: impl Fn() -> windows::core::Result<ID3D12DescriptorHeap>,
+) -> windows::core::Result<ID3D12DescriptorHeap> {
+    match make() {
+        Err(e) if e.code() == windows::Win32::Foundation::E_OUTOFMEMORY => {
+            crate::residency::allocation_error(&e);
+            if crate::host::reclaim_for_oom(at) { make() } else { Err(e) }
+        }
+        made => made,
+    }
+}
+
 impl HostHeap {
     pub(crate) fn new(sampler: bool, count: u32) -> Option<Self> {
         let host = host()?;
@@ -1987,16 +2004,18 @@ impl HostHeap {
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV
         };
         let make = |count: u32| -> windows::core::Result<ID3D12DescriptorHeap> {
-            // SAFETY: plain heap creation.
-            unsafe {
-                host.device
-                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                        Type: kind,
-                        NumDescriptors: count,
-                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-                        NodeMask: 0,
-                    })
-            }
+            heap_with_reclaim("making a host descriptor heap", || {
+                // SAFETY: plain heap creation.
+                unsafe {
+                    host.device
+                        .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                            Type: kind,
+                            NumDescriptors: count,
+                            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                            NodeMask: 0,
+                        })
+                }
+            })
         };
         // A view heap ends at the null slot shaders clamp view indices to
         // (`probe_view_limit`), whatever the title's own count: the title's
@@ -2129,14 +2148,18 @@ impl HostHeap {
     fn fill_null(&self, kind: D3D12_DESCRIPTOR_HEAP_TYPE, total: u32) -> windows::core::Result<()> {
         const BLOCK: u32 = 1 << 16;
         let Some(host) = host() else { return Ok(()) };
-        // SAFETY: plain heap creation and copies inside live heaps.
-        unsafe {
-            let block: ID3D12DescriptorHeap =
+        let block: ID3D12DescriptorHeap = heap_with_reclaim("making a CPU descriptor heap to fill with nulls", || {
+            // SAFETY: plain heap creation.
+            unsafe {
                 host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: kind,
                     NumDescriptors: BLOCK,
                     ..Default::default()
-                })?;
+                })
+            }
+        })?;
+        // SAFETY: copies inside live heaps.
+        unsafe {
             let start = block.GetCPUDescriptorHandleForHeapStart();
             let at = |i: u32| D3D12_CPU_DESCRIPTOR_HANDLE {
                 ptr: start.ptr + (i * self.step) as usize,
@@ -6983,16 +7006,19 @@ impl ListViews {
 
     fn new() -> Option<ListViews> {
         let host = host()?;
-        // SAFETY: plain object creation.
-        unsafe {
-            let heap: ID3D12DescriptorHeap = host
-                .device
-                .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+        let heap: ID3D12DescriptorHeap = heap_with_reclaim("making a list's CPU view heap", || {
+            // SAFETY: plain object creation.
+            unsafe {
+                host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
                     NumDescriptors: Self::SLOTS,
                     ..Default::default()
                 })
-                .ok()?;
+            }
+        })
+        .ok()?;
+        // SAFETY: plain queries of the live heap.
+        unsafe {
             let step = host.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
             let start = heap.GetCPUDescriptorHandleForHeapStart().ptr;
             Some(ListViews { recording: 0, heap, step, start, made: Default::default() })

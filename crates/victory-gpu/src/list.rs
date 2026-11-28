@@ -312,7 +312,8 @@ const IDLE_MOST: (usize, u64) = (512, 256 << 20);
 // Idle-list trim: memory stack by skornuta (skornuta/victory-memory-stack 57fb136, GPL-3.0),
 // patch 13 (and the idle trim of its base).
 
-/// Idle lists destroyed by [`idle_trim`] since the start.
+/// Idle lists destroyed by [`idle_trim`], [`let_go_idle`] and [`drain_idle`]
+/// since the start.
 #[cfg(windows)]
 pub(crate) static TRIMMED_LISTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -338,6 +339,78 @@ fn idle_trim() -> Option<u64> {
 #[cfg(windows)]
 fn stale(pushed_at: impl Iterator<Item = u64>, now: u64, max_age: u64) -> usize {
     pushed_at.take_while(|&t| now.saturating_sub(t) > max_age).count()
+}
+
+/// An emergency reclaim (`crate::host::maybe_emergency_reclaim`): every idle
+/// host list but the newest `keep` goes, oldest first, and how many went.
+/// They have run and were reset; nothing names them. After
+/// crossducking/RAZDA4A-XEN 7e9c3b9 (`drain_idle`, which keeps none) and
+/// ScarlettPort.
+#[cfg(windows)]
+pub(crate) fn drain_idle(keep: usize) -> usize {
+    let gone: Vec<Idle> = {
+        let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        let over = idle.0.len().saturating_sub(keep);
+        let gone: Vec<Idle> = idle.0.drain(..over).collect();
+        idle.1 -= gone.iter().map(|g| g.1).sum::<u64>();
+        gone
+    };
+    let n = gone.len();
+    TRIMMED_LISTS.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+    // Freed outside the lock: their scratch chunks go to the spare ones.
+    drop(gone);
+    n
+}
+
+/// The idle host lists that are always kept by [`let_go_idle`], however
+/// long they rested.
+pub(crate) const IDLE_FLOOR: usize = 64;
+
+/// How many of the idle lists, oldest first (`parked`: when each was put
+/// aside, in the order they were), to let go at `now`: those that rested
+/// `idle_ms` or longer, and under memory pressure every one but the newest
+/// [`IDLE_FLOOR`]. The newest are kept either way: lists are taken from the
+/// top, so the ones at the bottom are those a frame did not need.
+fn idle_to_drop(parked: &[u64], now: u64, idle_ms: u64, pressured: bool) -> usize {
+    let most = parked.len().saturating_sub(IDLE_FLOOR);
+    if pressured {
+        return most;
+    }
+    parked[..most].iter().take_while(|&&at| now.saturating_sub(at) >= idle_ms).count()
+}
+
+/// Once a second (`crate::host`'s sweep): lets go of idle host lists that
+/// rested long ([`idle_to_drop`]): for [`idle_trim`]'s time when that is
+/// set, else for `crate::host::ram_idle_ms` (2 to 10 s by free memory; five
+/// minutes with 12 GiB free on large PCs). A command allocator keeps the
+/// memory of the largest list ever recorded in it over every reset, so up to
+/// [`IDLE_MOST`] lists kept at their high-water mark hold far more than a
+/// frame takes. On a 16 GB PC (RTX 4060, 2026-11-27) runs ended with
+/// E_OUTOFMEMORY making or closing host lists. After ScarlettPort.
+/// `VICTORY_LIST_POOL_AGE=0`: kept until the cap (or [`idle_trim`]'s trim
+/// at recycling), as before.
+#[cfg(windows)]
+pub(crate) fn let_go_idle() {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_LIST_POOL_AGE").is_none_or(|v| v != "0")) {
+        return;
+    }
+    let idle_ms = idle_trim().map_or_else(|| crate::host::ram_idle_ms(crate::residency::headroom()), |s| s * 1000);
+    let pressured = crate::residency::pressured();
+    let gone: Vec<Idle> = {
+        let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        let parked: Vec<u64> = idle.0.iter().map(|i| i.2).collect();
+        let n = idle_to_drop(&parked, crate::host::now_ms(), idle_ms, pressured);
+        let gone: Vec<Idle> = idle.0.drain(..n).collect();
+        idle.1 -= gone.iter().map(|i| i.1).sum::<u64>();
+        gone
+    };
+    if !gone.is_empty() {
+        TRIMMED_LISTS.fetch_add(gone.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        tracing::debug!(lists = gone.len(), pressured, "idle host lists let go");
+    }
+    // Released outside the lock: freeing allocators takes the driver a while.
+    drop(gone);
 }
 
 /// Whether host lists that have run are used again (on by default;
@@ -2507,6 +2580,18 @@ static NEWER_THIN_FUNCTIONS: Table<160> = Table(thin::table(true));
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn idle_lists_that_rested_go_oldest_first_and_the_newest_stay() {
+        use super::{IDLE_FLOOR, idle_to_drop};
+        let parked: Vec<u64> = (0..100).collect();
+        assert_eq!(idle_to_drop(&parked, 50, 10_000, false), 0);
+        assert_eq!(idle_to_drop(&parked, 10_009, 10_000, false), 10);
+        assert_eq!(idle_to_drop(&parked, 1 << 20, 10_000, false), 100 - IDLE_FLOOR);
+        assert_eq!(idle_to_drop(&parked, 0, 10_000, true), 100 - IDLE_FLOOR);
+        assert_eq!(idle_to_drop(&parked[..IDLE_FLOOR], 1 << 20, 0, true), 0);
+        assert_eq!(idle_to_drop(&[], 0, 0, true), 0);
+    }
+
     use super::*;
     use crate::object::slot;
 
