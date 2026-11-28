@@ -7,6 +7,10 @@ launcher, nunca no repositório.
 - `POST /v1/recommend`: recebe o hardware, as configurações atuais e as últimas sessões; devolve
   as configurações recomendadas e o motivo de cada uma.
 - `GET /v1/health`: `{"ok": true, "model": "...", "budget_left_usd": 4.97}`.
+- `POST /v1/sessions`: o relatório de uma sessão de jogo (só se o jogador ativar no launcher).
+- `DELETE /v1/sessions/mine`: apaga todos os relatórios de uma instalação ("apagar meus dados").
+- `GET /v1/insights`: as combinações mais estáveis por classe de VRAM/RAM (só agregados).
+- `GET /admin`: o painel com as análises (protegido por `ADMIN_TOKEN`).
 
 Se o servidor recusar ou falhar (limite, orçamento, erro), o launcher usa as próprias regras
 (`launcher/src/rules.rs`). O servidor é só um "palpite melhor"; nada depende dele.
@@ -348,6 +352,169 @@ O catálogo `switches.json` pode ser uma lista de nomes, uma lista de objetos
 
 ---
 
+## Relatórios de sessão e painel
+
+O launcher pode (se o jogador ativar) mandar um relatório de cada sessão: hardware, configurações,
+duração, motivo de saída, fps, linhas de orçamento de memória e o log (já sem caminhos e dados
+pessoais). O painel `/admin` cruza tudo para mostrar quais configurações são mais estáveis em cada
+faixa de hardware e se algum build piorou.
+
+### Ligar o painel no Easypanel
+
+1. Gere um token (no seu PC ou no servidor):
+
+   ```sh
+   openssl rand -hex 32
+   ```
+
+2. No Easypanel, abra o serviço da API → **Environment** → adicione `ADMIN_TOKEN=<o token>` →
+   **Save** → **Deploy** (o serviço reinicia com a variável).
+3. Abra `https://<seu-domínio>/admin`, cole o token no formulário e entre. O navegador guarda um
+   cookie de sessão (HttpOnly, Secure, SameSite=Strict, vale 12 h); o token nunca vai na URL.
+4. Para sair: botão **Sair** no topo. Para trocar o token: mude `ADMIN_TOKEN` e faça deploy (todas
+   as sessões abertas caem).
+
+Sem `ADMIN_TOKEN`, todas as rotas `/admin` respondem 404. Tentativas erradas são limitadas
+(5 por IP e 50 no total a cada 15 minutos). Também dá para usar `Authorization: Bearer <token>`
+(ex.: `curl -H "Authorization: Bearer $TOKEN" https://<domínio>/admin/export.csv -o sessoes.csv`).
+
+Fora do Easypanel (Docker Compose): ponha `ADMIN_TOKEN=` no `.env` e rode `docker compose up -d`.
+
+O volume `/data` guarda tudo: `projectalpha.sqlite3` (limites, gasto, cache), `sessions.sqlite3`
+(relatórios e logs) e `sessions.salt` (o sal secreto dos hashes de instalação; **faça backup junto**:
+sem ele as sessões novas de uma instalação não se juntam às antigas).
+
+### O que o painel mostra
+
+- Totais (sessões, instalações, horas, taxa de crash, fps e duração medianos) e sessões por dia.
+- Taxa de crash e fps mediano por GPU, por classe de VRAM (≤6, 8, 10–12, 16, 20+ GB) e de RAM
+  (8, 16, 32+ GB). "Crash" = sessão que terminou em `crash`, `gpu_hung`, `out_of_ram` ou `gpu_command`.
+- A matriz de combinações (console × DLSS × geração de quadros × mip drop) por classe de VRAM/RAM,
+  com sessões, duração mediana, taxa de crash e fps mediano. A **mais estável** de cada classe (verde)
+  é a de menor limite superior de crash (intervalo de Wilson de 95%: poucas sessões contam como mais
+  arriscadas), depois a de maior duração; só entra quem tem pelo menos `ADMIN_MIN_COMBO` sessões.
+- Motivos de saída e códigos `device_removed` mais comuns.
+- Comparação por versão do launcher e commit do runtime (⚠ quando a taxa de crash está bem acima da
+  média do período): para ver se um build regrediu.
+- Filtros por período, fabricante da GPU, classe de VRAM/RAM, versão e commit; lista das últimas 100
+  sessões com detalhes e download do log (`.txt`).
+
+### Exportar
+
+**Exportar CSV** no topo do painel (respeita os filtros) ou `GET /admin/export.csv`: uma linha por
+sessão, sem os logs, com o hash curto da instalação.
+
+### O que fica guardado e por quanto tempo
+
+- Por sessão: hardware (GPU, VRAM, RAM, CPU, build do Windows, HAGS, ReBAR), configurações e
+  switches, controle, horário de início, duração, motivo e código de saída, fps, frames, orçamento e
+  pico de VRAM, RAM livre mínima, linhas de orçamento, código `device_removed`, versão do launcher,
+  commit do runtime e o log (comprimido).
+- A instalação só como hash SHA-256 com um sal secreto (`/data/sessions.salt`): agrupa as sessões
+  de uma instalação sem guardar o ID dela.
+- **Nenhum IP** nos relatórios (o limite diário usa um hash de IP com sal trocado todo dia, que some
+  no dia seguinte).
+- Cada relatório é apagado automaticamente depois de `RETENTION_DAYS` (padrão 90 dias).
+- O servidor recusa (422) relatórios com caminhos de usuário ou de unidade (`C:\`, `\Users\`,
+  `/Users/`, `/home/...`, `\\servidor\`) ou e-mails: se aparecer, é um erro no filtro do launcher.
+
+### LGPD
+
+- **Opt-in**: o launcher só manda relatórios se o jogador ativar.
+- **Pseudônimo**: nenhum nome, e-mail, caminho ou IP; a instalação vira um hash com sal secreto.
+- **Retenção**: 90 dias por padrão (`RETENTION_DAYS`).
+- **Eliminação a pedido**: o launcher chama `DELETE /v1/sessions/mine` com o `install_id` (botão
+  "apagar meus dados") e tudo daquela instalação é apagado na hora. Se alguém pedir por e-mail, peça
+  o `install_id` (aparece no launcher) e rode o mesmo pedido:
+
+  ```sh
+  curl -X DELETE https://<domínio>/v1/sessions/mine -H 'Content-Type: application/json' \
+    -H 'X-Project-Alpha: admin' -d '{"install_id":"<uuid>"}'
+  ```
+
+- Finalidade: melhorar as configurações recomendadas e o próprio runtime. Os dados não são vendidos
+  nem compartilhados; `/v1/insights` só publica agregados (mínimo de 20 sessões por grupo).
+
+### Contrato: `POST /v1/sessions`
+
+Cabeçalhos: `Content-Type: application/json`, `X-Project-Alpha: <build>`, opcionalmente
+`Content-Encoding: gzip` (recomendado). Limites: 1 MiB comprimido, 8 MiB descomprimido.
+
+```json
+{
+  "install_id": "6f1c1f7e-3a7e-4c55-9d1b-2b8f3c0e9a10",
+  "launcher_version": "0.2.0",
+  "runtime_commit": "a1b2c3d",
+  "lang": "pt-BR",
+  "hardware": {
+    "gpu": {"name": "NVIDIA GeForce RTX 4060", "vendor": "NVIDIA", "vram_gb": 8.0, "rtx_generation": 40, "driver": "581.29"},
+    "ram_gb": 15.8, "pagefile_gb": 20.0,
+    "cpu": {"name": "Intel(R) Core(TM) i5-14600KF", "cores": 14, "logical": 20, "avx2": true},
+    "windows_build": "22631.4460", "hags": true, "rebar": "ligado"
+  },
+  "settings": {
+    "console": "series-s", "dlss": "performance", "framegen": "0", "ray_tracing": false,
+    "mip_drop": "1", "residency": "off", "keyboard_mouse": false, "controller": "xbox",
+    "overrides": {"VICTORY_THIN": "1"}
+  },
+  "session": {
+    "started_at": "2026-11-28T17:30:00Z", "duration_s": 1380, "exit_reason": "closed", "exit_code": 0,
+    "avg_fps": 21.4, "min_fps": 9.8, "max_fps": 31.0, "p1_low_fps": 11.2, "frames": 29500,
+    "vram_budget_mb": 7600, "vram_peak_mb": 7420, "ram_free_min_mb": 2100,
+    "budget_lines": ["budget: VRAM 7.1/8 GB, shared 2.3 GB"],
+    "device_removed_code": null
+  },
+  "log": {"lines": ["[victory] start", "frame 100: 21 fps", "window closed"], "truncated": false}
+}
+```
+
+| Campo | Regras |
+|---|---|
+| `runtime_commit` | 1–64 caracteres `[0-9A-Za-z.+_-]` |
+| `hardware` | igual ao de `/v1/recommend` |
+| `settings` | os mesmos valores de `/v1/recommend` + `controller`: `xbox`, `playstation`, `generic`, `keyboard`, `none`; `overrides` até 200 `VICTORY_*` |
+| `session.started_at` | ISO 8601 **com fuso** (`Z` ou `+00:00`) |
+| `session.exit_reason` | `crash`, `gpu_hung`, `out_of_ram`, `gpu_command`, `menu_restart`, `closed`, `suspended`, `unknown` |
+| `session.exit_code` | inteiro ou `null` (aceita o código do Windows como sem sinal, até 4294967295) |
+| `avg_fps` / `min_fps` / `max_fps` / `p1_low_fps` | número ou `null` (`p1_low_fps` opcional) |
+| `frames`, `*_mb` | inteiros ≥ 0 (`*_mb` podem ser `null`) |
+| `budget_lines` | até 50, cada uma ≤ 300 caracteres |
+| `device_removed_code` | `"0x887A0006"` (hex) ou `null`/ausente |
+| `log.lines` | até 4000 linhas, cada uma ≤ 500 caracteres; tab permitido, outros caracteres de controle não (tire as cores ANSI) |
+| `log.truncated` | `true` se o launcher cortou o log |
+
+Respostas: `201 {"id": "9f2c4e1a7b3d5c60"}`; `403 client`; `413 too_large`; `415 content_type` /
+`content_encoding`; `400 bad_gzip`; `422 invalid` (inclui texto não filtrado, sem ecoar o valor);
+`429 rate_limit` (`scope`: `install` ou `ip`, 30 e 100 por dia por padrão).
+
+### `DELETE /v1/sessions/mine`
+
+Corpo `{"install_id": "<uuid>"}` (com `X-Project-Alpha`). Resposta `200 {"deleted": 12}`.
+
+### `GET /v1/insights?vram_class=8&ram_class=16`
+
+Público, sem cabeçalho, em cache por 10 min. Classes de VRAM `≤6` (ou `6`), `8`, `10–12` (ou `10-12`),
+`16`, `20+` (ou `20`); de RAM `8`, `16`, `32+` (ou `32`). Sem parâmetros: todas as classes.
+
+```json
+{
+  "min_sessions": 20,
+  "generated_at": "2026-11-28T20:00:00Z",
+  "classes": [{
+    "vram_class": "8", "ram_class": "16", "sessions": 412,
+    "best": {"console": "series-s", "dlss": "performance", "framegen": "0", "mip_drop": "1",
+             "sessions": 230, "crash_rate": 0.0348, "median_fps": 21.0, "median_duration_s": 1520},
+    "combos": ["... até 5, da mais estável para a menos ..."]
+  }]
+}
+```
+
+Só aparecem classes com 20+ sessões e combinações com 20+ sessões cada. Quando existe a classe do
+PC, o mesmo agregado vai para o modelo em `/v1/recommend` como "dados da comunidade" (na mensagem
+do usuário, para o prompt do sistema continuar em cache). `COMMUNITY_IN_PROMPT=0` desliga.
+
+---
+
 ## Desenvolvimento
 
 ```sh
@@ -356,4 +523,4 @@ python -m pytest server/tests        # sem chamadas reais à API (cliente simula
 ```
 
 Arquivos: `app/main.py` (rotas, limites, erros), `app/schemas.py` (formato do pedido/resposta),
-`app/claude.py` (prompt, chamada, custo, conferência da resposta), `app/limits.py` (SQLite).
+`app/claude.py` (prompt, chamada, custo, conferência da resposta), `app/limits.py` (limites, gasto e cache em SQLite), `app/sessions.py` (relatórios de sessão, retenção, agregados), `app/admin.py` (painel).

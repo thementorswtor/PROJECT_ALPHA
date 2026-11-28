@@ -1,16 +1,27 @@
-# Caddy: HTTPS (Let's Encrypt / ZeroSSL, automatic) for ${DOMAIN}, and only the two API paths.
+# Caddy: HTTPS (Let's Encrypt / ZeroSSL, automatic) for ${DOMAIN}, and only the API's paths.
+# (On Easypanel this file is not used: Easypanel's own proxy does the HTTPS.)
 {
 	# No admin API (apply changes with: docker compose restart caddy).
 	admin off
 }
 
 {$DOMAIN} {
-	request_body {
-		max_size 64KiB
+	# Session reports (gzip, up to 1 MiB compressed).
+	@sessions path /v1/sessions /v1/sessions/mine
+	handle @sessions {
+		request_body {
+			max_size 1MiB
+		}
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 
-	@api path /v1/health /v1/recommend
+	@api path /v1/health /v1/recommend /v1/insights /admin /admin/*
 	handle @api {
+		request_body {
+			max_size 64KiB
+		}
 		reverse_proxy api:8000 {
 			# The client's address, set by Caddy (never what the client sent): the API trusts
 			# this header only from Caddy.
