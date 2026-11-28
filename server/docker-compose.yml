@@ -1,0 +1,55 @@
+# Project Alpha recommendation server: the API (FastAPI) behind Caddy (automatic HTTPS).
+#   cp .env.example .env   # fill in ANTHROPIC_API_KEY and DOMAIN
+#   docker compose up -d --build
+name: projectalpha
+
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_PATH: /data/projectalpha.sqlite3
+      CATALOG_PATH: /app/catalog/switches.json
+    volumes:
+      - api-data:/data
+      # The launcher's switch catalog (the folder, read-only: switches.json is used if it is
+      # there; without it there are no switch suggestions). `z`: SELinux label (ignored elsewhere).
+      - ${CATALOG_DIR:-../launcher/assets}:/app/catalog:ro,z
+    expose:
+      - "8000"
+    networks:
+      - internal
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?defina DOMAIN no arquivo .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - internal
+
+volumes:
+  api-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  internal:

@@ -1,0 +1,34 @@
+# Caddy: HTTPS (Let's Encrypt / ZeroSSL, automatic) for ${DOMAIN}, and only the two API paths.
+{
+	# No admin API (apply changes with: docker compose restart caddy).
+	admin off
+}
+
+{$DOMAIN} {
+	request_body {
+		max_size 64KiB
+	}
+
+	@api path /v1/health /v1/recommend
+	handle @api {
+		reverse_proxy api:8000 {
+			# The client's address, set by Caddy (never what the client sent): the API trusts
+			# this header only from Caddy.
+			header_up X-Forwarded-For {remote_host}
+			transport http {
+				response_header_timeout 125s
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+}
