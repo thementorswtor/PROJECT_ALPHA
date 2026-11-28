@@ -20,7 +20,6 @@ hangs (`0x887A0006`), the NVIDIA driver faults while compiling a pipeline, or a 
 | Texture mip drop instead of black textures (adaptive 0/1/2, or fixed) | `VICTORY_TEXTURE_MIP_DROP` (adaptive) | ~4 GB of texture memory left out at drop 1 |
 | Packed mip tail always given (levels on demand never draw black) | `VICTORY_TILES_TAIL_ALWAYS` (on) | no black textures |
 | Near-empty texture blocks drained and given back | `VICTORY_POOL_DRAIN` (on) | |
-| Texture upgrades capped per frame (as RAGE's `HDTextureSwapsPerFrame`) | `VICTORY_TEXTURE_UPGRADES_PER_FRAME` (100) | |
 | Residency priorities; empty blocks evicted when over budget | `VICTORY_RESIDENCY_PRIORITY` (on; **experimental**, the launcher turns it off) | |
 | Emergency reclaim of idle host memory, with floor and backoff, after the bury lag; list/prelude retries on `E_OUTOFMEMORY` | `VICTORY_EMERGENCY_RECLAIM`, `VICTORY_RECLAIM_BACKOFF`, `VICTORY_PRELUDE_RETRY` (on) | |
 | Pipelines made one at a time while RAM is short (protects the driver) | `VICTORY_PIPELINE_RAM_GATE` (on) | |
@@ -32,8 +31,9 @@ hangs (`0x887A0006`), the NVIDIA driver faults while compiling a pipeline, or a 
 | **launcher-sp**: GUI launcher with hardware detection and automatic settings per PC | — | |
 
 Results on the RTX 4060 8 GB / 16 GB (Series S, DLSS Performance, no frame generation, no ray tracing): 26–28 fps in the
-world and cutscenes at the title's 30 fps cap with the budget on. **Known issue (being fixed):** builds from `652c9a1`
-on can end with `0x887A0001` after a few minutes; `575b2b5` with `VICTORY_TEXTURE_MIP_DROP=1` played 23 minutes.
+world and cutscenes at the title's 30 fps cap with the budget on. Builds `f728a52`–`92c2e25` could end with `0x887A0001`
+(invalid call) a few minutes in; a bisection with the bench showed it came from the per-frame texture-upgrade cap
+(`f728a52`), which is reverted (`18b0aab`). Re-verification in play is pending.
 
 ## How to play
 
