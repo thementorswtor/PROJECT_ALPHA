@@ -538,8 +538,8 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
 }
 
 /// The most bytes of windows outside buffers that lie in the card's memory
-/// and are filled by the CPU through the bus (`VICTORY_WINDOWS_BAR_MB`; 0, the
-/// default, none): one buffer (`D3D12_HEAP_TYPE_GPU_UPLOAD`), no CPU's side, no
+/// and are filled by the CPU through the bus (`VICTORY_WINDOWS_BAR_MB`; by
+/// default as below, 0: none): one buffer (`D3D12_HEAP_TYPE_GPU_UPLOAD`), no CPU's side, no
 /// copy to send and no list of changes, unlike [`window_card_most`]. The CPU
 /// only writes them, as no shader is declared to write a window; if one were,
 /// its snapshot and compare would read through the bus, right but slow. In a
@@ -548,11 +548,41 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
 ///
 /// Windows go there while a fifth of the card's budget is free, as with
 /// [`window_room_for`], which this comes before.
+///
+/// Unset, 1,024 MB on PCs with 20 GiB of RAM or less, none above: there
+/// the windows' copies, locked in the PC's memory for the card, ran it out
+/// and host lists could no longer be made (ScarlettPort, RTX 4060 8 GB,
+/// 16 GB, resizable BAR on, Series S, DLSS Performance, 2026-11-27: 0 runs
+/// of 6 lost with 1,024 or 2,048 MB against 2 of 3 with none; the memory
+/// shared with the card 4.5-5.3 GB against 5.9-7.4; 3,072 MB took the frame
+/// rate from 19 to 12 by crowding the card). Without a resizable BAR
+/// nothing goes there (`mapped_card_buffer` gives none), so the default
+/// changes nothing. The switch, when set, wins.
 fn window_mapped_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MOST.get_or_init(|| {
-        std::env::var("VICTORY_WINDOWS_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 20
+        let asked = std::env::var("VICTORY_WINDOWS_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        window_mapped_default(asked, crate::residency::total_ram()) << 20
     })
+}
+
+/// [`window_mapped_most`] in MB from the switch and the PC's RAM in bytes.
+fn window_mapped_default(asked_mb: Option<u64>, ram: Option<u64>) -> u64 {
+    asked_mb.unwrap_or(if ram.is_some_and(|r| r <= 20 << 30) { 1024 } else { 0 })
+}
+
+#[cfg(test)]
+mod window_mapped_tests {
+    #[test]
+    fn windows_go_to_bar_memory_by_default_on_small_pcs() {
+        use super::window_mapped_default;
+        assert_eq!(window_mapped_default(None, Some(16 << 30)), 1024);
+        assert_eq!(window_mapped_default(None, Some(20 << 30)), 1024);
+        assert_eq!(window_mapped_default(None, Some(32 << 30)), 0);
+        assert_eq!(window_mapped_default(None, None), 0);
+        assert_eq!(window_mapped_default(Some(0), Some(16 << 30)), 0);
+        assert_eq!(window_mapped_default(Some(2048), Some(64 << 30)), 2048);
+    }
 }
 
 /// Bytes alive of windows in card memory the CPU maps.
