@@ -1,0 +1,154 @@
+//! Project Alpha launcher: native Rust (eframe/egui), frameless fixed-size window. Starts the
+//! repository's victory.exe with settings picked for the PC (the rules of launcher-sp), checks
+//! what would stop the game, prepares shaders, keeps save backups and a run history.
+//! Adapted from ScarlettPort's launcher (GPL); see CREDITS.md.
+//!
+//!   ProjectAlpha.exe            the window
+//!   ProjectAlpha.exe --detect   prints the hardware detection and the recommendation as JSON
+//!   ProjectAlpha.exe --play     starts the game with the saved settings, without the window
+//!                               (what the F1 menu's SAVE AND RESTART runs)
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod checks;
+mod config;
+mod env;
+mod exitreason;
+mod history;
+mod hw;
+mod jobs;
+mod launch;
+mod paths;
+mod report;
+mod rules;
+mod saves;
+mod search;
+mod theme;
+mod ui;
+mod update;
+mod win;
+
+use eframe::egui;
+use std::io::Write;
+
+const HELP: &str = "Project Alpha launcher
+
+  ProjectAlpha.exe            abre a janela
+  ProjectAlpha.exe --detect   mostra a detecção do PC e a recomendação (JSON)
+  ProjectAlpha.exe --play     inicia o jogo com as configurações salvas, sem a janela
+                              (o SAVE AND RESTART do menu F1 usa este modo)
+  ProjectAlpha.exe --version
+";
+
+fn print(text: &str) {
+    win::attach_parent_console();
+    let mut out = std::io::stdout();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
+}
+
+/// `--detect`: what the launcher reads and decides, as launcher-sp's `detect` prints it.
+fn detect_json() -> String {
+    let (mut cfg, fresh) = app::initial_config();
+    let repo = paths::find_repo(&cfg.repo_dir);
+    let hw = hw::detect(repo.as_deref(), &cfg.game_dir, &cfg.streamline_dir);
+    let rec = rules::recommend(&hw);
+    if fresh {
+        // no saved settings: a start would use the recommendation (as --play does)
+        let game = cfg.game_dir.clone();
+        cfg = config::Config::from_recommendation(&rec, &hw);
+        cfg.game_dir = game;
+        cfg.saved_at = None;
+    }
+    let start = repo.as_deref().map(|r| {
+        let (choices, from_menu, set, source) = launch::plan(&cfg, r);
+        serde_json::json!({ "choices": choices, "from_menu": from_menu, "switch_source": source, "variables": set.0.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>() })
+    });
+    let v = serde_json::json!({ "hardware": hw, "recommendation": rec, "start": start, "launcher": { "version": app::VERSION, "config": paths::config_path(), "config_saved": !fresh } });
+    serde_json::to_string_pretty(&v).unwrap_or_default()
+}
+
+/// `--play`: starts the game with the saved settings (the recommendation when there are none).
+/// Exit code 0 when it started; a failure is shown in a message box as well (this program has no
+/// console of its own).
+fn play() -> i32 {
+    let preload = std::env::var("VICTORY_PRELOAD").is_ok_and(|v| v == "1");
+    let (mut cfg, fresh) = app::initial_config();
+    let Some(repo) = paths::find_repo(&cfg.repo_dir) else {
+        let e = "Repositório não encontrado (pasta com Cargo.toml e apps\\victory). Abra o launcher e escolha-o em Configurações.";
+        print(e);
+        win::message_box("Project Alpha", e, true);
+        return 1;
+    };
+    if fresh {
+        print("Sem configuração salva do launcher: detectando o PC e usando a recomendação...");
+        let hw = hw::detect(Some(&repo), &cfg.game_dir, &cfg.streamline_dir);
+        let rec = rules::recommend(&hw);
+        let game = cfg.game_dir.clone();
+        cfg = config::Config::from_recommendation(&rec, &hw);
+        cfg.game_dir = game;
+        cfg.saved_at = None;
+    }
+    match launch::start(&cfg, &repo, preload) {
+        Ok(s) => {
+            let mut line = format!("Jogo iniciado (pid {}): {}", s.pid, launch::describe(&s.choices, &s.framegen));
+            if !s.from_menu.is_empty() {
+                line += &format!("\nDo menu F1 (victory-settings.txt): {}", s.from_menu.join(", "));
+            }
+            if preload {
+                line += "\nCom PRELOAD SHADERS (VICTORY_PRELOAD=1).";
+            }
+            line += &format!("\nLogs: {}", s.err_log.display());
+            print(&line);
+            0
+        }
+        Err(e) => {
+            print(&format!("Falha ao iniciar: {e}"));
+            win::message_box("Project Alpha: falha ao iniciar", &e, true);
+            1
+        }
+    }
+}
+
+fn icon() -> egui::IconData {
+    match image::load_from_memory(app::LOGO_PNG) {
+        Ok(img) => {
+            let img = img.resize_exact(64, 64, image::imageops::FilterType::Lanczos3).to_rgba8();
+            egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
+        }
+        Err(_) => egui::IconData::default(),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |a: &str| args.iter().any(|x| x == a);
+    if has("--help") || has("-h") || has("/?") {
+        print(HELP);
+        return;
+    }
+    if has("--version") || has("-V") {
+        print(&format!("Project Alpha launcher {}", app::VERSION));
+        return;
+    }
+    if has("--detect") {
+        print(&detect_json());
+        return;
+    }
+    if has("--play") {
+        std::process::exit(play());
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Project Alpha")
+            .with_app_id("ProjectAlpha")
+            .with_inner_size(ui::WINDOW)
+            .with_icon(icon())
+            .with_resizable(false)
+            .with_decorations(false)
+            .with_transparent(false),
+        ..Default::default()
+    };
+    let _ = eframe::run_native("Project Alpha", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))));
+}

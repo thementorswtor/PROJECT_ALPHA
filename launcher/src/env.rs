@@ -1,0 +1,291 @@
+//! The environment of a start, built in the order launcher-sp (and ScarlettPort's play-vn.ps1)
+//! builds it: VILauncher's switches (or the same set embedded), DLSS / frame generation, the F1
+//! menu's saved switches, ray tracing / mip drop / residency from the choices, then the
+//! VICTORY_MENU_* variables and the game / cache / data folders.
+use crate::config::Choices;
+use crate::rules::DLSS_MODES;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The VILauncher switches play-vn.ps1 embeds, used when settings.json has none.
+pub const FALLBACK_SWITCHES: &str = "VICTORY_ALLOCATOR_TRIM=1\nVICTORY_AMBIENT=0.8\nVICTORY_AMBIENT_AIR=1.5\nVICTORY_AMBIENT_SPECULAR=1\nVICTORY_BUDGET_PACK=1\nVICTORY_CARD_AWAKE=1\nVICTORY_CARD_BUFFERS_MIN_KB=64\nVICTORY_CARD_REHASH_RUNS=1\nVICTORY_CARD_STEPS=2\nVICTORY_EARLY_DEPTH=1\nVICTORY_HEAP_SYNC_AT_SUBMIT=1\nVICTORY_HEAP_SYNC_FIRST=1\nVICTORY_INDIRECT_BATCH=2\nVICTORY_INDIRECT_WINDOW=1\nVICTORY_JOIN_COPIES=1\nVICTORY_JOIN_PARTS=8\nVICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298\nVICTORY_LEVELS_ON_DEMAND=0\nVICTORY_MAP_THREADS=1\nVICTORY_PIPELINE_BOOK=1\nVICTORY_POOL_SMALL=0\nVICTORY_PRELUDE_UPLOADS=1\nVICTORY_QUEUE_HOST_TEXTURES=0\nVICTORY_RELAY=2\nVICTORY_RELAY_COPY=1\nVICTORY_RIPE_BLOCKS=0\nVICTORY_SHOW_AFTER=1\nVICTORY_SHOW_NEW_LATER=1\nVICTORY_SLOT_EVICT=1\nVICTORY_SOFT_VIEWS=copies\nVICTORY_SPANS_QUICK=1\nVICTORY_SYNC_FINE=1\nVICTORY_SYNC_IN_PLACE=1\nVICTORY_TABLED_REREAD=1\nVICTORY_TEXTURE_CATCHUP=0\nVICTORY_TEXTURE_NO_WAIT=1\nVICTORY_TEXTURE_POOL=1\nVICTORY_TEXTURE_STAGE_MS=16\nVICTORY_THIN=1\nVICTORY_UPLOAD_AHEAD=1\nVICTORY_WC_NO_BACK=1\nVICTORY_WC_NO_BACK_MIN_KB=1024\nVICTORY_WIDE_BACK=1";
+
+/// The switches the choices decide (the menu's values for them are not passed on as they are).
+const CONTROLLED: [&str; 3] = ["VICTORY_BVH_BUILDER", "VICTORY_TEXTURE_MIP_DROP", "VICTORY_RESIDENCY_PRIORITY"];
+
+/// An ordered NAME=value list: setting a name that is there replaces its value in place (as a
+/// PowerShell [ordered] dictionary does).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Vars(pub Vec<(String, String)>);
+
+impl Vars {
+    pub fn set(&mut self, k: &str, v: impl Into<String>) {
+        let v = v.into();
+        match self.0.iter_mut().find(|(n, _)| n == k) {
+            Some(e) => e.1 = v,
+            None => self.0.push((k.to_string(), v)),
+        }
+    }
+    pub fn get(&self, k: &str) -> Option<&str> {
+        self.0.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+    }
+    #[allow(dead_code)]
+    pub fn contains(&self, k: &str) -> bool {
+        self.get(k).is_some()
+    }
+    pub fn remove(&mut self, k: &str) {
+        self.0.retain(|(n, _)| n != k);
+    }
+    #[allow(dead_code)]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &(String, String)> {
+        self.0.iter()
+    }
+}
+
+/// `VICTORY_NAME=value` lines (`^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$`, value trimmed).
+pub fn parse_switches(text: &str) -> Vars {
+    let mut v = Vars::default();
+    for line in text.lines() {
+        let l = line.trim_start();
+        let Some(eq) = l.find('=') else { continue };
+        let name = l[..eq].trim_end();
+        let ok = name.starts_with("VICTORY_") && name.len() > 8 && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        if ok {
+            v.set(name, l[eq + 1..].trim());
+        }
+    }
+    v
+}
+
+/// The F1 menu's file and when it was written.
+pub fn read_menu(path: &Path) -> (Vars, Option<SystemTime>) {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&bytes)).into_owned();
+            (parse_switches(&text), std::fs::metadata(path).and_then(|m| m.modified()).ok())
+        }
+        Err(_) => (Vars::default(), None),
+    }
+}
+
+/// The choices a start uses: the launcher's saved ones, unless the F1 menu saved after them (its
+/// file is newer), in which case the menu's console / DLSS / frame generation / ray tracing / mip
+/// drop / residency stand in. Returns the choices and the names the menu decided.
+pub fn resolve(c: &Choices, saved_at: Option<u64>, menu: &Vars, menu_time: Option<SystemTime>) -> (Choices, Vec<&'static str>) {
+    let mut c = c.clone();
+    let mut from = Vec::new();
+    if menu.is_empty() {
+        return (c, from);
+    }
+    let menu_secs = menu_time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+    let newer = match (saved_at, menu_secs) {
+        (None, _) => true,
+        (Some(s), Some(m)) => m > s,
+        (Some(_), None) => false,
+    };
+    if !newer {
+        return (c, from);
+    }
+    if let Some(v) = menu.get("VICTORY_MENU_CONSOLE").filter(|v| *v == "series-s" || *v == "series-x") {
+        c.console = v.to_string();
+        from.push("console");
+    }
+    if let Some(v) = menu.get("VICTORY_MENU_DLSS").filter(|v| DLSS_MODES.contains(v)) {
+        c.dlss = v.to_string();
+        from.push("dlss");
+    }
+    if let Some(fg) = menu.get("VICTORY_MENU_FRAMEGEN") {
+        c.framegen = if fg.len() == 1 && ("2"..="6").contains(&fg) { fg.to_string() } else if fg == "1" { "2".into() } else { "0".into() };
+        from.push("framegen");
+    }
+    if let Some(v) = menu.get("VICTORY_BVH_BUILDER") {
+        c.ray_tracing = v == "1";
+        from.push("ray_tracing");
+    }
+    if let Some(v) = menu.get("VICTORY_TEXTURE_MIP_DROP") {
+        c.mip_drop = if v.len() == 1 && ("0"..="3").contains(&v) { v.to_string() } else { "auto".into() };
+        from.push("mip_drop");
+    }
+    if let Some(v) = menu.get("VICTORY_RESIDENCY_PRIORITY") {
+        c.residency_off = v == "0";
+        from.push("residency_off");
+    }
+    (c, from)
+}
+
+/// The fixed places a start names.
+#[derive(Debug, Clone)]
+pub struct Places {
+    pub menu_file: PathBuf,
+    /// The program the F1 menu's SAVE AND RESTART runs (this launcher, with `--play`).
+    pub menu_play: PathBuf,
+    pub menu_args: String,
+    pub cache_dir: PathBuf,
+    pub data_dir: PathBuf,
+    /// The Streamline folder found (None: the configured one is passed as it is).
+    pub streamline_found: Option<PathBuf>,
+}
+
+/// The environment of a start (Get-VnEnvironment). `switches`: VILauncher's, or None for the
+/// embedded list. Returns the variables and where the switches came from.
+pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) -> (Vars, &'static str) {
+    let (text, source) = match switches {
+        Some(s) => (s, "VILauncher settings.json"),
+        None => (FALLBACK_SWITCHES, "lista embutida (play-vn.ps1)"),
+    };
+    let mut set = parse_switches(text);
+    let dlss = c.dlss.as_str();
+    let fg_x = c.framegen.as_str();
+    let fg_on = fg_x.len() == 1 && ("2"..="6").contains(&fg_x);
+    let sl = places.streamline_found.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| c.streamline_dir.clone());
+    if dlss != "off" {
+        set.set("VICTORY_DLSS", "1");
+        set.set("VICTORY_DLSS_MODE", dlss);
+        set.set("VICTORY_STREAMLINE_DIR", sl);
+        if fg_on {
+            set.set("VICTORY_FRAMEGEN", "1");
+            set.set("VICTORY_FRAMEGEN_X", fg_x);
+        }
+    }
+    for (k, v) in menu.iter() {
+        if !k.starts_with("VICTORY_MENU_") && !CONTROLLED.contains(&k.as_str()) {
+            set.set(k, v.clone());
+        }
+    }
+    for k in CONTROLLED {
+        set.remove(k);
+    }
+    if c.ray_tracing {
+        set.set("VICTORY_BVH_BUILDER", "1");
+    }
+    if c.mip_drop.len() == 1 && ("0"..="3").contains(&c.mip_drop.as_str()) {
+        set.set("VICTORY_TEXTURE_MIP_DROP", c.mip_drop.clone());
+    }
+    if c.residency_off {
+        set.set("VICTORY_RESIDENCY_PRIORITY", "0");
+    }
+    set.set("VICTORY_MENU_CONSOLE", c.console.clone());
+    set.set("VICTORY_MENU_DLSS", dlss);
+    let fg_menu = if set.get("VICTORY_FRAMEGEN") == Some("1") { fg_x.to_string() } else { "0".into() };
+    set.set("VICTORY_MENU_FRAMEGEN", fg_menu);
+    set.set("VICTORY_MENU_FILE", places.menu_file.display().to_string());
+    set.set("VICTORY_MENU_PLAY", places.menu_play.display().to_string());
+    set.set("VICTORY_MENU_ARGS", places.menu_args.clone());
+    set.set("VICTORY_GAME_DIR", c.game_dir.clone());
+    set.set("VICTORY_CACHE_DIR", places.cache_dir.display().to_string());
+    set.set("VICTORY_DATA_DIR", places.data_dir.display().to_string());
+    (set, source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn choices() -> Choices {
+        Choices {
+            game_dir: "G:\\Game".into(),
+            streamline_dir: "G:\\sl".into(),
+            build: "release".into(),
+            console: "series-s".into(),
+            dlss: "performance".into(),
+            framegen: "0".into(),
+            ray_tracing: false,
+            mip_drop: "1".into(),
+            residency_off: true,
+        }
+    }
+
+    fn places() -> Places {
+        Places {
+            menu_file: "G:\\repo\\victory-settings.txt".into(),
+            menu_play: "G:\\repo\\launcher\\ProjectAlpha.exe".into(),
+            menu_args: "--play".into(),
+            cache_dir: "C:\\cache".into(),
+            data_dir: "C:\\data".into(),
+            streamline_found: Some("G:\\repo\\nvidia-sdk\\Streamline\\bin\\x64".into()),
+        }
+    }
+
+    #[test]
+    fn switch_lines() {
+        let v = parse_switches("  VICTORY_A = 1 \nnot this\nVICTORY_lower=1\nVICTORY_B=x=y\r\n# VICTORY_C=1\nVICTORY_A=2\nVICTORY_=3");
+        assert_eq!(v.0, vec![("VICTORY_A".to_string(), "2".to_string()), ("VICTORY_B".to_string(), "x=y".to_string())]);
+        assert_eq!(parse_switches(FALLBACK_SWITCHES).len(), 43);
+    }
+
+    #[test]
+    fn menu_stands_in_only_when_newer() {
+        let menu = parse_switches("VICTORY_MENU_CONSOLE=series-x\nVICTORY_MENU_DLSS=quality\nVICTORY_MENU_FRAMEGEN=1\nVICTORY_BVH_BUILDER=1\nVICTORY_TEXTURE_MIP_DROP=auto\nVICTORY_RESIDENCY_PRIORITY=1");
+        let at = |s| Some(UNIX_EPOCH + Duration::from_secs(s));
+        let (c, from) = resolve(&choices(), Some(1000), &menu, at(2000));
+        assert_eq!((c.console.as_str(), c.dlss.as_str(), c.framegen.as_str(), c.mip_drop.as_str()), ("series-x", "quality", "2", "auto"));
+        assert!(c.ray_tracing && !c.residency_off);
+        assert_eq!(from, ["console", "dlss", "framegen", "ray_tracing", "mip_drop", "residency_off"]);
+        let (c, from) = resolve(&choices(), Some(3000), &menu, at(2000));
+        assert_eq!(c, choices(), "the launcher saved after the menu");
+        assert!(from.is_empty());
+        let (c, _) = resolve(&choices(), None, &menu, at(2000));
+        assert_eq!(c.console, "series-x", "never saved: the menu wins");
+        let bad = parse_switches("VICTORY_MENU_CONSOLE=ps5\nVICTORY_MENU_DLSS=ultra\nVICTORY_MENU_FRAMEGEN=9");
+        let (c, from) = resolve(&choices(), None, &bad, at(1));
+        assert_eq!((c.console.as_str(), c.dlss.as_str(), c.framegen.as_str()), ("series-s", "performance", "0"));
+        assert_eq!(from, ["framegen"]);
+    }
+
+    #[test]
+    fn environment_in_play_vn_order() {
+        let menu = parse_switches("VICTORY_MENU_CONSOLE=series-x\nVICTORY_HDR=1\nVICTORY_BVH_BUILDER=1\nVICTORY_THIN=0");
+        let (set, source) = build(&choices(), &menu, Some("VICTORY_THIN=1\nVICTORY_TEXTURE_MIP_DROP=3\nVICTORY_RELAY=2"), &places());
+        assert_eq!(source, "VILauncher settings.json");
+        assert_eq!(set.get("VICTORY_THIN"), Some("0"), "the menu's switches win over VILauncher's, in place");
+        assert_eq!(set.0[0].0, "VICTORY_THIN");
+        assert_eq!(set.get("VICTORY_HDR"), Some("1"));
+        assert_eq!(set.get("VICTORY_BVH_BUILDER"), None, "ray tracing comes from the choices");
+        assert_eq!(set.get("VICTORY_TEXTURE_MIP_DROP"), Some("1"));
+        assert_eq!(set.get("VICTORY_RESIDENCY_PRIORITY"), Some("0"));
+        assert_eq!(set.get("VICTORY_DLSS"), Some("1"));
+        assert_eq!(set.get("VICTORY_DLSS_MODE"), Some("performance"));
+        assert_eq!(set.get("VICTORY_STREAMLINE_DIR"), Some("G:\\repo\\nvidia-sdk\\Streamline\\bin\\x64"));
+        assert_eq!(set.get("VICTORY_FRAMEGEN"), None);
+        assert_eq!(set.get("VICTORY_MENU_CONSOLE"), Some("series-s"), "the resolved choice, not the menu line");
+        assert_eq!(set.get("VICTORY_MENU_FRAMEGEN"), Some("0"));
+        assert_eq!(set.get("VICTORY_MENU_FILE"), Some("G:\\repo\\victory-settings.txt"));
+        assert_eq!(set.get("VICTORY_MENU_PLAY"), Some("G:\\repo\\launcher\\ProjectAlpha.exe"));
+        assert_eq!(set.get("VICTORY_MENU_ARGS"), Some("--play"));
+        assert_eq!(set.get("VICTORY_GAME_DIR"), Some("G:\\Game"));
+        assert_eq!(set.get("VICTORY_CACHE_DIR"), Some("C:\\cache"));
+        assert_eq!(set.get("VICTORY_DATA_DIR"), Some("C:\\data"));
+        let tail: Vec<&str> = set.0.iter().rev().take(9).map(|(k, _)| k.as_str()).collect();
+        assert_eq!(tail[0], "VICTORY_DATA_DIR");
+        assert_eq!(tail[8], "VICTORY_MENU_CONSOLE");
+    }
+
+    #[test]
+    fn frame_generation_and_dlss_off() {
+        let mut c = choices();
+        c.framegen = "3".into();
+        c.mip_drop = "auto".into();
+        c.ray_tracing = true;
+        c.residency_off = false;
+        let (set, source) = build(&c, &Vars::default(), None, &places());
+        assert_eq!(source, "lista embutida (play-vn.ps1)");
+        assert_eq!((set.get("VICTORY_FRAMEGEN"), set.get("VICTORY_FRAMEGEN_X"), set.get("VICTORY_MENU_FRAMEGEN")), (Some("1"), Some("3"), Some("3")));
+        assert_eq!(set.get("VICTORY_BVH_BUILDER"), Some("1"));
+        assert_eq!(set.get("VICTORY_TEXTURE_MIP_DROP"), None, "adaptive: the build decides");
+        assert_eq!(set.get("VICTORY_RESIDENCY_PRIORITY"), None);
+        c.dlss = "off".into();
+        let mut p = places();
+        p.streamline_found = None;
+        let (set, _) = build(&c, &Vars::default(), None, &p);
+        assert_eq!((set.get("VICTORY_DLSS"), set.get("VICTORY_FRAMEGEN"), set.get("VICTORY_STREAMLINE_DIR")), (None, None, None), "frame generation needs DLSS");
+        assert_eq!(set.get("VICTORY_MENU_DLSS"), Some("off"));
+        assert_eq!(set.get("VICTORY_MENU_FRAMEGEN"), Some("0"));
+    }
+}

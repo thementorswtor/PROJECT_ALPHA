@@ -1,0 +1,1052 @@
+//! The launcher's state and what its buttons do. Drawing is in ui.rs.
+use crate::checks::{self, Check, Fix, Level};
+use crate::config::{self, Config};
+use crate::exitreason::{self, ExitReason, FpsStats};
+use crate::history::{self, Run};
+use crate::hw::{self, HeavyApp, Hardware};
+use crate::jobs::{self, Job};
+use crate::rules::{self, Recommendation};
+use crate::{launch, paths, report, saves, update, win};
+use eframe::egui;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant, SystemTime};
+
+pub const DISCORD_URL: &str = "https://discord.gg/YhvqMpd7d";
+pub const GITHUB_URL: &str = update::REPO_URL;
+pub const VICTORY_URL: &str = "https://github.com/trustno1-coder/VIctory-NVIDIA";
+pub const SCARLETTPORT_URL: &str = "https://github.com/ZigZagBoi1/ScarlettPort";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const JOB_LINES: usize = 400;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Play,
+    Pc,
+    Checks,
+    Prep,
+    Saves,
+    Logs,
+    Settings,
+    Wizard,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick {
+    Game,
+    Repo,
+    Streamline,
+}
+
+pub enum Msg {
+    Detected(Box<Hardware>),
+    Commands(PathBuf, Vec<String>),
+    Update(Result<update::Info, String>),
+    Job(jobs::Event),
+    Fps(String, Option<FpsStats>),
+    Picked(Pick, Option<PathBuf>),
+    AppClosed(String),
+    SavesDone(Result<String, String>),
+    ReportDone(Result<PathBuf, String>),
+    SearchFound(PathBuf),
+    SearchEnded,
+}
+
+#[derive(Clone, Debug)]
+pub enum Action {
+    PlayAnyway,
+    CloseApp(HeavyApp),
+    Restore(PathBuf),
+    Build,
+    FetchDlss,
+    FetchD3d12,
+}
+
+pub enum Modal {
+    Confirm { title: String, body: String, yes: String, no: Option<String>, action: Action },
+    Info { title: String, body: String },
+}
+
+enum Proc {
+    Child(std::process::Child),
+    Pid(win::Watch),
+}
+
+impl Proc {
+    fn poll(&mut self) -> Option<Option<i32>> {
+        match self {
+            Proc::Child(c) => match c.try_wait() {
+                Ok(Some(s)) => Some(s.code()),
+                Ok(None) => None,
+                Err(_) => Some(None),
+            },
+            Proc::Pid(w) => w.poll(),
+        }
+    }
+}
+
+pub struct Running {
+    proc: Proc,
+    pub pid: u32,
+    pub err_log: PathBuf,
+    pub base: String,
+    pub started: Instant,
+    pub started_unix: u64,
+    pub started_display: String,
+    pub setup: String,
+}
+
+pub struct Art {
+    pub splash: Option<egui::TextureHandle>,
+    pub cover: Option<egui::TextureHandle>,
+    pub logo: Option<egui::TextureHandle>,
+}
+
+pub struct App {
+    pub page: Page,
+    pub cfg: Config,
+    pub repo: Option<PathBuf>,
+    pub hw: Option<Hardware>,
+    pub rec: Option<Recommendation>,
+    pub detecting: bool,
+    pub running: Option<Running>,
+    pub live_fps: Option<f32>,
+    fps_at: Instant,
+    pub history: Vec<Run>,
+    /// After an F1 SAVE AND RESTART: when to look for the new run from, until when.
+    restart_watch: Option<(Instant, SystemTime, u32)>,
+    pub job: Option<Job>,
+    pub job_log: VecDeque<String>,
+    pub job_result: Option<(bool, String)>,
+    /// victory.exe's subcommands, and the exe they were asked from.
+    pub commands: Vec<String>,
+    commands_for: Option<PathBuf>,
+    pub update: Option<Result<update::Info, String>>,
+    pub update_busy: bool,
+    pub modal: Option<Modal>,
+    close_queue: VecDeque<HeavyApp>,
+    pub status: (String, Level),
+    pub backups: Vec<saves::Backup>,
+    pub saves_note: String,
+    pub saves_busy: bool,
+    pub report_note: String,
+    pub report_busy: bool,
+    pub tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    pub art: Art,
+    pub wizard_step: usize,
+    pub search: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub found_games: Vec<PathBuf>,
+    pub game_edit: String,
+    pub repo_edit: String,
+    pub sl_edit: String,
+    live_at: Instant,
+    pub minimized: bool,
+    pub shot: Option<(String, u32)>,
+    /// The checks of the last second (they look at files; the screens ask every frame).
+    checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
+}
+
+fn texture(ctx: &egui::Context, name: &str, bytes: &[u8], max_w: u32) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > max_w { img.resize(max_w, max_w * img.height() / img.width(), image::imageops::FilterType::Triangle) } else { img };
+    let rgba = img.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()), egui::TextureOptions::LINEAR))
+}
+
+pub const SPLASH_PNG: &[u8] = include_bytes!("../assets/resource_splash.png");
+pub const COVER_PNG: &[u8] = include_bytes!("../assets/resource_480.png");
+pub const LOGO_PNG: &[u8] = include_bytes!("../assets/resource_150.png");
+
+/// The settings at start: the launcher's own, else launcher-sp's imported, else new ones (the
+/// game folder VILauncher knows; the rest from the recommendation once the PC is read).
+pub fn initial_config() -> (Config, bool) {
+    if let Some(c) = config::load(&paths::config_path()) {
+        return (c, false);
+    }
+    if let Some(c) = config::import_launcher_sp(&paths::launcher_sp_config()) {
+        return (c, false);
+    }
+    (Config { game_dir: paths::vilauncher_game_dir(), ..Config::default() }, true)
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+        crate::theme::install(&cc.egui_ctx);
+        let (tx, rx) = channel();
+        let (cfg, fresh) = initial_config();
+        let repo = paths::find_repo(&cfg.repo_dir);
+        let ctx = &cc.egui_ctx;
+        let art = Art { splash: texture(ctx, "splash", SPLASH_PNG, 1600), cover: texture(ctx, "cover", COVER_PNG, 480), logo: texture(ctx, "logo", LOGO_PNG, 150) };
+        let args: Vec<String> = std::env::args().collect();
+        let mut app = App {
+            page: if cfg.wizard_done { Page::Play } else { Page::Wizard },
+            game_edit: cfg.game_dir.clone(),
+            repo_edit: repo.as_ref().map(|r| r.display().to_string()).unwrap_or_else(|| cfg.repo_dir.clone()),
+            sl_edit: cfg.streamline_dir.clone(),
+            cfg,
+            repo,
+            hw: None,
+            rec: None,
+            detecting: false,
+            running: None,
+            live_fps: None,
+            fps_at: Instant::now(),
+            history: history::load(&paths::history_path()),
+            restart_watch: None,
+            job: None,
+            job_log: VecDeque::new(),
+            job_result: None,
+            commands: Vec::new(),
+            commands_for: None,
+            update: None,
+            update_busy: false,
+            modal: None,
+            close_queue: VecDeque::new(),
+            status: (String::new(), Level::Ok),
+            backups: saves::list(&paths::backups_dir()),
+            saves_note: String::new(),
+            saves_busy: false,
+            report_note: String::new(),
+            report_busy: false,
+            tx,
+            rx,
+            art,
+            wizard_step: 0,
+            search: None,
+            found_games: Vec::new(),
+            live_at: Instant::now(),
+            minimized: false,
+            shot: args.iter().find_map(|a| a.strip_prefix("--screenshot=").map(|p| (p.to_string(), 0))),
+            checks_cache: std::cell::RefCell::new(None),
+        };
+        if fresh {
+            // marks the settings as not yet decided: the recommendation fills them in
+            app.cfg.saved_at = None;
+        }
+        app.detect();
+        app.ask_commands();
+        if app.cfg.check_updates && app.shot.is_none() {
+            app.check_update();
+        }
+        if let Some(p) = args.iter().find_map(|a| a.strip_prefix("--page=")) {
+            app.page = match p {
+                "pc" => Page::Pc,
+                "checks" => Page::Checks,
+                "prep" => Page::Prep,
+                "saves" => Page::Saves,
+                "logs" => Page::Logs,
+                "settings" => Page::Settings,
+                "wizard" => Page::Wizard,
+                _ => Page::Play,
+            };
+        }
+        if let Some(n) = args.iter().find_map(|a| a.strip_prefix("--wizard=").and_then(|n| n.parse().ok())) {
+            app.page = Page::Wizard;
+            app.wizard_step = n;
+        }
+        // a game started by the F1 menu or another launcher is followed too
+        if let Some(pid) = hw::victory_running().into_iter().next() {
+            app.attach(pid, launch::newest_log_since(SystemTime::UNIX_EPOCH));
+        }
+        app
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    pub fn save(&mut self) {
+        self.recheck();
+        let _ = config::save(&paths::config_path(), &self.cfg);
+    }
+
+    /// Saves the choices as decided now (the F1 menu's older file no longer stands in).
+    pub fn save_choices(&mut self) {
+        self.cfg.saved_at = Some(config::now_unix());
+        self.save();
+    }
+
+    pub fn exe(&self) -> Option<PathBuf> {
+        self.repo.as_ref().map(|r| paths::victory_exe(r, &self.cfg.build))
+    }
+
+    pub fn exe_present(&self) -> bool {
+        self.exe().is_some_and(|e| e.is_file())
+    }
+
+    /// The paths part of the detection and the recommendation, again (a folder changed).
+    pub fn refresh_paths(&mut self) {
+        self.recheck();
+        let repo = self.repo.clone();
+        if let Some(hw) = &mut self.hw {
+            hw.paths = hw::paths_info(repo.as_deref(), &self.cfg.game_dir, &self.cfg.streamline_dir);
+            self.rec = Some(rules::recommend(hw));
+        }
+        self.ask_commands();
+    }
+
+    pub fn detect(&mut self) {
+        if self.detecting {
+            return;
+        }
+        self.detecting = true;
+        let (repo, game, sl, tx) = (self.repo.clone(), self.cfg.game_dir.clone(), self.cfg.streamline_dir.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            let hw = hw::detect(repo.as_deref(), &game, &sl);
+            let _ = tx.send(Msg::Detected(Box::new(hw)));
+        });
+    }
+
+    /// Asks the chosen victory.exe which commands it has (once per exe and build time).
+    pub fn ask_commands(&mut self) {
+        let Some(exe) = self.exe().filter(|e| e.is_file()) else {
+            self.commands.clear();
+            self.commands_for = None;
+            return;
+        };
+        if self.commands_for.as_ref() == Some(&exe) {
+            return;
+        }
+        self.commands_for = Some(exe.clone());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let c = jobs::victory_commands(&exe);
+            let _ = tx.send(Msg::Commands(exe, c));
+        });
+    }
+
+    pub fn has_command(&self, c: &str) -> bool {
+        self.commands.iter().any(|x| x == c)
+    }
+
+    /// The preparation commands this victory.exe has (`preload`, `shaders`, `warm`).
+    pub fn prep_commands(&self) -> Vec<&'static str> {
+        ["preload", "shaders", "warm"].into_iter().filter(|c| self.has_command(c)).collect()
+    }
+
+    pub fn check_update(&mut self) {
+        self.update_busy = true;
+        let head = self.repo.as_deref().and_then(update::local_head);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Update(update::check(head)));
+        });
+    }
+
+    pub fn restore_recommended(&mut self) {
+        if let Some(rec) = self.rec.clone() {
+            self.cfg.apply_recommendation(&rec);
+            self.save_choices();
+            self.set_status("Configurações recomendadas restauradas.", Level::Ok);
+        }
+    }
+
+    pub fn set_status(&mut self, text: impl Into<String>, level: Level) {
+        self.status = (text.into(), level);
+    }
+
+    pub fn pick(&mut self, what: Pick) {
+        let tx = self.tx.clone();
+        let start = match what {
+            Pick::Game => self.game_edit.clone(),
+            Pick::Repo => self.repo_edit.clone(),
+            Pick::Streamline => self.sl_edit.clone(),
+        };
+        std::thread::spawn(move || {
+            let title = match what {
+                Pick::Game => "Pasta do jogo (com game_scarlett_master.exe)",
+                Pick::Repo => "Pasta do repositório (com Cargo.toml e apps\\victory)",
+                Pick::Streamline => "Pasta do Streamline (com sl.interposer.dll)",
+            };
+            let mut d = rfd::FileDialog::new().set_title(title);
+            if Path::new(start.trim()).is_dir() {
+                d = d.set_directory(start.trim());
+            }
+            let _ = tx.send(Msg::Picked(what, d.pick_folder()));
+        });
+    }
+
+    /// A folder typed or picked.
+    pub fn use_folder(&mut self, what: Pick, dir: PathBuf) {
+        match what {
+            Pick::Game => match paths::normalize_game(&dir) {
+                Some(found) => {
+                    self.cfg.game_dir = found.display().to_string();
+                    self.game_edit = self.cfg.game_dir.clone();
+                    self.set_status(format!("Pasta do jogo: {}", self.cfg.game_dir), Level::Ok);
+                }
+                None => {
+                    self.cfg.game_dir = dir.display().to_string();
+                    self.game_edit = self.cfg.game_dir.clone();
+                    self.set_status(format!("Essa pasta não tem {}.", paths::GAME_EXE), Level::Bad);
+                }
+            },
+            Pick::Repo => {
+                if paths::is_repo(&dir) {
+                    self.cfg.repo_dir = dir.display().to_string();
+                    self.repo = Some(dir.clone());
+                    self.set_status(format!("Repositório: {}", dir.display()), Level::Ok);
+                } else {
+                    self.set_status("Essa pasta não é o repositório (precisa de Cargo.toml e apps\\victory).", Level::Bad);
+                }
+                self.repo_edit = dir.display().to_string();
+            }
+            Pick::Streamline => {
+                self.cfg.streamline_dir = dir.display().to_string();
+                self.sl_edit = self.cfg.streamline_dir.clone();
+                if !paths::has_streamline(&dir) {
+                    self.set_status("Essa pasta não tem sl.interposer.dll.", Level::Warn);
+                }
+            }
+        }
+        self.save();
+        self.refresh_paths();
+    }
+
+    pub fn start_search(&mut self) {
+        if self.search.is_some() {
+            return;
+        }
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.search = Some(cancel.clone());
+        self.found_games.clear();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let starts = crate::search::starts(&crate::search::fixed_drives(), crate::search::home().as_deref());
+            let ftx = tx.clone();
+            crate::search::search(&starts, paths::GAME_EXE, Instant::now() + crate::search::LIMIT, &cancel, |p| {
+                let _ = ftx.send(Msg::SearchFound(p));
+            });
+            let _ = tx.send(Msg::SearchEnded);
+        });
+    }
+
+    // ------------------------------------------------------------------ checks
+
+    pub fn checks(&self) -> Vec<Check> {
+        if let Some((at, v)) = &*self.checks_cache.borrow() {
+            if at.elapsed() < Duration::from_millis(1000) {
+                return v.clone();
+            }
+        }
+        let v = self.compute_checks();
+        *self.checks_cache.borrow_mut() = Some((Instant::now(), v.clone()));
+        v
+    }
+
+    /// Forget the cached checks (a setting, a folder or the detection changed).
+    pub fn recheck(&self) {
+        *self.checks_cache.borrow_mut() = None;
+    }
+
+    fn compute_checks(&self) -> Vec<Check> {
+        let Some(hw) = &self.hw else { return Vec::new() };
+        let repo = self.repo.as_deref();
+        let exe = self.exe();
+        let exe_dir = exe.as_ref().and_then(|e| e.parent().map(Path::to_path_buf));
+        let choices = self.cfg.choices();
+        checks::run(&checks::Inputs {
+            hw,
+            choices: &choices,
+            repo_found: repo.is_some(),
+            exe_present: exe.as_ref().is_some_and(|e| e.is_file()),
+            exe_path: exe.as_ref().map(|e| e.display().to_string()).unwrap_or_default(),
+            d3d12_present: exe_dir.as_ref().is_some_and(|d| d.join("D3D12").join("D3D12Core.dll").is_file()),
+            d3d12_sources: paths::d3d12_sources(repo, &self.cfg.build),
+            d3d12_fetch: self.has_command("get-d3d12") || repo.is_some_and(|r| r.join("scripts").join("get-d3d12.ps1").is_file()),
+            cargo: paths::cargo_exe().is_some(),
+            dlss_script: repo.is_some_and(|r| r.join("scripts").join("get-nvidia-sdks.ps1").is_file()) || self.has_command("get-dlss"),
+            streamline_present: paths::find_streamline(&self.cfg.streamline_dir, repo).is_some(),
+        })
+    }
+
+    /// Refreshes free RAM, heavy apps and running games now and then (and before Play).
+    pub fn refresh_live(&mut self, force: bool) {
+        if force || self.live_at.elapsed() > Duration::from_secs(5) {
+            self.live_at = Instant::now();
+            if let Some(hw) = &mut self.hw {
+                hw.refresh_live();
+            }
+            self.recheck();
+        }
+    }
+
+    pub fn fix(&mut self, fix: &Fix) {
+        match fix {
+            Fix::None => {}
+            Fix::PickGame => self.pick(Pick::Game),
+            Fix::PickRepo => self.pick(Pick::Repo),
+            Fix::Build => {
+                let cmd = if self.cfg.build == "diag" { "cargo build --profile diag -p victory --features diagnostics --locked" } else { "cargo build --release -p victory --locked" };
+                self.confirm("Compilar o victory.exe", &format!("Roda no repositório:\n{cmd}\n\nLeva alguns minutos e usa bastante CPU e RAM. Não jogue enquanto compila."), "Compilar", Action::Build);
+            }
+            Fix::CopyD3d12(src) => self.copy_d3d12(src),
+            Fix::FetchD3d12 => self.confirm(
+                "Baixar o Direct3D 12 da Microsoft",
+                "Baixa o runtime D3D12 Agility (D3D12Core.dll, ~22 MB) do pacote oficial da Microsoft no nuget.org para a pasta D3D12 ao lado do victory.exe. É da Microsoft, sob a licença da Microsoft.",
+                "Baixar",
+                Action::FetchD3d12,
+            ),
+            Fix::FetchDlss => self.confirm(
+                "Baixar o DLSS da NVIDIA",
+                "Baixa os arquivos do Streamline/DLSS e da geração de quadros (~70 MB) do GitHub da própria NVIDIA para nvidia-sdk no repositório (o mesmo que Get-NVIDIA-DLSS.cmd faz). São da NVIDIA, sob as licenças da NVIDIA, salvas ao lado deles.",
+                "Baixar",
+                Action::FetchDlss,
+            ),
+            Fix::OpenGraphicsSettings => paths::open_url("ms-settings:display-advancedgraphics"),
+            Fix::OpenPagefileSettings => {
+                let _ = std::process::Command::new("SystemPropertiesPerformance.exe").spawn();
+            }
+            Fix::CloseApps => {
+                self.refresh_live(true);
+                self.close_queue = self.hw.as_ref().map(|h| h.heavy_apps.iter().cloned().collect()).unwrap_or_default();
+                if self.close_queue.is_empty() {
+                    self.info("Apps pesados", "Nenhum app pesado aberto.");
+                } else {
+                    self.next_close();
+                }
+            }
+        }
+    }
+
+    fn next_close(&mut self) {
+        if let Some(a) = self.close_queue.pop_front() {
+            self.modal = Some(Modal::Confirm {
+                title: format!("Fechar {}?", a.name),
+                body: format!("{} processo(s), ~{} MB de RAM.\n\nAbas, chamadas e trabalho não salvo nesse app podem ser perdidos.", a.count, a.ram_mb),
+                yes: "Fechar".into(),
+                no: Some("Pular".into()),
+                action: Action::CloseApp(a),
+            });
+        } else {
+            self.refresh_live(true);
+        }
+    }
+
+    fn copy_d3d12(&mut self, src: &Path) {
+        let Some(dir) = self.exe().and_then(|e| e.parent().map(|d| d.join("D3D12"))) else { return };
+        let r = (|| -> std::io::Result<u32> {
+            std::fs::create_dir_all(&dir)?;
+            let mut n = 0;
+            for e in std::fs::read_dir(src)?.flatten() {
+                if e.file_type()?.is_file() {
+                    std::fs::copy(e.path(), dir.join(e.file_name()))?;
+                    n += 1;
+                }
+            }
+            Ok(n)
+        })();
+        match r {
+            Ok(n) => {
+                self.recheck();
+                self.set_status(format!("{n} arquivo(s) do D3D12 copiados para {}.", dir.display()), Level::Ok)
+            }
+            Err(e) => self.set_status(format!("Falha ao copiar o D3D12: {e}"), Level::Bad),
+        }
+    }
+
+    pub fn confirm(&mut self, title: &str, body: &str, yes: &str, action: Action) {
+        self.modal = Some(Modal::Confirm { title: title.into(), body: body.into(), yes: yes.into(), no: None, action });
+    }
+
+    pub fn info(&mut self, title: &str, body: &str) {
+        self.modal = Some(Modal::Info { title: title.into(), body: body.into() });
+    }
+
+    /// A confirmed action.
+    pub fn act(&mut self, action: Action, ctx: &egui::Context) {
+        match action {
+            Action::PlayAnyway => self.launch(ctx),
+            Action::CloseApp(a) => {
+                let tx = self.tx.clone();
+                self.set_status(format!("Fechando {}...", a.name), Level::Ok);
+                std::thread::spawn(move || {
+                    close_app(&a.name);
+                    let _ = tx.send(Msg::AppClosed(a.name));
+                });
+            }
+            Action::Restore(zip) => self.restore(zip),
+            Action::Build => {
+                let (Some(repo), Some(cargo)) = (self.repo.clone(), paths::cargo_exe()) else { return };
+                let args: Vec<String> = if self.cfg.build == "diag" {
+                    ["build", "--profile", "diag", "-p", "victory", "--features", "diagnostics", "--locked"].map(String::from).to_vec()
+                } else {
+                    ["build", "--release", "-p", "victory", "--locked"].map(String::from).to_vec()
+                };
+                self.run_job(jobs::Kind::Build, "Compilando o victory.exe".into(), cargo, args, repo, Vec::new(), false);
+            }
+            Action::FetchDlss => {
+                let Some(repo) = self.repo.clone() else { return };
+                let script = repo.join("scripts").join("get-nvidia-sdks.ps1");
+                if script.is_file() {
+                    let (ps, args) = jobs::powershell(&script, &[]);
+                    self.run_job(jobs::Kind::Dlss, "Baixando o DLSS da NVIDIA".into(), ps, args, repo, Vec::new(), true);
+                } else if let Some(exe) = self.exe().filter(|e| e.is_file()) {
+                    let dir = exe.parent().map(Path::to_path_buf).unwrap_or(repo);
+                    self.run_job(jobs::Kind::Dlss, "Baixando o DLSS da NVIDIA".into(), exe, vec!["get-dlss".into()], dir, Vec::new(), true);
+                }
+            }
+            Action::FetchD3d12 => {
+                let Some(exe) = self.exe() else { return };
+                let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+                if self.has_command("get-d3d12") {
+                    self.run_job(jobs::Kind::D3d12, "Baixando o D3D12 da Microsoft".into(), exe, vec!["get-d3d12".into()], dir, Vec::new(), true);
+                } else if let Some(repo) = self.repo.clone() {
+                    let (ps, args) = jobs::powershell(&repo.join("scripts").join("get-d3d12.ps1"), &["-To".into(), dir.join("D3D12").display().to_string()]);
+                    self.run_job(jobs::Kind::D3d12, "Baixando o D3D12 da Microsoft".into(), ps, args, repo, Vec::new(), true);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ jobs
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_job(&mut self, kind: jobs::Kind, title: String, program: PathBuf, args: Vec<String>, cwd: PathBuf, env: Vec<(String, String)>, clear_victory: bool) {
+        if self.job.is_some() {
+            self.set_status("Já há uma tarefa rodando; espere ela terminar.", Level::Warn);
+            return;
+        }
+        self.job_log.clear();
+        self.job_result = None;
+        self.set_status(format!("{title}..."), Level::Ok);
+        let tx = self.tx.clone();
+        let (jtx, jrx) = channel::<jobs::Event>();
+        std::thread::spawn(move || {
+            for e in jrx {
+                if tx.send(Msg::Job(e)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.job = Some(jobs::spawn(kind, title, program, args, cwd, env, clear_victory, jtx));
+    }
+
+    pub fn stop_job(&mut self) {
+        if let Some(j) = &self.job {
+            j.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// victory.exe preload / shaders / warm over the game folder, with the start's environment.
+    pub fn start_prep(&mut self, cmd: &str) {
+        let (Some(repo), Some(exe)) = (self.repo.clone(), self.exe().filter(|e| e.is_file())) else { return };
+        if !hw::victory_running().is_empty() {
+            self.info("Jogo aberto", "Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.");
+            return;
+        }
+        let (choices, _, set, _) = launch::plan(&self.cfg, &repo);
+        let env: Vec<(String, String)> = set.iter().filter(|(k, _)| !k.starts_with("VICTORY_MENU_")).cloned().collect();
+        let mut args = vec![cmd.to_string()];
+        if cmd != "warm" && !choices.game_dir.is_empty() {
+            args.push(choices.game_dir.clone());
+        }
+        if self.cfg.prep_light {
+            let jobs = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) / 2).max(1);
+            args.extend(["--jobs".into(), jobs.to_string()]);
+        }
+        let dir = exe.parent().map(Path::to_path_buf).unwrap_or(repo);
+        let title = match cmd {
+            "preload" => "Preparando shaders e pipelines (preload)",
+            "shaders" => "Traduzindo os shaders",
+            _ => "Preparando as pipelines (warm)",
+        };
+        self.run_job(jobs::Kind::Prep, title.into(), exe, args, dir, env, true);
+    }
+
+    fn job_ended(&mut self, kind: jobs::Kind, r: Result<i32, String>) {
+        let secs = self.job.as_ref().map_or(0, |j| j.started.elapsed().as_secs());
+        self.job = None;
+        let (ok, text) = match &r {
+            Ok(0) => (true, format!("{}: concluído em {}.", kind.label(), history::duration(secs))),
+            Ok(code) => (false, format!("{}: terminou com código {code} (veja a saída abaixo).", kind.label())),
+            Err(e) => (false, format!("{}: {e}.", kind.label())),
+        };
+        self.set_status(text.clone(), if ok { Level::Ok } else { Level::Warn });
+        self.job_result = Some((ok, text));
+        if matches!(kind, jobs::Kind::Build) {
+            self.commands_for = None;
+        }
+        self.refresh_paths();
+    }
+
+    // ------------------------------------------------------------------ play
+
+    /// Play: checks first; problems stop it, risks ask.
+    pub fn play(&mut self, ctx: &egui::Context) {
+        if self.running.is_some() {
+            return;
+        }
+        if self.job.as_ref().is_some_and(|j| matches!(j.kind, jobs::Kind::Build | jobs::Kind::Prep)) {
+            self.info("Tarefa em andamento", "Espere a compilação ou a preparação terminar (ou pare-a) antes de jogar.");
+            return;
+        }
+        if self.hw.is_none() {
+            self.set_status("Lendo o hardware... tente de novo em instantes.", Level::Warn);
+            return;
+        }
+        self.refresh_live(true);
+        let checks = self.checks();
+        if checks::worst(&checks) == Level::Bad {
+            let bad: Vec<String> = checks.iter().filter(|c| c.level == Level::Bad).map(|c| format!("• {}: {}", c.title, c.detail)).collect();
+            self.set_status("Corrija os itens em vermelho antes de jogar.", Level::Bad);
+            self.page = Page::Checks;
+            self.info("Não dá para jogar ainda", &bad.join("\n"));
+            return;
+        }
+        let mut asks = Vec::new();
+        if let Some(rec) = &self.rec {
+            let risky = rules::risky(&rec.settings, &self.cfg.console, &self.cfg.framegen, self.cfg.ray_tracing);
+            if !risky.is_empty() {
+                asks.push(format!(
+                    "Você ligou: {}. Nos testes deste projeto (RTX 4060 8 GB + 16 GB de RAM) isso esgotou a memória: a VRAM estourou para a memória compartilhada e a GPU travou.",
+                    risky.join(", ")
+                ));
+            }
+        }
+        if let Some(hw) = &self.hw {
+            if !hw.victory_running.is_empty() {
+                let pids: Vec<String> = hw.victory_running.iter().map(u32::to_string).collect();
+                asks.push(format!("victory.exe já está rodando (pid {}). Iniciar outro pode esgotar a memória.", pids.join(", ")));
+            }
+            if hw.ram.free_gb < 6. {
+                let apps: Vec<String> = hw.heavy_apps.iter().filter(|a| a.ram_mb >= 100).map(|a| format!("{} ~{} MB", a.name, a.ram_mb)).collect();
+                let list = if apps.is_empty() { String::new() } else { format!(" Apps pesados abertos: {}.", apps.join(", ")) };
+                asks.push(format!("Só {:.1} GB de RAM livre (menos de 6 GB). O jogo pode fechar por falta de memória.{list}", hw.ram.free_gb));
+            }
+        }
+        if asks.is_empty() {
+            self.launch(ctx);
+        } else {
+            self.modal = Some(Modal::Confirm { title: "Jogar mesmo assim?".into(), body: asks.join("\n\n"), yes: "Jogar mesmo assim".into(), no: None, action: Action::PlayAnyway });
+        }
+    }
+
+    fn launch(&mut self, ctx: &egui::Context) {
+        let Some(repo) = self.repo.clone() else { return };
+        self.save_choices();
+        match launch::start(&self.cfg, &repo, false) {
+            Ok(s) => {
+                let setup = launch::describe(&s.choices, &s.framegen);
+                let mut note = format!("Jogo rodando (pid {}): {setup}. Variáveis: {}. Log: {}.", s.pid, s.switch_source, s.log.display());
+                if !s.from_menu.is_empty() {
+                    note += &format!(" Do menu F1: {}.", s.from_menu.join(", "));
+                }
+                self.set_status(note, Level::Ok);
+                self.running = Some(Running {
+                    pid: s.pid,
+                    proc: Proc::Child(s.child),
+                    err_log: s.err_log,
+                    base: s.base,
+                    started: Instant::now(),
+                    started_unix: config::now_unix(),
+                    started_display: win::local_display(),
+                    setup,
+                });
+                self.live_fps = None;
+                if self.cfg.minimize_on_play {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    self.minimized = true;
+                }
+            }
+            Err(e) => {
+                self.set_status(e.clone(), Level::Bad);
+                self.info("Falha ao iniciar", &e);
+            }
+        }
+    }
+
+    /// Follows a game this launcher did not start (an F1 restart, another launcher).
+    fn attach(&mut self, pid: u32, err_log: Option<PathBuf>) {
+        let Some(w) = win::Watch::open(pid) else { return };
+        let err_log = err_log.unwrap_or_default();
+        let base = err_log.file_name().map(|n| n.to_string_lossy().trim_end_matches(".err.log").to_string()).unwrap_or_default();
+        let setup = std::fs::read_to_string(err_log.with_file_name(format!("{base}.switches.txt")))
+            .ok()
+            .map(|t| {
+                let v = crate::env::parse_switches(&t);
+                format!(
+                    "{}, DLSS {}, geração de quadros {}",
+                    v.get("VICTORY_MENU_CONSOLE").unwrap_or("?"),
+                    v.get("VICTORY_MENU_DLSS").unwrap_or("?"),
+                    v.get("VICTORY_MENU_FRAMEGEN").unwrap_or("?")
+                )
+            })
+            .unwrap_or_default();
+        self.set_status(format!("Acompanhando o jogo aberto (pid {pid})."), Level::Ok);
+        self.running = Some(Running { proc: Proc::Pid(w), pid, err_log, base, started: Instant::now(), started_unix: config::now_unix(), started_display: win::local_display(), setup });
+    }
+
+    fn poll_game(&mut self, ctx: &egui::Context) {
+        if let Some((since, from, old)) = self.restart_watch {
+            if since.elapsed() > Duration::from_secs(90) {
+                self.restart_watch = None;
+                self.set_status("Reiniciado pelo menu F1, mas a nova sessão não foi encontrada.", Level::Warn);
+            } else if since.elapsed().as_millis() % 1000 < 300 {
+                if let Some(pid) = hw::victory_running().into_iter().find(|p| *p != old) {
+                    if let Some(log) = launch::newest_log_since(from) {
+                        self.restart_watch = None;
+                        self.attach(pid, Some(log));
+                        self.set_status(format!("Jogo reiniciado pelo menu F1 (pid {pid})."), Level::Ok);
+                    }
+                }
+            }
+        }
+        let Some(run) = &mut self.running else { return };
+        if self.fps_at.elapsed() > Duration::from_secs(2) {
+            self.fps_at = Instant::now();
+            self.live_fps = exitreason::live_fps(&run.err_log).or(self.live_fps);
+        }
+        let Some(code) = run.proc.poll() else { return };
+        let run = self.running.take().unwrap();
+        let reason = if run.err_log.as_os_str().is_empty() { exitreason::classify("", code) } else { exitreason::from_log(&run.err_log, code) };
+        let secs = run.started.elapsed().as_secs();
+        self.live_fps = None;
+        let entry = Run { started: run.started_display.clone(), started_unix: run.started_unix, seconds: secs, reason: reason.clone(), fps: None, setup: run.setup.clone(), log: run.base.clone() };
+        history::push(&mut self.history, entry);
+        history::save(&paths::history_path(), &self.history);
+        if !run.err_log.as_os_str().is_empty() {
+            let (tx, log, base) = (self.tx.clone(), run.err_log.clone(), run.base.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Fps(base, exitreason::fps_stats(&log)));
+            });
+        }
+        let level = match reason.kind.as_str() {
+            "closed" | "menu_restart" => Level::Ok,
+            "suspended" => Level::Warn,
+            _ => Level::Bad,
+        };
+        self.set_status(format!("{}: {}", reason.title, reason.detail), level);
+        if reason.kind == "menu_restart" {
+            self.restart_watch = Some((Instant::now(), SystemTime::now() - Duration::from_secs(5), run.pid));
+            return;
+        }
+        if self.minimized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.minimized = false;
+        }
+        if level == Level::Bad {
+            self.info(&reason.title, &reason_body(&reason));
+        }
+        self.refresh_live(true);
+    }
+
+    // ------------------------------------------------------------------ saves, report
+
+    pub fn backup_saves(&mut self) {
+        if self.saves_busy {
+            return;
+        }
+        self.saves_busy = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let dest = paths::backups_dir().join(saves::backup_name(&win::local_stamp(), false));
+            let r = match saves::backup(&paths::data_dir(), &dest) {
+                Ok(Some(n)) => {
+                    saves::prune(&paths::backups_dir(), saves::KEEP);
+                    Ok(format!("Backup feito: {n} arquivos em {}.", dest.file_name().unwrap_or_default().to_string_lossy()))
+                }
+                Ok(None) => Ok("Nenhum save para copiar ainda.".to_string()),
+                Err(e) => Err(format!("Falha no backup: {e}")),
+            };
+            let _ = tx.send(Msg::SavesDone(r));
+        });
+    }
+
+    pub fn ask_restore(&mut self, zip: PathBuf) {
+        if self.running.is_some() || !hw::victory_running().is_empty() {
+            self.info("Jogo aberto", "Feche o jogo antes de restaurar um backup.");
+            return;
+        }
+        let name = zip.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.confirm(
+            "Restaurar backup?",
+            &format!("Os saves atuais (pastas saves e storage de cada título em {}) serão substituídos pelos de {name}.\n\nAntes disso é feita uma cópia de segurança do que está lá agora.", paths::data_dir().display()),
+            "Restaurar",
+            Action::Restore(zip),
+        );
+    }
+
+    fn restore(&mut self, zip: PathBuf) {
+        if self.saves_busy {
+            return;
+        }
+        self.saves_busy = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let safety = paths::backups_dir().join(saves::backup_name(&win::local_stamp(), true));
+            let r = saves::restore(&zip, &paths::data_dir(), &safety).map(|n| format!("Restaurado: {n} arquivos. Cópia do estado anterior: {}.", safety.file_name().unwrap_or_default().to_string_lossy()));
+            let _ = tx.send(Msg::SavesDone(r));
+        });
+    }
+
+    /// "Exportar logs": the last run's logs, the switches, the detected hardware and the settings.
+    pub fn export_report(&mut self) {
+        if self.report_busy {
+            return;
+        }
+        self.report_busy = true;
+        self.report_note = "Montando o pacote de logs...".into();
+        let mut folders: Vec<(String, &'static str)> = vec![(self.cfg.game_dir.clone(), "<jogo>")];
+        if let Some(r) = &self.repo {
+            folders.push((r.display().to_string(), "<repo>"));
+        }
+        let hw = self.hw.clone();
+        let rec = self.rec.clone();
+        let cfg = self.cfg.clone();
+        let hist = self.history.clone();
+        let repo = self.repo.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let mut entries = Vec::new();
+            let mut json = |name: &str, v: serde_json::Value| entries.push(report::Entry { name: name.into(), text: report::scrub(&serde_json::to_string_pretty(&v).unwrap_or_default(), &folders) });
+            json("hardware.json", serde_json::to_value(&hw).unwrap_or_default());
+            json("recomendacao.json", serde_json::to_value(&rec).unwrap_or_default());
+            json("configuracao.json", serde_json::to_value(&cfg).unwrap_or_default());
+            json("historico.json", serde_json::to_value(&hist).unwrap_or_default());
+            if let Some(r) = &repo {
+                let (choices, from, set, source) = launch::plan(&cfg, r);
+                json("inicio.json", serde_json::json!({ "choices": choices, "from_menu": from, "switch_source": source, "env": set.0 }));
+            }
+            json("launcher.json", serde_json::json!({ "version": VERSION, "windows": hw.as_ref().map(|h| h.windows.clone()) }));
+            if let Some((log, err, sw)) = launch::last_logs() {
+                for (p, n, max) in [(err, "ultimo.err.log", 8u64 << 20), (log, "ultimo.log", 2 << 20), (sw, "ultimo.switches.txt", 1 << 20)] {
+                    if let Some(e) = report::log_entry(&p, n, &folders, max) {
+                        entries.push(e);
+                    }
+                }
+            }
+            let dest = paths::reports_dir().join(format!("project-alpha-logs-{}.zip", win::local_stamp()));
+            let r = report::write_zip(&dest, &entries).map_err(|e| e.to_string());
+            let _ = tx.send(Msg::ReportDone(r));
+        });
+    }
+
+    // ------------------------------------------------------------------ messages
+
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::Detected(hw) => {
+                    self.detecting = false;
+                    let rec = rules::recommend(&hw);
+                    if self.cfg.saved_at.is_none() && !self.cfg.wizard_done {
+                        // new settings: the recommendation, and the Streamline folder found
+                        let game = self.cfg.game_dir.clone();
+                        self.cfg = Config { repo_dir: self.cfg.repo_dir.clone(), check_updates: self.cfg.check_updates, ..Config::from_recommendation(&rec, &hw) };
+                        self.cfg.game_dir = game;
+                        self.sl_edit = self.cfg.streamline_dir.clone();
+                    }
+                    self.hw = Some(*hw);
+                    self.rec = Some(rec);
+                    self.recheck();
+                    self.ask_commands();
+                }
+                Msg::Commands(exe, c) => {
+                    if self.commands_for.as_ref() == Some(&exe) {
+                        self.commands = c;
+                    }
+                }
+                Msg::Update(r) => {
+                    self.update_busy = false;
+                    self.update = Some(r);
+                }
+                Msg::Job(jobs::Event::Line(l)) => {
+                    self.job_log.push_back(l);
+                    while self.job_log.len() > JOB_LINES {
+                        self.job_log.pop_front();
+                    }
+                }
+                Msg::Job(jobs::Event::Ended(kind, r)) => self.job_ended(kind, r),
+                Msg::Fps(base, stats) => {
+                    if let Some(h) = self.history.iter_mut().find(|h| h.log == base && !base.is_empty()) {
+                        h.fps = stats;
+                        history::save(&paths::history_path(), &self.history);
+                    }
+                }
+                Msg::Picked(what, Some(dir)) => self.use_folder(what, dir),
+                Msg::Picked(_, None) => {}
+                Msg::AppClosed(name) => {
+                    let still = !win::pids_named(&format!("{name}.exe")).is_empty();
+                    self.set_status(if still { format!("{name} ainda está aberto.") } else { format!("{name} fechado.") }, if still { Level::Warn } else { Level::Ok });
+                    self.next_close();
+                }
+                Msg::SavesDone(r) => {
+                    self.saves_busy = false;
+                    self.saves_note = match r {
+                        Ok(t) | Err(t) => t,
+                    };
+                    self.backups = saves::list(&paths::backups_dir());
+                }
+                Msg::ReportDone(r) => {
+                    self.report_busy = false;
+                    match r {
+                        Ok(p) => {
+                            self.report_note = format!("Pacote salvo: {}", p.display());
+                            if self.shot.is_none() {
+                                paths::reveal(&p);
+                            }
+                        }
+                        Err(e) => self.report_note = format!("Falha ao exportar: {e}"),
+                    }
+                }
+                Msg::SearchFound(p) => {
+                    if !self.found_games.contains(&p) {
+                        self.found_games.push(p);
+                    }
+                }
+                Msg::SearchEnded => self.search = None,
+            }
+        }
+        self.poll_game(ctx);
+        if self.running.is_none() {
+            self.refresh_live(false);
+        }
+    }
+
+    /// A modal answer: Some(true) yes, Some(false) the second button, None closed.
+    pub fn answer(&mut self, ctx: &egui::Context, yes: Option<bool>) {
+        let Some(m) = self.modal.take() else { return };
+        if let Modal::Confirm { action, .. } = m {
+            match (yes, action) {
+                (Some(true), a) => self.act(a, ctx),
+                (Some(false), Action::CloseApp(_)) => self.next_close(),
+                (None, Action::CloseApp(_)) => self.close_queue.clear(),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The text of the message after a run that ended badly.
+pub fn reason_body(r: &ExitReason) -> String {
+    let mut s = r.detail.clone();
+    if let Some(l) = &r.line {
+        let l: String = l.chars().take(300).collect();
+        s += &format!("\n\nLinha do log:\n{l}");
+    }
+    if let Some(c) = r.exit_code {
+        s += &format!("\n\nCódigo de saída: {c}");
+    }
+    s
+}
+
+/// Closes an app the way its window's X would (taskkill without /F asks it to close), and ends
+/// what is left of it after three seconds.
+pub fn close_app(name: &str) {
+    let image = format!("{name}.exe");
+    let mut c = std::process::Command::new("taskkill");
+    c.args(["/IM", &image]);
+    let _ = win::quiet(&mut c).output();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end && !win::pids_named(&image).is_empty() {
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    if !win::pids_named(&image).is_empty() {
+        let mut c = std::process::Command::new("taskkill");
+        c.args(["/F", "/IM", &image]);
+        let _ = win::quiet(&mut c).output();
+    }
+}
