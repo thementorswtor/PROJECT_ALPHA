@@ -156,7 +156,8 @@ pub(crate) fn overflowing() -> bool {
 }
 
 /// The bytes the card may still take before the limit, as of the last
-/// reading; `None` with the budget not kept or nothing read yet.
+/// reading (none while the card overflows); `None` with the budget not kept
+/// or nothing read yet.
 pub(crate) fn budget_room() -> Option<u64> {
     let room = ROOM.load(Relaxed);
     (on() && room != u64::MAX).then_some(room)
@@ -185,7 +186,8 @@ pub(crate) fn observe(memory: Option<[u64; 4]>) {
     let prev = Pressure::from_u8(PRESSURE.load(Relaxed));
     let now = next_pressure(prev, used, limit, overflowing);
     PRESSURE.store(now as u8, Relaxed);
-    ROOM.store(limit.saturating_sub(used), Relaxed);
+    // Overflowing, nothing may grow, whatever the card's own use says.
+    ROOM.store(if overflowing { 0 } else { limit.saturating_sub(used) }, Relaxed);
     OVERFLOWING.store(overflowing, Relaxed);
     let textures = texture_bytes();
     let texture_budget = texture_budget_of(limit, used, textures);
