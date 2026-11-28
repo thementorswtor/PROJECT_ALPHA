@@ -31,6 +31,7 @@ mod faultbook;
 mod cores;
 pub mod descriptor;
 pub mod device;
+pub mod fastboot;
 #[cfg(windows)]
 mod draw;
 pub mod dxgi;

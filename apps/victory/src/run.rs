@@ -238,13 +238,36 @@ pub fn run(
     let manifest =
         std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     let title = victory_hle::runtime::Title::from_manifest(&manifest);
-    let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
-    println!(
-        "title          {:08X}, storage {} ({} MB)",
-        title.id,
-        storage.display(),
-        title.storage_bytes >> 20
-    );
+    // `VICTORY_SAVE_SLOT=<name>`: a whole game of its own under
+    // `<data>/<TITLEID>/slots/<name>` (unset: the usual `<data>/<TITLEID>`).
+    let slot = victory_core::saves::slot_from_env()?;
+    let title_rel = format!("{:08X}", title.id);
+    // Slot `default` is the pre-slot place while that holds the saves and no
+    // `slots/default` exists (so an accepted profile stays accepted).
+    let pre_slot = victory_core::saves::default_is_pre_slot(&cfg.data_subdir(&title_rel)?, slot.as_deref());
+    let rel = if pre_slot {
+        Path::new(&title_rel).join("storage")
+    } else {
+        victory_core::saves::storage(Path::new(&title_rel), slot.as_deref())?
+    };
+    let storage = cfg.data_subdir(&rel.to_string_lossy().replace('\\', "/"))?;
+    if slot.is_some() {
+        println!(
+            "title          {:08X}, save slot {}{}, storage {} ({} MB)",
+            title.id,
+            slot.as_deref().unwrap_or("(none)"),
+            if pre_slot { " (pre-slot location)" } else { "" },
+            storage.display(),
+            title.storage_bytes >> 20
+        );
+    } else {
+        println!(
+            "title          {:08X}, storage {} ({} MB)",
+            title.id,
+            storage.display(),
+            title.storage_bytes >> 20
+        );
+    }
     // The console's fixed drives: the package as `G:`, temporary files `T:`.
     victory_hle::modules::files::mount_at('G', title_dir);
     let temp = cfg.data_subdir(&format!("{:08X}/temp", title.id))?;

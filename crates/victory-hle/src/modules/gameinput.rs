@@ -534,11 +534,12 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
-        let (pads, keys, mouse) = {
+        let (pads, mut keys, mouse) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             (pads, source.keys(), source.mouse())
         };
+        scripted_input(&mut keys);
         let events = self.state().poll(&self.devices, self.one_pad, pads, keys, mouse);
         self.deliver(events);
     }
@@ -649,6 +650,129 @@ impl State {
                     .map(|r| r.event(index, now, current, previous)),
             );
         }
+    }
+}
+
+/// `VICTORY_PRESS_FILE=<path>`: buttons written to that file ("A", "DOWN DOWN A",
+/// "LS_UP RS_RIGHT") are held one after another, then the file is emptied.
+/// Buttons are held 150 ms, stick tokens (LS_*, RS_*) 1.5 s. (From
+/// ScarlettPort, for unattended benchmark runs; `VICTORY_KEYS_FILE` is this
+/// fork's line-by-line driver.) Letters get the scan code of their place on
+/// a US layout, which the stand-in pad reads ([`pad_key`]).
+fn live_press(keys: &mut Vec<KeyState>) {
+    use std::sync::OnceLock;
+    static PATH: OnceLock<Option<String>> = OnceLock::new();
+    static Q: Mutex<(Option<Instant>, Vec<u8>, Option<Instant>)> = Mutex::new((None, Vec::new(), None));
+    let Some(path) = PATH.get_or_init(|| std::env::var("VICTORY_PRESS_FILE").ok().filter(|p| !p.is_empty())) else {
+        return;
+    };
+    let mut q = Q.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    if q.1.is_empty() && q.0.is_none_or(|t| now - t >= Duration::from_millis(50)) {
+        q.0 = Some(now);
+        if let Ok(s) = std::fs::read_to_string(path)
+            && !s.trim().is_empty()
+        {
+            let _ = std::fs::write(path, "");
+            q.1 = s.split_whitespace().rev().filter_map(press_key).collect();
+            q.2 = Some(now);
+        }
+    }
+    let Some(&vk) = q.1.last() else { return };
+    let held = q.2.map_or(Duration::ZERO, |t| now - t);
+    let hold = if b"WASDIJKL".contains(&vk) { 1500 } else { 150 };
+    if held < Duration::from_millis(hold) {
+        keys.push(KeyState {
+            scan_code: letter_position(vk).unwrap_or(0),
+            code_point: 0,
+            virtual_key: vk,
+            dead_key: false,
+        });
+    } else if held >= Duration::from_millis(hold + 150) {
+        q.1.pop();
+        q.2 = Some(now);
+    }
+}
+
+/// The stand-in pad's key for a button name of `VICTORY_PRESS_FILE`.
+fn press_key(name: &str) -> Option<u8> {
+    Some(match name.to_ascii_uppercase().as_str() {
+        "A" => 0x0D,
+        "B" => 0x08,
+        "UP" => 0x26,
+        "DOWN" => 0x28,
+        "LEFT" => 0x25,
+        "RIGHT" => 0x27,
+        "MENU" | "START" => 0x1B,
+        "VIEW" => 0x09,
+        "LS_UP" => b'W',
+        "LS_DOWN" => b'S',
+        "LS_LEFT" => b'A',
+        "LS_RIGHT" => b'D',
+        "RS_UP" => b'I',
+        "RS_DOWN" => b'K',
+        "RS_LEFT" => b'J',
+        "RS_RIGHT" => b'L',
+        "X" => b'X',
+        "Y" => b'Y',
+        _ => return None,
+    })
+}
+
+/// Scripted input for unattended test runs, added to the host keys (and so
+/// to the keyboard stand-in pad). Every source is off unless its switch is
+/// set; none while the F1 settings menu has the keyboard.
+fn scripted_input(keys: &mut Vec<KeyState>) {
+    if victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut more = Vec::new();
+    live_press(&mut more);
+    fast_boot_keys(&mut more);
+    for k in more {
+        if !keys.iter().any(|h| h.virtual_key == k.virtual_key) {
+            keys.push(k);
+        }
+    }
+}
+
+/// `VICTORY_FAST_BOOT` (testing only): A on every other presented frame and
+/// START on one frame in eight (not with `VICTORY_FAST_BOOT_ESC=0`) until the
+/// title is in the world (logos, menus, the account prompt); then, with
+/// `VICTORY_SKIP_CUTSCENES=1`, A on every other poll for a while so the intro
+/// cutscene skips; then nothing.
+fn fast_boot_keys(keys: &mut Vec<KeyState>) {
+    use victory_gpu::fastboot;
+    let key = |scan: u32, vk: u8| KeyState {
+        scan_code: scan,
+        code_point: u32::from(vk),
+        virtual_key: vk,
+        dead_key: false,
+    };
+    if fastboot::skipping() {
+        static READS: AtomicU64 = AtomicU64::new(0);
+        if READS.fetch_add(1, Ordering::Relaxed) % 2 == 0 {
+            keys.push(key(0x1C, 0x0D));
+        }
+        return;
+    }
+    if !fastboot::active() {
+        return;
+    }
+    if let Some((scan, vk)) = boot_key(fastboot::frame(), fastboot::esc()) {
+        keys.push(key(scan, vk));
+    }
+}
+
+/// Fast boot's key for presented frame `frame` (scan code, virtual key):
+/// Enter (A) on even frames, Esc (START) on one frame in eight if `esc`.
+fn boot_key(frame: u64, esc: bool) -> Option<(u32, u8)> {
+    if frame % 2 == 0 {
+        Some((0x1C, 0x0D))
+    } else if esc && frame % 8 == 1 {
+        Some((0x01, 0x1B))
+    } else {
+        None
     }
 }
 
@@ -1428,7 +1552,11 @@ mod host {
     /// 0.2 s that long after input starts (`<from>-<to>:<key>`: all that
     /// time), with or without focus. Keys as [`key_code`] names them (the
     /// stand-in pad's table maps them to buttons). Also the keys of
-    /// [`live`] (`VICTORY_KEYS_FILE`).
+    /// [`live`] (`VICTORY_KEYS_FILE`) and of `VICTORY_PRESS_FILE`.
+    /// With `VICTORY_KEYS_FROM_WORLD=1` the times count from when fast boot
+    /// reached the world (`victory_gpu::fastboot::world_at`), and none play
+    /// before it: a scripted walk starts at the same point of every
+    /// unattended run however long the boot took.
     fn scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, Duration, u8)>)> = LazyLock::new(|| {
             let list = std::env::var("VICTORY_KEYS").unwrap_or_default();
@@ -1444,14 +1572,24 @@ mod host {
             });
             (Instant::now(), keys.collect())
         });
+        static FROM_WORLD: LazyLock<bool> =
+            LazyLock::new(|| std::env::var_os("VICTORY_KEYS_FROM_WORLD").is_some_and(|v| v != "0"));
         let (start, keys) = &*SCRIPT;
-        let now = start.elapsed();
+        let start = if *FROM_WORLD { victory_gpu::fastboot::world_at() } else { Some(*start) };
+        // Before the world (with `VICTORY_KEYS_FROM_WORLD`): no scripted keys.
+        let now = start.map_or(Duration::ZERO, |s| s.elapsed());
+        let keys: &[(Duration, Duration, u8)] = if start.is_some() { keys } else { &[] };
         let mut down: Vec<u8> = keys
             .iter()
             .filter(|&&(from, to, _)| (from..to).contains(&now))
             .map(|&(_, _, vk)| vk)
             .collect();
-        for vk in live() {
+        // `VICTORY_PRESS_FILE` presses reach the first host pad too: with a
+        // real pad connected the title listens to that pad, not to the
+        // keyboard stand-in.
+        let mut pressed = Vec::new();
+        super::live_press(&mut pressed);
+        for vk in live().into_iter().chain(pressed.iter().map(|k| k.virtual_key)) {
             if !down.contains(&vk) {
                 down.push(vk);
             }
@@ -1584,6 +1722,25 @@ mod host {
 
 #[cfg(test)]
 mod tests {
+    /// Fast boot presses Enter on even frames and Esc on one in eight, and
+    /// no Esc at all with `VICTORY_FAST_BOOT_ESC=0`.
+    #[test]
+    fn fast_boot_presses_esc_only_when_asked() {
+        let with: Vec<_> = (0..16).filter_map(|f| boot_key(f, true)).collect();
+        let without: Vec<_> = (0..16).filter_map(|f| boot_key(f, false)).collect();
+        assert_eq!(with.iter().filter(|k| k.1 == 0x1B).count(), 2);
+        assert_eq!(with.iter().filter(|k| k.1 == 0x0D).count(), 8);
+        assert!(without.iter().all(|k| k.1 == 0x0D));
+        assert_eq!(without.len(), 8);
+    }
+
+    /// Press-file names map to the stand-in pad's keys; unknown ones are skipped.
+    #[test]
+    fn press_file_names() {
+        let keys: Vec<u8> = "a down Down START ls_up rs_right nope".split_whitespace().filter_map(press_key).collect();
+        assert_eq!(keys, vec![0x0D, 0x28, 0x28, 0x1B, b'W', b'L']);
+    }
+
     use std::sync::Arc;
 
     use super::*;

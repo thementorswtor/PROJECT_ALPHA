@@ -1444,6 +1444,7 @@ impl State {
     /// (25,662 times in a frame of another fork). `VICTORY_BIND_CACHE=0`
     /// sets them every time.
     pub(crate) fn set_targets(&mut self, list: &HostList, handles: &[u64], depth: u64) {
+        crate::fastboot::note_render_targets();
         let Some(host) = crate::host::host() else {
             return;
         };
