@@ -93,7 +93,7 @@ pub enum Msg {
     AiPreview(serde_json::Value),
     Ai(Result<crate::ai::Answer, crate::ai::Failure>),
     AiKeyTest(Result<String, crate::ai::Failure>),
-    SessionsDeleted(Result<(), String>),
+    SessionsDeleted(Result<u64, String>),
 }
 
 /// The Controle page's mapping wizard: the pad, the step, the pad at rest when the step began,
@@ -684,7 +684,8 @@ impl App {
         let hw = self.hw.as_ref()?;
         let log = if run.log.is_empty() { String::new() } else { std::fs::read_to_string(paths::logs_dir().join(format!("{}.err.log", run.log))).unwrap_or_default() };
         let s = crate::sessions::Scrub::from_env(&self.cfg.game_dir);
-        Some(crate::sessions::report(&self.cfg.install_id, hw, &self.cfg, run, &log, &s))
+        let commit = crate::sessions::runtime_commit(&log, self.repo.as_deref());
+        Some(crate::sessions::report(&self.cfg.install_id, hw, &self.cfg, run, &log, &s, &commit))
     }
 
     /// "Ver o que será enviado": the last run's report.
@@ -706,10 +707,16 @@ impl App {
         std::thread::spawn(move || {
             let gz = crate::sessions::gzip(report.to_string().as_bytes());
             let dir = crate::sessions::outbox_dir();
-            if server.is_empty() || crate::sessions::send(&server, &gz).is_err() {
-                let _ = crate::sessions::keep(&dir, &gz);
-            } else {
-                crate::sessions::flush(&server, &dir);
+            match if server.is_empty() { Err(crate::sessions::SendError::Later(String::new())) } else { crate::sessions::send(&server, &gz) } {
+                Ok(()) => {
+                    crate::sessions::flush(&server, &dir);
+                }
+                // 429, 5xx, no connection: kept for the next start
+                Err(crate::sessions::SendError::Later(_)) => {
+                    let _ = crate::sessions::keep(&dir, &gz);
+                }
+                // refused for good (422 ...): retrying will not help
+                Err(crate::sessions::SendError::Refused(e)) => eprintln!("session report refused: {e}"),
             }
         });
     }
@@ -1634,7 +1641,7 @@ impl App {
                 Msg::PresetSave(None) | Msg::PresetOpen(None) => {}
                 Msg::SessionsDeleted(r) => {
                     self.sessions_note = match r {
-                        Ok(()) => (t!("O servidor apagou os relatórios deste PC.", "The server deleted this PC's reports.").into(), Level::Ok),
+                        Ok(n) => (tf!("O servidor apagou {n} relatório(s) deste PC.", "The server deleted {n} report(s) from this PC."), Level::Ok),
                         Err(e) => (tf!("Não foi possível apagar: {e}", "Could not delete: {e}"), Level::Bad),
                     }
                 }

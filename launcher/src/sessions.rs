@@ -177,8 +177,9 @@ pub fn filtered_log(text: &str, s: &Scrub) -> Vec<String> {
         let low = l.to_ascii_lowercase();
         let wanted = i >= tail_from || l.contains(" WARN ") || l.contains(" ERROR ") || low.contains("budget") || low.contains("generic pad");
         if wanted {
-            let l: String = scrub(l.trim_end(), s).chars().take(MAX_LINE).collect();
-            keep.push(l);
+            if let Some(l) = clean(l, s, MAX_LINE) {
+                keep.push(l);
+            }
         }
     }
     if keep.len() > MAX_LINES {
@@ -223,38 +224,160 @@ pub fn device_removed(text: &str) -> Option<&'static str> {
     ["0x887A0006", "0x887A0005", "0x887A0001", "0x887A0007", "0x8007000E"].into_iter().find(|c| text.contains(c))
 }
 
-/// The runtime's version line (`victory ...`), from the start of the log.
-pub fn runtime_version(text: &str) -> Option<String> {
-    text.lines().take(80).map(crate::exitreason::strip_ansi).find(|l| {
-        let low = l.to_ascii_lowercase();
-        low.contains("victory") && (low.contains("version") || low.contains("commit") || low.contains(" v0.") || low.contains(" v1."))
-    })
+/// What personal data the server would still find in a text (server/app/sessions.py
+/// `unscrubbed`): a drive path, `\Users\`, `/Users/`, `/home/<name>`, `\\server\`, an e-mail.
+pub fn unscrubbed(t: &str) -> Option<&'static str> {
+    let b = t.as_bytes();
+    let low = t.to_ascii_lowercase();
+    for i in 0..b.len() {
+        let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        if word_start && b[i].is_ascii_alphabetic() && b.get(i + 1) == Some(&b':') && matches!(b.get(i + 2), Some(b'\\') | Some(b'/')) {
+            return Some("drive path");
+        }
+        if b[i] == b'\\' && b.get(i + 1) == Some(&b'\\') {
+            let rest = &t[i + 2..];
+            let n = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).count();
+            if n > 0 && rest[n..].starts_with('\\') {
+                return Some("network path");
+            }
+        }
+    }
+    if low.contains("\\users\\") || low.contains("/users/") {
+        return Some("user path");
+    }
+    if let Some(i) = low.find("/home/") {
+        if low[i + 6..].chars().next().is_some_and(|c| c != '/' && !c.is_whitespace()) {
+            return Some("user path");
+        }
+    }
+    // name@domain.tld, unless the "tld" is a source file extension (crash lines name files)
+    const EXT: [&str; 31] = ["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "rs", "py", "cs", "js", "ts", "hlsl", "hlsli", "glsl", "dll", "exe", "pdb", "sys", "log", "txt", "json", "toml", "ini", "cfg", "xml", "bin", "dat", "pak", "png", "dds"];
+    for (i, _) in t.match_indices('@') {
+        let local = t[..i].chars().rev().take_while(|c| c.is_ascii_alphanumeric() || "._%+-".contains(*c)).count();
+        let dom: String = t[i + 1..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.').collect();
+        let dom = dom.trim_end_matches('.');
+        if local == 0 {
+            continue;
+        }
+        if let Some((_, tld)) = dom.rsplit_once('.') {
+            let tld_ok = (2..=24).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic());
+            if tld_ok && !EXT.contains(&tld.to_ascii_lowercase().as_str()) {
+                return Some("email");
+            }
+        }
+    }
+    None
 }
 
-/// The report of one run (what is sent and what "Ver o que será enviado" shows).
-pub fn report(install_id: &str, hw: &Hardware, cfg: &Config, run: &Run, log: &str, s: &Scrub) -> Value {
-    let base = crate::ai::request_body(install_id, crate::app::VERSION, crate::ai::lang_code(!crate::i18n::en()), hw, cfg, &[]);
+/// A text ready to leave: ANSI codes and control characters (but tabs) removed, scrubbed, cut to
+/// `max` characters; None when the server would still find something personal in it.
+pub fn clean(text: &str, s: &Scrub, max: usize) -> Option<String> {
+    let t: String = crate::exitreason::strip_ansi(text).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+    let t: String = scrub(t.trim_end(), s).chars().take(max).collect();
+    if unscrubbed(&t).is_some() {
+        None
+    } else {
+        Some(t)
+    }
+}
+
+/// victory.exe's commit or version as a short id: `commit <id>` in the log's first lines, else
+/// the repository's HEAD (what the exe is built from), else "unknown".
+pub fn runtime_commit(log: &str, repo: Option<&Path>) -> String {
+    let ok = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || ".+_-".contains(c));
+    for l in log.lines().take(200) {
+        let l = crate::exitreason::strip_ansi(l);
+        let low = l.to_ascii_lowercase();
+        for key in ["commit ", "commit=", "commit: "] {
+            if let Some(i) = low.find(key) {
+                let id: String = l[i + key.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || ".+_-".contains(*c)).collect();
+                if ok(&id) && id.len() >= 6 {
+                    return id;
+                }
+            }
+        }
+    }
+    if let Some((_, sha)) = repo.and_then(crate::update::local_head) {
+        let short: String = sha.chars().take(12).collect();
+        if ok(&short) {
+            return short;
+        }
+    }
+    "unknown".into()
+}
+
+/// Unix seconds (UTC) as ISO 8601 with its zone: `2026-11-28T20:30:00Z`.
+pub fn iso_utc(secs: u64) -> String {
+    let days = (secs / 86400) as i64;
+    let rem = secs % 86400;
+    // civil from days (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// The highest `frame=N` the log names (0 when it names none).
+pub fn frames(log: &str) -> u64 {
+    let log = &crate::exitreason::strip_ansi(log);
+    log.match_indices("frame=").filter_map(|(i, _)| log[i + 6..].split(|c: char| !c.is_ascii_digit()).next()?.parse::<u64>().ok()).max().unwrap_or(0)
+}
+
+/// The report of one run (what is sent and what "Ver o que será enviado" shows), in the shape of
+/// server/app/sessions.py SessionReport.
+pub fn report(install_id: &str, hw: &Hardware, cfg: &Config, run: &Run, log: &str, s: &Scrub, commit: &str) -> Value {
+    let lang = crate::ai::lang_code(!crate::i18n::en());
+    let base = crate::ai::request_body(install_id, crate::app::VERSION, lang, hw, cfg, &[]);
+    let mut settings = base["current"].clone();
+    settings["controller"] = json!(controller(log, cfg.mnk));
+    // overrides: only values that leave clean
+    let overrides: serde_json::Map<String, Value> = cfg
+        .overrides
+        .iter()
+        .filter(|(k, v)| v.len() <= 200 && !crate::ai::looks_like_path(v) && unscrubbed(v).is_none() && !v.chars().any(|c| c.is_control()) && k.starts_with("VICTORY_") && k.len() <= 72)
+        .take(200)
+        .map(|(k, v)| (k.clone(), json!(v)))
+        .collect();
+    settings["overrides"] = Value::Object(overrides);
     let (peak, budget) = vram(log);
-    let lines = filtered_log(log, s);
+    let budget_lines: Vec<String> = {
+        let all: Vec<&str> = log.lines().filter(|l| l.to_ascii_lowercase().contains("budget")).collect();
+        all[all.len().saturating_sub(50)..].iter().filter_map(|l| clean(l, s, 300)).collect()
+    };
+    let mut lines = filtered_log(log, s);
+    let truncated = lines.len() >= MAX_LINES || log.lines().count() > lines.len();
+    lines.retain(|l| unscrubbed(l).is_none());
+    let r1 = |v: f32| ((v as f64 * 10.).round() / 10.).clamp(0., 10_000.);
+    let kinds = ["crash", "gpu_hung", "out_of_ram", "gpu_command", "menu_restart", "closed", "suspended", "unknown"];
     json!({
         "install_id": install_id,
         "launcher_version": crate::app::VERSION,
-        "runtime_version": runtime_version(log).map(|v| scrub(&v, s).chars().take(200).collect::<String>()),
+        "runtime_commit": commit,
+        "lang": lang,
         "hardware": base["hardware"],
-        "settings": base["current"],
-        "controller": controller(log, cfg.mnk),
+        "settings": settings,
         "session": {
-            "started": run.started,
+            "started_at": iso_utc(run.started_unix),
             "duration_s": run.seconds,
-            "exit_reason": run.reason.kind,
+            "exit_reason": if kinds.contains(&run.reason.kind.as_str()) { run.reason.kind.as_str() } else { "unknown" },
             "exit_code": run.reason.exit_code,
-            "fps": run.fps.map(|f| json!({ "average": (f.average as f64 * 10.).round() / 10., "min": (f.min as f64 * 10.).round() / 10., "max": (f.max as f64 * 10.).round() / 10., "samples": f.samples })),
-            "vram_peak_mb": peak,
+            "avg_fps": run.fps.map(|f| r1(f.average)),
+            "min_fps": run.fps.map(|f| r1(f.min)),
+            "max_fps": run.fps.map(|f| r1(f.max)),
+            "frames": frames(log),
             "vram_budget_mb": budget,
-            "device_removed": device_removed(log),
-            "setup": scrub(&run.setup, s),
+            "vram_peak_mb": peak,
+            "ram_free_min_mb": Value::Null,
+            "budget_lines": budget_lines,
+            "device_removed_code": device_removed(log),
         },
-        "log": lines,
+        "log": { "lines": lines, "truncated": truncated },
     })
 }
 
@@ -266,10 +389,19 @@ pub fn gzip(data: &[u8]) -> Vec<u8> {
     e.finish().unwrap_or_default()
 }
 
-/// Sends one gzip-compressed report. Ok on 2xx.
-pub fn send(server: &str, body_gz: &[u8]) -> Result<(), String> {
+/// Why a report did not go.
+#[derive(Debug, PartialEq)]
+pub enum SendError {
+    /// Worth another try later (429, 5xx, no connection): it stays in the outbox.
+    Later(String),
+    /// Refused for good (400/403/413/415/422): retrying will not help, it is dropped.
+    Refused(String),
+}
+
+/// Sends one gzip-compressed report. Ok on 2xx (201 {id}).
+pub fn send(server: &str, body_gz: &[u8]) -> Result<(), SendError> {
     if body_gz.len() > MAX_BODY {
-        return Err("report larger than 1 MiB".into());
+        return Err(SendError::Refused("report larger than 1 MiB".into()));
     }
     let url = format!("{}/v1/sessions", server.trim_end_matches('/'));
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).build();
@@ -281,22 +413,23 @@ pub fn send(server: &str, body_gz: &[u8]) -> Result<(), String> {
         .send_bytes(body_gz)
         .map(|_| ())
         .map_err(|e| match e {
-            ureq::Error::Status(c, _) => format!("HTTP {c}"),
-            ureq::Error::Transport(t) => t.to_string(),
+            ureq::Error::Status(c, r) if c == 429 || c >= 500 => SendError::Later(format!("HTTP {c} {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>())),
+            ureq::Error::Status(c, r) => SendError::Refused(format!("HTTP {c} {}", r.into_string().unwrap_or_default().chars().take(300).collect::<String>())),
+            ureq::Error::Transport(t) => SendError::Later(t.to_string()),
         })
 }
 
-/// "Apagar meus dados": DELETE /v1/sessions/mine for this install.
-pub fn delete_mine(server: &str, install_id: &str) -> Result<(), String> {
-    let url = format!("{}/v1/sessions/mine?install_id={install_id}", server.trim_end_matches('/'));
+/// "Apagar meus dados": DELETE /v1/sessions/mine with {"install_id"}; Ok(how many were deleted).
+pub fn delete_mine(server: &str, install_id: &str) -> Result<u64, String> {
+    let url = format!("{}/v1/sessions/mine", server.trim_end_matches('/'));
     ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(30))
         .build()
         .delete(&url)
         .set("X-Project-Alpha", crate::app::VERSION)
-        .set("X-Install-Id", install_id)
-        .call()
-        .map(|_| ())
+        .set("Content-Type", "application/json")
+        .send_string(&json!({ "install_id": install_id }).to_string())
+        .map(|r| r.into_json::<Value>().ok().and_then(|v| v["deleted"].as_u64()).unwrap_or(0))
         .map_err(|e| match e {
             ureq::Error::Status(c, _) => format!("HTTP {c}"),
             ureq::Error::Transport(t) => t.to_string(),
@@ -332,16 +465,18 @@ fn prune(dir: &Path) {
     }
 }
 
-/// Sends what waits in the outbox (oldest first); stops at the first failure.
+/// Sends what waits in the outbox (oldest first); a report refused for good is dropped (and
+/// noted on stderr); stops at the first that should wait.
 pub fn flush(server: &str, dir: &Path) -> usize {
     let mut sent = 0;
     for p in queued(dir) {
         let Ok(body) = std::fs::read(&p) else { continue };
-        if send(server, &body).is_err() {
-            break;
+        match send(server, &body) {
+            Ok(()) => sent += 1,
+            Err(SendError::Refused(e)) => eprintln!("session report dropped ({}): {e}", p.display()),
+            Err(SendError::Later(_)) => break,
         }
         let _ = std::fs::remove_file(&p);
-        sent += 1;
     }
     sent
 }
@@ -400,11 +535,73 @@ mod tests {
         assert_eq!(controller(log, false), "generic");
         assert_eq!(controller("nothing", true), "keyboard");
         assert_eq!(controller("nothing", false), "none");
-        assert!(runtime_version(log).unwrap().contains("abc1234"));
+        assert_eq!(runtime_commit(log, None), "abc1234");
         let long: String = (0..5000).map(|i| format!(" WARN line {i} {}\n", "x".repeat(600))).collect();
         let kept = filtered_log(&long, &s);
         assert_eq!(kept.len(), MAX_LINES);
         assert!(kept.iter().all(|l| l.chars().count() <= MAX_LINE));
+    }
+
+    #[test]
+    fn server_checks_and_helpers() {
+        for bad in ["C:\\x", "D:/y", "a \\Users\\b", "/Users/me", "/home/me/x", "\\\\srv\\share", "mail me@example.com now"] {
+            assert!(unscrubbed(bad).is_some(), "{bad}");
+        }
+        for good in ["<USER>/AppData/Local", "panic at src/draw.rs:12", "texture@frame.dds", "1:2 ratio", "victory_gpu::host"] {
+            assert_eq!(unscrubbed(good), None, "{good}");
+        }
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_utc(1_795_903_021), "2026-11-28T21:57:01Z");
+        assert_eq!(frames("a frame=12 b frame=5190 c"), 5190);
+        assert_eq!(runtime_commit("x\nvictory 0.5.7 commit abc1234def\n", None), "abc1234def");
+        assert_eq!(runtime_commit("nothing", None), "unknown");
+        assert_eq!(clean("\u{1b}[32m INFO\u{1b}[0m a\u{7}b\tc", &ctx(), 500).as_deref(), Some(" INFO ab\tc"));
+    }
+
+    /// The report validated by the server's own model (server/app/sessions.py SessionReport), when
+    /// Python with pydantic is there (skipped otherwise).
+    #[test]
+    fn report_validates_against_the_server_model() {
+        use crate::exitreason::{ExitReason, FpsStats};
+        let server = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("server");
+        if !server.join("app").join("sessions.py").is_file() {
+            return;
+        }
+        let mut hw = Hardware::default();
+        hw.gpu.name = "NVIDIA GeForce RTX 4060".into();
+        hw.gpu.vendor = "NVIDIA".into();
+        hw.gpu.vram_gb = 8.;
+        hw.gpu.rtx_generation = 40;
+        hw.gpu.driver = "621.40".into();
+        hw.ram.total_gb = 15.8;
+        hw.windows.build = "22631.6199".into();
+        hw.resizable_bar = "ligado".into();
+        let mut cfg = Config { install_id: crate::ai::new_install_id(), ..Config::default() };
+        cfg.overrides.insert("VICTORY_THIN".into(), "0".into());
+        cfg.overrides.insert("VICTORY_LOG_FILE".into(), "C:\\Users\\lsilva\\x.log".into());
+        let reason = ExitReason { kind: "gpu_command".into(), title: "x".into(), detail: String::new(), line: None, exit_code: Some(0) };
+        let run = Run { started: "28/11/2026 18:51".into(), started_unix: 1_795_903_021, seconds: 61, reason, fps: Some(FpsStats { average: 28.2, min: 2.6, max: 30.4, samples: 35 }), setup: String::new(), log: String::new() };
+        let log = "\u{1b}[2m2026\u{1b}[0m victory starting, commit 0123abcd\n 2026 WARN host: cache at C:\\Users\\lsilva\\AppData\\Local\\victory\\x.bin\nthe card has 6833 MB in use of a budget of 6947 MB\n ERROR present failed code=0x887A0005 frame=5190 mail lsilva@example.com\n";
+        let v = report(&cfg.install_id, &hw, &cfg, &run, log, &ctx(), &runtime_commit(log, None));
+        assert_eq!(v["runtime_commit"], "0123abcd");
+        assert_eq!(v["settings"]["overrides"], json!({ "VICTORY_THIN": "0" }));
+        assert_eq!(v["session"]["device_removed_code"], "0x887A0005");
+        assert_eq!(v["session"]["frames"], 5190);
+        let p = std::env::temp_dir().join(format!("pa-session-{}.json", std::process::id()));
+        std::fs::write(&p, v.to_string()).unwrap();
+        let code = format!(
+            "import sys; sys.path.insert(0, r'{}'); from app.sessions import SessionReport; SessionReport.model_validate_json(open(r'{}', encoding='utf-8').read()); print('ok')",
+            server.display(),
+            p.display()
+        );
+        let out = std::process::Command::new("python").args(["-I", "-c", &code]).output();
+        let _ = std::fs::remove_file(&p);
+        let Ok(out) = out else { return };
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("No module named") {
+            return; // no pydantic (or FastAPI's deps) here
+        }
+        assert!(out.status.success(), "the server's model refused the report:\n{err}");
     }
 
     #[test]

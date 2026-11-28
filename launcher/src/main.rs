@@ -205,7 +205,8 @@ fn main() {
         };
         let log = if run.log.is_empty() { String::new() } else { std::fs::read_to_string(paths::logs_dir().join(format!("{}.err.log", run.log))).unwrap_or_default() };
         let s = sessions::Scrub::from_env(&cfg.game_dir);
-        print(&serde_json::to_string_pretty(&sessions::report(&cfg.install_id, &hw, &cfg, &run, &log, &s)).unwrap_or_default());
+        let commit = sessions::runtime_commit(&log, repo.as_deref());
+        print(&serde_json::to_string_pretty(&sessions::report(&cfg.install_id, &hw, &cfg, &run, &log, &s, &commit)).unwrap_or_default());
         return;
     }
     if has("--detect") {
