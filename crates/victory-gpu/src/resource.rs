@@ -1251,6 +1251,9 @@ pub(crate) struct HostTexture {
     /// The title's level its level 0 is ([`held_only`]): larger levels have
     /// no place in it.
     pub(crate) base: u32,
+    /// `base` is past the level the views need: the mip drop left levels out
+    /// (`crate::budget::mip_drop`).
+    pub(crate) dropped: bool,
     /// Tells host copies apart that one texture had one after the other.
     pub(crate) serial: u64,
     /// Made in place of one with fewer levels: the slots that show that one
@@ -1307,6 +1310,9 @@ struct Hosted {
     wanted: std::sync::atomic::AtomicU32,
     /// The next host copy takes the place of one with fewer levels.
     grown: std::sync::atomic::AtomicBool,
+    /// The card copies into or out of it: its host copies are made without
+    /// the mip drop ([`host_resource_whole`], [`want_whole`]).
+    no_drop: std::sync::atomic::AtomicBool,
     /// When [`slot_evict`] last let its host copy go with its slots
     /// (`crate::host::moment`; 0: not since it came back), and when a copy
     /// made after that came back: not taken so again for [`PROTECT_MS`].
@@ -1382,6 +1388,46 @@ fn base_level(desc: &ResourceDesc, first: u32) -> u32 {
     base
 }
 
+/// The smallest width and height of a texture whose host copy the mip drop
+/// leaves top levels out of (`VICTORY_TEXTURE_MIP_DROP_MIN_SIZE`, 1024).
+#[cfg(windows)]
+fn mip_drop_min_size() -> u64 {
+    static MIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| {
+        std::env::var("VICTORY_TEXTURE_MIP_DROP_MIN_SIZE")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(1024)
+    })
+}
+
+/// The levels to leave out of a texture of `width` x `height` with
+/// `levels` levels at a drop of `drop`: none under `min_size` on either side,
+/// and two levels at least are kept.
+#[cfg(any(windows, test))]
+fn drop_levels(width: u64, height: u64, levels: u32, drop: u32, min_size: u64) -> u32 {
+    if drop == 0 || width < min_size || height < min_size {
+        return 0;
+    }
+    drop.min(levels.saturating_sub(2))
+}
+
+/// The level a new host copy of `desc` starts at for the mip drop
+/// (`VICTORY_TEXTURE_MIP_DROP`, adaptive by the card's budget:
+/// `crate::budget::mip_drop`): one the host can have as level 0
+/// ([`base_level`]). After the 3070 fork's `mip_drop_base`
+/// (victory-scarlett-3070-scarlett-fox, resource.rs).
+#[cfg(windows)]
+fn mip_drop_base(desc: &ResourceDesc) -> u32 {
+    mip_drop_base_with(desc, crate::budget::mip_drop(), mip_drop_min_size())
+}
+
+#[cfg(windows)]
+fn mip_drop_base_with(desc: &ResourceDesc, drop: u32, min_size: u64) -> u32 {
+    let levels = drop_levels(desc.width, u64::from(desc.height), u32::from(desc.mip_levels), drop, min_size);
+    if levels == 0 { 0 } else { base_level(desc, levels) }
+}
+
 /// The bytes of title memory a placed texture with the resource description
 /// `desc` is read from for a view that starts at level `first`; `None` as
 /// [`placed_bytes`]. Remembered: asked for every slot that is looked at.
@@ -1439,7 +1485,10 @@ pub(crate) fn want_level(this: This, first: u32) {
         r.host.wanted.fetch_min(first, Relaxed);
         return;
     };
-    if host.base == 0 || host.base <= base_level(&r.desc, first) {
+    // (The mip drop's levels stay out, unless the card copies into or out
+    // of the texture: [`host_resource_whole`].)
+    let floor = if r.host.no_drop.load(Relaxed) { 0 } else { mip_drop_base(&r.desc) };
+    if host.base == 0 || host.base <= base_level(&r.desc, first).max(floor) {
         return;
     }
     r.host.wanted.store(first, Relaxed);
@@ -1450,6 +1499,80 @@ pub(crate) fn want_level(this: This, first: u32) {
     if let Some(old) = made.take() {
         REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((crate::host::moment(), old));
     }
+}
+
+/// Every level of placed texture `this` is wanted (the card copies into it
+/// level by level): no mip drop for it from now on, and a host copy without
+/// some is replaced as [`want_level`] replaces it.
+#[cfg(windows)]
+pub(crate) fn want_whole(this: This) {
+    if this.is_null() {
+        return;
+    }
+    let r = resource(this);
+    if r.desc.dimension != BUFFER {
+        r.host.no_drop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    want_level(this, 0);
+}
+
+/// [`host_resource`] for a copy of the card's into or out of `this` by
+/// subresource (`crate::list` `copy_resource`, `copy_texture_region`,
+/// `resolve`, the read back): such a copy names the title's subresources,
+/// which a host copy the mip drop left levels out of does not have. The
+/// texture is never dropped from now on, and a dropped host copy is
+/// replaced by a whole one here, before the copy is recorded (the slots
+/// that show the old one go on showing it until the new one is filled, as
+/// for [`want_level`]).
+#[cfg(windows)]
+pub(crate) fn host_resource_whole<'a>(this: This) -> Option<&'a windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if this.is_null() {
+        return None;
+    }
+    let r = resource(this);
+    if r.desc.dimension != BUFFER && !r.host.no_drop.swap(true, Relaxed) {
+        let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+        if made.as_ref().is_some_and(|(host, _)| host.dropped) {
+            r.host.wanted.store(0, Relaxed);
+            // Under the lock, as in `want_level`.
+            crate::texture::unstage(this);
+            r.host.grown.store(true, Relaxed);
+            if let Some(old) = made.take() {
+                REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((crate::host::moment(), old));
+            }
+            crate::budget::DROPPED[2].fetch_add(1, Relaxed);
+        }
+    }
+    host_resource(this)
+}
+
+/// Whether two host textures differ in size or levels: `CopyResource`
+/// between them would make the list's `Close` fail (one of them made from
+/// a later first level: [`held_only`], the mip drop). After the 3070 fork's
+/// guard in its `copy_resource` (victory-scarlett-3070-scarlett-fox,
+/// list.rs).
+#[cfg(windows)]
+pub(crate) fn host_shapes_differ(
+    to: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+    from: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+) -> bool {
+    // SAFETY: live host resources.
+    let (t, f) = unsafe { (to.GetDesc(), from.GetDesc()) };
+    let differ = (t.Width, t.Height, t.DepthOrArraySize, t.MipLevels) != (f.Width, f.Height, f.DepthOrArraySize, f.MipLevels);
+    if differ {
+        static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if n.is_power_of_two() {
+            tracing::info!(
+                times = n,
+                to = format_args!("{}x{} mips {}", t.Width, t.Height, t.MipLevels),
+                from = format_args!("{}x{} mips {}", f.Width, f.Height, f.MipLevels),
+                "a copy of a whole texture between host textures of different sizes or levels left out"
+            );
+        }
+    }
+    differ
 }
 
 /// Counts for the memory line: host copies of textures the title fills
@@ -1755,6 +1878,7 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         // The levels views show ([`held_only`]), those of the slots shaders
         // pick by index among them.
         let mut base = 0;
+        let mut drop_base = 0;
         if shape_fits && r.host.placed.load(Relaxed) && held_only() && !is_aliased(this) {
             let wanted = r.host.wanted.load(Relaxed);
             let viewed = crate::descriptor::host::first_viewed(r.data() as u64).unwrap_or(u32::MAX);
@@ -1762,6 +1886,20 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             if first != u32::MAX {
                 base = base_level(&r.desc, first);
             }
+            // The mip drop (`crate::budget::mip_drop`): a large texture's
+            // top levels stay out while the card's memory is tight, and the
+            // views show the next ones (`descriptor::host` `from_base`).
+            if tiled.is_none() && !r.host.no_drop.load(Relaxed) {
+                drop_base = mip_drop_base(&r.desc);
+            }
+        }
+        let dropped = drop_base > base;
+        if dropped {
+            let whole = footprint(&r.desc.levels_from(base)).map_or(0, |f| f.size);
+            let kept = footprint(&r.desc.levels_from(drop_base)).map_or(0, |f| f.size);
+            base = drop_base;
+            crate::budget::DROPPED[0].fetch_add(1, Relaxed);
+            crate::budget::DROPPED[1].fetch_add(whole.saturating_sub(kept), Relaxed);
         }
         let texture = match texture {
             Some(texture) => Some(texture),
@@ -1789,6 +1927,7 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             None => HostTexture::new(texture, state),
         };
         host.base = base;
+        host.dropped = dropped;
         host.grown.store(r.host.grown.swap(false, Relaxed), Relaxed);
         if base > 0 {
             HELD[0].fetch_add(1, Relaxed);
@@ -2885,6 +3024,7 @@ impl HostTexture {
             filled: false,
             tiled: None,
             base: 0,
+            dropped: false,
             serial: SERIAL.fetch_add(1, Relaxed) + 1,
             grown: Default::default(),
             holds: Default::default(),
@@ -2910,6 +3050,7 @@ impl HostTexture {
             filled: false,
             tiled: Some(tiled),
             base: 0,
+            dropped: false,
             serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
             grown: Default::default(),
             holds: Default::default(),
@@ -3292,6 +3433,7 @@ fn hand_out_resource(
             placed: std::sync::atomic::AtomicBool::new(false),
             wanted: std::sync::atomic::AtomicU32::new(u32::MAX),
             grown: std::sync::atomic::AtomicBool::new(false),
+            no_drop: std::sync::atomic::AtomicBool::new(false),
             slot_evicted: std::sync::atomic::AtomicU64::new(0),
             slot_returned: std::sync::atomic::AtomicU64::new(0),
         },
@@ -3917,6 +4059,17 @@ pub(crate) fn test_buffer(width: u64) -> This {
 mod tests {
     use super::*;
     use crate::object::slot;
+
+    #[test]
+    fn the_mip_drop_leaves_large_textures_two_levels_at_least() {
+        assert_eq!(drop_levels(2048, 2048, 12, 2, 1024), 2);
+        assert_eq!(drop_levels(1024, 1024, 11, 1, 1024), 1);
+        assert_eq!(drop_levels(2048, 512, 12, 2, 1024), 0);
+        assert_eq!(drop_levels(512, 512, 10, 2, 1024), 0);
+        assert_eq!(drop_levels(4096, 4096, 3, 3, 1024), 1);
+        assert_eq!(drop_levels(4096, 4096, 2, 3, 1024), 0);
+        assert_eq!(drop_levels(4096, 4096, 13, 0, 1024), 0);
+    }
 
     /// Over the budget, a look that would let nothing go lets the idle
     /// copies of five seconds go, 256 MiB at most; one that lets go already

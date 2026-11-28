@@ -1197,10 +1197,10 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
             return;
         };
         if let (Some(to), Some(from)) = (
-            crate::resource::host_resource(dst),
-            crate::resource::host_resource(src),
+            crate::resource::host_resource_whole(dst),
+            crate::resource::host_resource_whole(src),
         ) {
-            if unlike(dst, src) {
+            if unlike(dst, src) || crate::resource::host_shapes_differ(to, from) {
                 return;
             }
             // Two title textures over the same memory have one host

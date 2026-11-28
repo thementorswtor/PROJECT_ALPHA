@@ -197,7 +197,7 @@ pub(crate) fn observe(memory: Option<[u64; 4]>) {
     let n = READINGS[0].load(Relaxed);
     if now != prev || n.is_multiple_of(30) {
         tracing::info!(
-            "card memory budget (VICTORY_VRAM_BUDGET): {:?}{} - {} MB in use against a limit of {} MB ({} % of a budget of {} MB); textures {} MB of a texture budget of {} MB; the PC's shared with the card {} of {} MB{}; {} of {} readings over",
+            "card memory budget (VICTORY_VRAM_BUDGET): {:?}{} - {} MB in use against a limit of {} MB ({} % of a budget of {} MB); textures {} MB of a texture budget of {} MB; the PC's shared with the card {} of {} MB{}; {} of {} readings over; mip drop {} ({} copies made without their top levels, {} MB left out, {} made whole again for the card's copies)",
             now,
             if now != prev { format!(" (was {prev:?})") } else { String::new() },
             used >> 20,
@@ -211,9 +211,70 @@ pub(crate) fn observe(memory: Option<[u64; 4]>) {
             if overflowing { " - overflowing: the texture side shrinks" } else { "" },
             READINGS[1].load(Relaxed),
             n,
+            mip_drop(),
+            DROPPED[0].load(Relaxed),
+            DROPPED[1].load(Relaxed) >> 20,
+            DROPPED[2].load(Relaxed),
         );
     }
 }
+
+/// Levels left out at the top of new host copies of large textures, by
+/// pressure: none with room, one when tight, two when over.
+pub(crate) fn drop_for(pressure: Pressure) -> u32 {
+    match pressure {
+        Pressure::Room => 0,
+        Pressure::Tight => 1,
+        Pressure::Over => 2,
+    }
+}
+
+/// A fixed mip drop from `VICTORY_TEXTURE_MIP_DROP` (`primary`) or, unset,
+/// from VILauncher's `VICTORY_TEXTURE_DROP_MIPS` (`alias`): 0 to 3 levels;
+/// `None` (adaptive) for neither, `auto`/`adaptive` or what is no number.
+pub(crate) fn parse_drop(primary: Option<&str>, alias: Option<&str>) -> Option<u32> {
+    let value = primary.or(alias)?.trim();
+    if value.eq_ignore_ascii_case("auto") || value.eq_ignore_ascii_case("adaptive") {
+        return None;
+    }
+    value.parse::<u32>().ok().map(|n| n.min(3))
+}
+
+/// The drop: the fixed one if set, else by pressure while the budget is
+/// kept, else none.
+pub(crate) fn pick_drop(fixed: Option<u32>, budget_on: bool, pressure: Pressure) -> u32 {
+    match fixed {
+        Some(n) => n,
+        None if budget_on => drop_for(pressure),
+        None => 0,
+    }
+}
+
+/// `VICTORY_TEXTURE_MIP_DROP` (or `VICTORY_TEXTURE_DROP_MIPS`) as read once.
+fn fixed_drop() -> Option<u32> {
+    static FIXED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *FIXED.get_or_init(|| {
+        let primary = std::env::var("VICTORY_TEXTURE_MIP_DROP").ok();
+        let alias = std::env::var("VICTORY_TEXTURE_DROP_MIPS").ok();
+        let fixed = parse_drop(primary.as_deref(), alias.as_deref());
+        tracing::info!(
+            fixed = ?fixed,
+            adaptive = fixed.is_none() && on(),
+            "texture mip drop: new host copies of placed textures of 1024x1024 and more start that many levels down              (VICTORY_TEXTURE_MIP_DROP=<0-3> fixed, unset: 0/1/2 by the card's budget)"
+        );
+        fixed
+    })
+}
+
+/// The levels new host copies of large textures leave out now.
+pub(crate) fn mip_drop() -> u32 {
+    pick_drop(fixed_drop(), on(), pressure())
+}
+
+/// Host copies made with levels left out by the drop, and the bytes those
+/// levels would have taken; copies made whole again because the card
+/// copies into or out of the texture.
+pub(crate) static DROPPED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// The system's notification that the budget changed: asked without
 /// waiting, at most every tenth of a second (`crate::resource::room_lately`),
@@ -328,6 +389,29 @@ mod tests {
         let limit = limit_of(6367 * MB, 8);
         assert_eq!(next_pressure(Pressure::Room, 6930 * MB, limit, false), Pressure::Over);
         assert_eq!(limit.saturating_sub(6930 * MB), 0);
+    }
+
+    #[test]
+    fn the_drop_follows_the_pressure_unless_fixed() {
+        use Pressure::*;
+        assert_eq!([Room, Tight, Over].map(drop_for), [0, 1, 2]);
+        assert_eq!(pick_drop(None, true, Over), 2);
+        assert_eq!(pick_drop(None, true, Tight), 1);
+        assert_eq!(pick_drop(None, true, Room), 0);
+        assert_eq!(pick_drop(None, false, Over), 0);
+        assert_eq!(pick_drop(Some(0), true, Over), 0);
+        assert_eq!(pick_drop(Some(3), true, Room), 3);
+    }
+
+    #[test]
+    fn the_drop_is_read_from_either_name() {
+        assert_eq!(parse_drop(None, None), None);
+        assert_eq!(parse_drop(Some("1"), None), Some(1));
+        assert_eq!(parse_drop(Some(" 0 "), Some("2")), Some(0));
+        assert_eq!(parse_drop(None, Some("2")), Some(2));
+        assert_eq!(parse_drop(Some("9"), None), Some(3));
+        assert_eq!(parse_drop(Some("auto"), Some("2")), None);
+        assert_eq!(parse_drop(Some("x"), None), None);
     }
 
     #[test]
