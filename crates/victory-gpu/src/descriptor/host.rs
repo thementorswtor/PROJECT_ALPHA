@@ -6198,6 +6198,10 @@ mod tests {
         let Some(host) = host() else {
             return; // no host GPU here
         };
+        if crate::host::on_software_adapter(&host.device) {
+            eprintln!("software adapter (no GPU); skipped");
+            return;
+        }
         let memory = vec![0u64; 1 << 13];
         let start = (memory.as_ptr() as u64).next_multiple_of(4096);
         // SAFETY: a plain CPU-side heap of one view.
