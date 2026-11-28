@@ -283,6 +283,40 @@ pub fn builder_bounds() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_BOUNDS").is_none_or(|v| v != "0"))
 }
 
+/// Whether the ray-tracing node test answers "nothing hit" for every node: a
+/// box node's four children are none and a triangle node is a miss, so every
+/// traversal ends at its root. Only while the structure builder is off
+/// (`VICTORY_BVH_BUILDER` not 1): then the structures are never built, and
+/// traversal walks memory that holds no structure, which gave speckled
+/// surfaces and dark lamps. On by default in this branch;
+/// `VICTORY_RT_MISS=0`: traversed, as before. From the 8 GB RTX 3070 fork
+/// (victory-scarlett-3070-scarlett-fox, where it is opt-in with
+/// `VICTORY_RT_MISS=1`). Part of the translation: the shader cache keys on
+/// it. (This crate's own tests keep traversal unless `VICTORY_RT_MISS=1`:
+/// they compare it with the reference.)
+pub fn rt_miss() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        rt_miss_for(
+            std::env::var_os("VICTORY_RT_MISS").as_deref(),
+            std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1"),
+            cfg!(test),
+        )
+    })
+}
+
+/// [`rt_miss`] from the switch's value, whether the structure builder is
+/// on, and whether this crate's tests ask (off unless the switch is 1).
+fn rt_miss_for(asked: Option<&std::ffi::OsStr>, builder: bool, test: bool) -> bool {
+    if builder {
+        return false;
+    }
+    match asked {
+        Some(v) => v != "0" && (!test || v == "1"),
+        None => !test,
+    }
+}
+
 /// The clean-up passes that run over a translated program before it is
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
 /// is exact, so the switch is for telling a translator fault from a
@@ -1291,6 +1325,22 @@ mod tests {
     use super::bitcode::Attr;
     use super::lower::LOOP_LIMIT;
     use super::parse_loop_limit;
+
+    #[test]
+    fn rays_all_miss_by_default_while_the_builder_is_off() {
+        use super::rt_miss_for;
+        use std::ffi::OsStr;
+        // A run: on unless the switch is 0 or the builder is on.
+        assert!(rt_miss_for(None, false, false));
+        assert!(rt_miss_for(Some(OsStr::new("1")), false, false));
+        assert!(!rt_miss_for(Some(OsStr::new("0")), false, false));
+        assert!(!rt_miss_for(None, true, false));
+        assert!(!rt_miss_for(Some(OsStr::new("1")), true, false));
+        // This crate's tests: traversal unless the switch is 1.
+        assert!(!rt_miss_for(None, false, true));
+        assert!(rt_miss_for(Some(OsStr::new("1")), false, true));
+        assert!(!rt_miss_for(Some(OsStr::new("0")), false, true));
+    }
 
     /// The LLVM text `dxc -dumpbin` prints for a DXIL container, when dxc
     /// is installed.

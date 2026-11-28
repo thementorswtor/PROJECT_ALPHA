@@ -127,8 +127,24 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if skip_activate && named(shaders, b"CS_ScreenProbes_ActivateRays") {
         return Some("ray activation shader without BVH, left out");
     }
+    // The title's `bvh_skinning` programs pose every animated mesh once more
+    // only for the ray-tracing structures; with every ray a miss
+    // (`victory_shader::emit::rt_miss`, which needs the builder off) nothing
+    // reads what they write. From the 8 GB RTX 3070 fork
+    // (victory-scarlett-3070-scarlett-fox, after PR #619).
+    // `VICTORY_RT_SKIN=1`: made all the same.
+    static SKIP_RT_SKIN: OnceLock<bool> = OnceLock::new();
+    let skip_skin = *SKIP_RT_SKIN.get_or_init(|| {
+        victory_shader::emit::rt_miss() && std::env::var_os("VICTORY_RT_SKIN").is_none_or(|v| v != "1")
+    });
+    if skip_skin && named(shaders, RAY_SKINNING) {
+        return Some("skins meshes only for rays, which all miss (VICTORY_RT_MISS), left out");
+    }
     None
 }
+
+/// Entry points of the title's `bvh_skinning` programs (ray-only skinning).
+const RAY_SKINNING: &[u8] = b"CSComputeSkinning";
 
 /// Confirmed first-scene producers. Prepare these at creation even on a cold
 /// launch so cutscene lighting, tiling, and bakes never miss their first frame.

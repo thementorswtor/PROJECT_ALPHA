@@ -81,6 +81,7 @@ fn build() -> [u8; 32] {
             "VICTORY_THREAD_TICKET",
             "VICTORY_LDS_LOOP_ATOMICS",
             "VICTORY_LDS_BOUNDS",
+            "VICTORY_RT_MISS",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
@@ -89,6 +90,12 @@ fn build() -> [u8; 32] {
             }
             bytes.push(0);
         }
+        // Whether ray-tracing node tests all miss as translated: on by
+        // default, and off with the structure builder (`VICTORY_BVH_BUILDER`),
+        // which the switches above do not show.
+        bytes.extend_from_slice(b"rt_miss=");
+        bytes.push(u8::from(victory_shader::emit::rt_miss()));
+        bytes.push(0);
         // So is whether pixel programs keep the console's early depth test
         // (`VICTORY_EARLY_DEPTH=1`): only while it is on, so that the
         // translations cached without it are still served without it.
