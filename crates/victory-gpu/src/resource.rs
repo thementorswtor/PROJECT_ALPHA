@@ -1895,8 +1895,8 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
 
 /// The bytes of the card's memory the texture queue leaves free for
 /// render targets and other host copies the host itself writes that are
-/// not made yet: `VICTORY_CARD_ROOM_FOR_TARGETS_MB` (3,072; 0: none, as
-/// before) less what such copies hold now.
+/// not made yet: `VICTORY_CARD_ROOM_FOR_TARGETS_MB` (3,072, 1,536 on the
+/// Series S profile; 0: none, as before) less what such copies hold now.
 ///
 /// Measured (runs 193, 197, 198): 652 MB of them before the world, 2,255
 /// to 2,352 MB right after its first frame, 2,800 to 3,100 MB two minutes
@@ -1924,11 +1924,18 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
 pub(crate) fn targets_room_kept() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    // Series S: half (foxhound 7c53527, run pre5-seriess, 2026-11-28, 6 GB
+    // budget: its targets level off at 1,325 MB, under half of 3,072, so the
+    // reserve was never given up: 1,745 MB kept for targets that never came,
+    // the queue at "no room" for the whole run, 37,000 textures without a
+    // host copy and black objects in the cutscenes; the profile cards under
+    // 12 GB use).
     let most = *MOST.get_or_init(|| {
+        let profile: u64 = targets_most_mb(crate::console::current());
         std::env::var("VICTORY_CARD_ROOM_FOR_TARGETS_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .map_or(3072 << 20, |mb| mb.min(8192) << 20)
+            .map_or(profile << 20, |mb| mb.min(8192) << 20)
     });
     static SETTLE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let settle = *SETTLE.get_or_init(|| {
@@ -1948,6 +1955,13 @@ pub(crate) fn targets_room_kept() -> u64 {
     GREW[0].store(last, Relaxed);
     GREW[1].store(since, Relaxed);
     targets_kept(most, targets, now.saturating_sub(since), settle)
+}
+
+/// [`targets_room_kept`]'s reserve in MB without the switch, by console
+/// profile: 1,536 for the Series S, 3,072 for the Series X.
+#[cfg(any(windows, test))]
+fn targets_most_mb(console: crate::console::Console) -> u64 {
+    if console == crate::console::Console::SeriesS { 1536 } else { 3072 }
 }
 
 /// [`targets_room_kept`]'s record of the targets' bytes (`last`) and of
@@ -5228,6 +5242,13 @@ float4 lit() : SV_Target { return 1.0; }
         assert_eq!(targets_kept(most, 2432 * MIB, 600_000, 0), 640 * MIB);
 
         // Growth of 64 MiB restarts the clock; less does not.
+        // Series S (1,536 MB, foxhound 7c53527): its targets settle at
+        // 1,325 MB and the room is given up; with 3,072 it was kept for good.
+        assert_eq!(targets_most_mb(crate::console::Console::SeriesS), 1536);
+        assert_eq!(targets_most_mb(crate::console::Console::SeriesX), 3072);
+        assert_eq!(targets_kept(1536 * MIB, 1325 * MIB, 20_000, 20_000), 0);
+        assert_eq!(targets_kept(most, 1325 * MIB, 600_000, 20_000), 1747 * MIB);
+
         assert_eq!(targets_seen(2000 * MIB, 1_000, 2050 * MIB, 9_000), (2000 * MIB, 1_000));
         assert_eq!(targets_seen(2000 * MIB, 1_000, 2064 * MIB, 9_000), (2064 * MIB, 9_000));
         // A fall lowers the record without restarting it, so growing back
