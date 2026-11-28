@@ -367,21 +367,100 @@ pub(crate) fn drain_idle(keep: usize) -> usize {
     n
 }
 
-/// The idle host lists that are always kept by [`let_go_idle`], however
-/// long they rested.
+/// The idle host lists that are always kept by [`let_go_idle`] and an
+/// emergency reclaim ahead of need, however long they rested ([`idle_floor`]
+/// keeps more while frames take more).
 pub(crate) const IDLE_FLOOR: usize = 64;
 
 /// How many of the idle lists, oldest first (`parked`: when each was put
 /// aside, in the order they were), to let go at `now`: those that rested
 /// `idle_ms` or longer, and under memory pressure every one but the newest
-/// [`IDLE_FLOOR`]. The newest are kept either way: lists are taken from the
-/// top, so the ones at the bottom are those a frame did not need.
-fn idle_to_drop(parked: &[u64], now: u64, idle_ms: u64, pressured: bool) -> usize {
-    let most = parked.len().saturating_sub(IDLE_FLOOR);
+/// `floor`. The newest are kept either way: lists are taken from the top,
+/// so the ones at the bottom are those a frame did not need.
+fn idle_to_drop(parked: &[u64], now: u64, idle_ms: u64, pressured: bool, floor: usize) -> usize {
+    let most = parked.len().saturating_sub(floor);
     if pressured {
         return most;
     }
     parked[..most].iter().take_while(|&&at| now.saturating_sub(at) >= idle_ms).count()
+}
+
+/// How many of something (host lists, preludes) frames took lately: the
+/// count of each frame (`crate::frame::current`) that ended in the last
+/// [`DEMAND_WINDOW_MS`], and of the frame under way. An emergency reclaim
+/// ahead of need keeps that many idle ([`idle_floor`]): a run whose card's
+/// share of the PC's memory stayed at 88 % for minutes let go of 33 to 301
+/// idle lists every 1.3 s (95 times in 7.5 minutes), and the next frames
+/// made them all again (play-vn-20261128-161158).
+pub(crate) struct Demand {
+    frame: u64,
+    count: usize,
+    /// When each earlier frame ended (`crate::host::now_ms`) and its count,
+    /// oldest first.
+    ended: std::collections::VecDeque<(u64, usize)>,
+}
+
+/// How long [`Demand`] remembers frames.
+pub(crate) const DEMAND_WINDOW_MS: u64 = 5000;
+
+impl Demand {
+    pub(crate) const fn new() -> Self {
+        Demand { frame: 0, count: 0, ended: std::collections::VecDeque::new() }
+    }
+
+    /// One taken in `frame` at `now`.
+    pub(crate) fn note(&mut self, frame: u64, now: u64) {
+        if frame != self.frame {
+            if self.count > 0 {
+                self.ended.push_back((now, self.count));
+            }
+            (self.frame, self.count) = (frame, 0);
+        }
+        self.count += 1;
+        while self.ended.front().is_some_and(|&(at, _)| now.saturating_sub(at) > DEMAND_WINDOW_MS)
+            || self.ended.len() > 4096
+        {
+            self.ended.pop_front();
+        }
+    }
+
+    /// The most a frame took in the last [`DEMAND_WINDOW_MS`] before `now`,
+    /// the frame under way included.
+    pub(crate) fn peak(&self, now: u64) -> usize {
+        self.ended
+            .iter()
+            .filter(|&&(at, _)| now.saturating_sub(at) <= DEMAND_WINDOW_MS)
+            .map(|&(_, n)| n)
+            .fold(self.count, usize::max)
+    }
+}
+
+/// Host lists taken per frame ([`fresh_list`]).
+#[cfg(windows)]
+static LIST_DEMAND: std::sync::Mutex<Demand> = std::sync::Mutex::new(Demand::new());
+
+/// Host lists made because none was idle ([`fresh_list`]), since the start:
+/// an emergency reclaim sees by it that the lists it let go were made again.
+#[cfg(windows)]
+static LISTS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// See [`LISTS_MADE`].
+#[cfg(windows)]
+pub(crate) fn lists_made() -> u64 {
+    LISTS_MADE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The idle host lists an emergency reclaim ahead of need and
+/// [`let_go_idle`] keep: the most a frame took in the last 5 s
+/// ([`Demand`]), at least [`IDLE_FLOOR`]; just [`IDLE_FLOOR`] with
+/// `VICTORY_RECLAIM_BACKOFF=0`, as before.
+#[cfg(windows)]
+pub(crate) fn idle_floor() -> usize {
+    if !crate::host::reclaim_backoff_on() {
+        return IDLE_FLOOR;
+    }
+    let peak = LIST_DEMAND.lock().unwrap_or_else(|e| e.into_inner()).peak(crate::host::now_ms());
+    peak.max(IDLE_FLOOR)
 }
 
 /// Once a second (`crate::host`'s sweep): lets go of idle host lists that
@@ -402,10 +481,11 @@ pub(crate) fn let_go_idle() {
     }
     let idle_ms = idle_trim().map_or_else(|| crate::host::ram_idle_ms(crate::residency::headroom()), |s| s * 1000);
     let pressured = crate::residency::pressured();
+    let floor = idle_floor();
     let gone: Vec<Idle> = {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         let parked: Vec<u64> = idle.0.iter().map(|i| i.2).collect();
-        let n = idle_to_drop(&parked, crate::host::now_ms(), idle_ms, pressured);
+        let n = idle_to_drop(&parked, crate::host::now_ms(), idle_ms, pressured, floor);
         let n = crate::host::buried_prefix(idle.0.iter().map(|i| i.3), n);
         let gone: Vec<Idle> = idle.0.drain(..n).collect();
         idle.1 -= gone.iter().map(|i| i.1).sum::<u64>();
@@ -413,7 +493,7 @@ pub(crate) fn let_go_idle() {
     };
     if !gone.is_empty() {
         TRIMMED_LISTS.fetch_add(gone.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        tracing::debug!(lists = gone.len(), pressured, "idle host lists let go");
+        tracing::debug!(lists = gone.len(), pressured, floor, "idle host lists let go");
     }
     // Released outside the lock: freeing allocators takes the driver a while.
     drop(gone);
@@ -431,6 +511,10 @@ fn pools() -> bool {
 /// after its reset, or a new one.
 #[cfg(windows)]
 fn fresh_list() -> Option<crate::host::HostList> {
+    LIST_DEMAND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .note(crate::frame::current(), crate::host::now_ms());
     let idle = {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         let taken = idle.0.pop();
@@ -441,7 +525,10 @@ fn fresh_list() -> Option<crate::host::HostList> {
     };
     match idle {
         Some(Idle(list, _, _, _)) => Some(list),
-        None => crate::host::host().and_then(|h| h.new_list().ok()),
+        None => {
+            LISTS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::host::host().and_then(|h| h.new_list().ok())
+        }
     }
 }
 
@@ -1207,7 +1294,7 @@ extern "system" fn copy_texture_region(
         else {
             return;
         };
-        let Some(to) = crate::resource::host_resource(dst.resource) else {
+        let Some(to) = crate::resource::host_resource_whole(dst.resource) else {
             // Texture to buffer: a read back. The list copies the texels
             // into a host buffer of ours; once it has run they go to the
             // title's buffer (`HostList::defer_read_back`).
@@ -1280,7 +1367,7 @@ extern "system" fn copy_texture_region(
             }
             _upload = buffer;
         } else {
-            let Some(texture) = crate::resource::host_resource(src.resource) else {
+            let Some(texture) = crate::resource::host_resource_whole(src.resource) else {
                 return;
             };
             // The same subresource of one host texture on both sides (two
@@ -1422,7 +1509,7 @@ fn read_back(
     // The title's buffer holds every row at its own pitch.
     let bytes = pitch * (rows - 1) + row;
     let data = buffer_range(dst.resource, dst.footprint.offset, bytes).ok_or("a destination outside its buffer")?;
-    let texture = crate::resource::host_resource(src.resource).ok_or("no host texture")?;
+    let texture = crate::resource::host_resource_whole(src.resource).ok_or("no host texture")?;
     let buffer = host.read_back_buffer(size).ok_or("no read-back buffer")?;
     // As a texture source of any copy: what shaders wrote to a depth twin
     // and what the title wrote itself first, then the state.
@@ -1480,8 +1567,8 @@ extern "system" fn resolve(
     #[cfg(windows)]
     if let Some(list) = host_list(this)
         && let (Some(to), Some(from)) = (
-            crate::resource::host_resource(dst),
-            crate::resource::host_resource(src),
+            crate::resource::host_resource_whole(dst),
+            crate::resource::host_resource_whole(src),
         )
     {
         use windows::Win32::Foundation::RECT;
@@ -2591,12 +2678,42 @@ mod tests {
     fn idle_lists_that_rested_go_oldest_first_and_the_newest_stay() {
         use super::{IDLE_FLOOR, idle_to_drop};
         let parked: Vec<u64> = (0..100).collect();
-        assert_eq!(idle_to_drop(&parked, 50, 10_000, false), 0);
-        assert_eq!(idle_to_drop(&parked, 10_009, 10_000, false), 10);
-        assert_eq!(idle_to_drop(&parked, 1 << 20, 10_000, false), 100 - IDLE_FLOOR);
-        assert_eq!(idle_to_drop(&parked, 0, 10_000, true), 100 - IDLE_FLOOR);
-        assert_eq!(idle_to_drop(&parked[..IDLE_FLOOR], 1 << 20, 0, true), 0);
-        assert_eq!(idle_to_drop(&[], 0, 0, true), 0);
+        assert_eq!(idle_to_drop(&parked, 50, 10_000, false, IDLE_FLOOR), 0);
+        assert_eq!(idle_to_drop(&parked, 10_009, 10_000, false, IDLE_FLOOR), 10);
+        assert_eq!(idle_to_drop(&parked, 1 << 20, 10_000, false, IDLE_FLOOR), 100 - IDLE_FLOOR);
+        assert_eq!(idle_to_drop(&parked, 0, 10_000, true, IDLE_FLOOR), 100 - IDLE_FLOOR);
+        assert_eq!(idle_to_drop(&parked[..IDLE_FLOOR], 1 << 20, 0, true, IDLE_FLOOR), 0);
+        assert_eq!(idle_to_drop(&[], 0, 0, true, IDLE_FLOOR), 0);
+        // A floor sized to what frames take keeps that many.
+        assert_eq!(idle_to_drop(&parked, 0, 10_000, true, 90), 10);
+        assert_eq!(idle_to_drop(&parked, 0, 10_000, true, 200), 0);
+    }
+
+    #[test]
+    fn demand_is_the_most_a_frame_took_in_the_last_five_seconds() {
+        use super::{DEMAND_WINDOW_MS, Demand};
+        let mut d = Demand::new();
+        assert_eq!(d.peak(0), 0);
+        // Frame 1 takes 200 lists, frame 2 takes 30.
+        for _ in 0..200 {
+            d.note(1, 100);
+        }
+        for _ in 0..30 {
+            d.note(2, 200);
+        }
+        assert_eq!(d.peak(200), 200);
+        // The frame under way counts as soon as it takes more.
+        for _ in 0..250 {
+            d.note(3, 300);
+        }
+        assert_eq!(d.peak(300), 250);
+        // Five seconds after frame 1 ended (at 200) it is forgotten; frame 3,
+        // under way, still counts.
+        assert_eq!(d.peak(200 + DEMAND_WINDOW_MS + 1), 250);
+        // Frame 3 ended at 300 + 5 s + 1: remembered for 5 s more.
+        d.note(4, 300 + DEMAND_WINDOW_MS + 1);
+        assert_eq!(d.peak(300 + DEMAND_WINDOW_MS + 1), 250);
+        assert_eq!(d.peak(300 + 2 * DEMAND_WINDOW_MS + 2), 1);
     }
 
     use super::*;

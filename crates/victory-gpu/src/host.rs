@@ -459,6 +459,7 @@ fn sweep() {
     // After crossducking/RAZDA4A-XEN 7e9c3b9 and ScarlettPort: the sweep
     // reclaims as well.
     maybe_emergency_reclaim("sweep");
+    reclaim_summary(now_ms());
     crate::pool::room(host().and_then(|h| h.video_memory()));
     crate::pipeline::trim_library();
     crate::shadow::let_go_idle();
@@ -1477,15 +1478,129 @@ pub(crate) fn emergency_reclaim_on() -> bool {
 /// Before a host list or prelude is made, closed, and at the sweep: if the
 /// card's share of the PC's memory, free physical memory or free commit is
 /// short ([`crate::residency::emergency`]), what is kept idle goes
-/// ([`emergency_reclaim`]), at most once a second. `at` names the place.
-/// After crossducking/RAZDA4A-XEN 7e9c3b9 (`maybe_emergency_reclaim`).
+/// ([`emergency_reclaim`]), at most once a second, less often while that
+/// lasts and the reclaims find little ([`RECLAIM_REST`]). `at` names the
+/// place. After crossducking/RAZDA4A-XEN 7e9c3b9 (`maybe_emergency_reclaim`).
 pub(crate) fn maybe_emergency_reclaim(at: &str) {
     if !emergency_reclaim_on() {
         return;
     }
-    if let Some(why) = crate::residency::emergency() {
-        emergency_reclaim(false, at, why.why());
+    let now = coarse_ms();
+    match crate::residency::emergency() {
+        Some(why) => {
+            RECLAIM_CLEAR_SINCE.store(0, Ordering::Relaxed);
+            emergency_reclaim(false, at, why.why());
+        }
+        None => {
+            let since = match RECLAIM_CLEAR_SINCE.load(Ordering::Relaxed) {
+                0 => {
+                    RECLAIM_CLEAR_SINCE.store(now.max(1), Ordering::Relaxed);
+                    now
+                }
+                since => since,
+            };
+            let rest = RECLAIM_REST.load(Ordering::Relaxed);
+            let calm = crate::residency::calm_reclaim_rest(rest, now.saturating_sub(since));
+            if calm != rest {
+                RECLAIM_REST.store(calm, Ordering::Relaxed);
+            }
+        }
     }
+}
+
+/// The rest before the next emergency reclaim ahead of need, in ms
+/// (`crate::residency::next_reclaim_rest`), and since when memory has not
+/// been short ([`coarse_ms`]; 0: it is).
+static RECLAIM_REST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(crate::residency::RECLAIM_REST_FIRST);
+static RECLAIM_CLEAR_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether emergency reclaims ahead of need keep idle what frames take
+/// (`crate::list::idle_floor`, [`prelude_floor`]) and rest longer while
+/// they find little or what they let go is made again
+/// (`crate::residency::next_reclaim_rest`: 1 s, 2, 4 ... up to 30 s), with
+/// a line every 10 s ([`reclaim_summary`]). On by default;
+/// `VICTORY_RECLAIM_BACKOFF=0`: 16 idle lists and preludes kept, once a
+/// second, as before. Forced reclaims (after E_OUTOFMEMORY) are the same
+/// either way.
+pub(crate) fn reclaim_backoff_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RECLAIM_BACKOFF").is_none_or(|v| v != "0"))
+}
+
+/// Preludes taken per frame ([`HostList::prelude`]).
+static PRELUDE_DEMAND: Mutex<crate::list::Demand> = Mutex::new(crate::list::Demand::new());
+
+/// The idle preludes an emergency reclaim ahead of need keeps: the most a
+/// frame took in the last 5 s, at least [`EMERGENCY_KEEP`].
+fn prelude_floor() -> usize {
+    if !reclaim_backoff_on() {
+        return EMERGENCY_KEEP;
+    }
+    let peak = PRELUDE_DEMAND.lock().unwrap_or_else(|e| e.into_inner()).peak(now_ms());
+    peak.max(EMERGENCY_KEEP)
+}
+
+/// About what the driver holds of the PC's memory for one command allocator
+/// and list (2.9 MB at creation, `PRELUDES`; more after large recordings),
+/// and a block of staging buffers or textures (`crate::pool`): for the
+/// estimate of what a reclaim let go.
+const PAIR_BYTES: u64 = 3 << 20;
+const POOL_BLOCK_BYTES: u64 = 64 << 20;
+
+/// Lists made because none was idle, since the last reclaim ahead of need
+/// let go of some, past which those are taken to have been made again.
+const REFILL_LISTS: u64 = 16;
+
+/// What emergency reclaims let go since the last [`reclaim_summary`].
+#[derive(Default)]
+struct ReclaimSummary {
+    since: u64,
+    reclaims: u64,
+    forced: u64,
+    lists: u64,
+    preludes: u64,
+    chunks: u64,
+    chunk_bytes: u64,
+    staging_blocks: u64,
+    texture_blocks: u64,
+    about: u64,
+    last: String,
+}
+
+static RECLAIMS: Mutex<Option<ReclaimSummary>> = Mutex::new(None);
+
+/// Every 10 s (the sweep and each reclaim ask): one line of what emergency
+/// reclaims let go since the last, if any ran.
+fn reclaim_summary(now: u64) {
+    let said = {
+        let mut summary = RECLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+        let summary = summary.get_or_insert_with(|| ReclaimSummary { since: now, ..Default::default() });
+        if now.saturating_sub(summary.since) < 10_000 {
+            return;
+        }
+        if summary.reclaims == 0 {
+            summary.since = now;
+            return;
+        }
+        std::mem::replace(summary, ReclaimSummary { since: now, ..Default::default() })
+    };
+    tracing::info!(
+        reclaims = said.reclaims,
+        forced = said.forced,
+        idle_lists = said.lists,
+        preludes = said.preludes,
+        scratch_chunks = said.chunks,
+        scratch_mib = said.chunk_bytes >> 20,
+        staging_blocks = said.staging_blocks,
+        texture_blocks = said.texture_blocks,
+        about_mib = said.about >> 20,
+        lists_kept_idle = crate::list::idle_floor(),
+        preludes_kept_idle = prelude_floor(),
+        next_rest_ms = RECLAIM_REST.load(Ordering::Relaxed),
+        last = %said.last,
+        seconds = now.saturating_sub(said.since) / 1000,
+        "emergency reclaims since the last line: idle host memory let go (VICTORY_RECLAIM_BACKOFF=0: each second, 16 kept; VICTORY_EMERGENCY_RECLAIM=0: none)"
+    );
 }
 
 /// Memory is short for another reason than [`crate::residency::emergency`]
@@ -1534,10 +1649,14 @@ const EMERGENCY_KEEP: usize = 16;
 /// a list not yet sent holds its own chunks and prelude, never pooled ones.
 /// Blocks go only once all their pieces rested back (`crate::pool::shed`).
 ///
-/// At most once a second ahead of need and every 100 ms when forced
-/// ([`crate::residency::reclaim_due`]); one thread at a time (a forced one
-/// waits for the reclaim under way, then finds it was just done). Each is
-/// logged with what went, those ahead of need at most every 5 s.
+/// Ahead of need, the idle lists and preludes frames took lately stay
+/// (`crate::list::idle_floor`, [`prelude_floor`]); a forced one keeps none.
+/// At most once a second ahead of need, longer while they find little or
+/// what they let go is made again ([`RECLAIM_REST`], up to 30 s), and every
+/// 100 ms when forced ([`crate::residency::reclaim_due`]); one thread at a
+/// time (a forced one waits for the reclaim under way, then finds it was
+/// just done). Forced ones are logged each, all of them in a line every
+/// 10 s ([`reclaim_summary`]).
 ///
 /// After crossducking/RAZDA4A-XEN 7e9c3b9 (`emergency_reclaim`), as ported
 /// to ScarlettPort. Not ported: its forced settle and immediate bury
@@ -1550,9 +1669,9 @@ fn emergency_reclaim(forced: bool, at: &str, why: &str) {
     thread_local! {
         static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    static LAST: Mutex<Option<u64>> = Mutex::new(None);
-    static LOGGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    static UNSAID: AtomicU32 = AtomicU32::new(0);
+    /// When the last ran, and how many lists had been made new when the last
+    /// ahead of need that let go of some ran (`crate::list::lists_made`).
+    static LAST: Mutex<(Option<u64>, Option<u64>)> = Mutex::new((None, None));
     struct Inside;
     impl Drop for Inside {
         fn drop(&mut self) {
@@ -1572,28 +1691,54 @@ fn emergency_reclaim(forced: bool, at: &str, why: &str) {
         }
     };
     let now = now_ms();
-    if !crate::residency::reclaim_due(now, *last, forced) {
+    let backoff = reclaim_backoff_on();
+    let rest = if backoff { RECLAIM_REST.load(Ordering::Relaxed) } else { crate::residency::RECLAIM_REST_FIRST };
+    if !crate::residency::reclaim_due(now, last.0, forced, rest) {
         return;
     }
-    *last = Some(now);
+    last.0 = Some(now);
     INSIDE.set(true);
     let _inside = Inside;
     let started = std::time::Instant::now();
-    let keep = if forced { 0 } else { EMERGENCY_KEEP };
+    let (keep_lists, keep_preludes) = if forced { (0, 0) } else { (crate::list::idle_floor(), prelude_floor()) };
     // The lists first: their scratch chunks go to the spare ones, trimmed next.
-    let lists = crate::list::drain_idle(keep);
-    let preludes = trim_preludes(keep);
+    let lists = crate::list::drain_idle(keep_lists);
+    let preludes = trim_preludes(keep_preludes);
     let (chunks, chunk_bytes) = trim_spare_chunks();
     let (staging_blocks, texture_blocks) = crate::pool::shed();
-    trail(|| format!("emergency reclaim ({at}: {why}): {lists} lists, {preludes} preludes, {chunks} chunks"));
-    let anything = lists + preludes + staging_blocks + texture_blocks > 0 || chunks > 0;
-    let logged = LOGGED.load(Ordering::Relaxed);
-    let said_lately = logged != 0 && now.saturating_sub(logged) < 5000;
-    if !forced && (!anything || said_lately) {
-        UNSAID.fetch_add(1, Ordering::Relaxed);
+    let about = (lists + preludes) as u64 * PAIR_BYTES
+        + chunk_bytes
+        + (staging_blocks + texture_blocks) as u64 * POOL_BLOCK_BYTES;
+    if !forced && backoff {
+        let made = crate::list::lists_made();
+        let refilled = last.1.is_some_and(|before| made.saturating_sub(before) >= REFILL_LISTS);
+        last.1 = (lists > 0).then_some(made);
+        RECLAIM_REST.store(crate::residency::next_reclaim_rest(rest, about, refilled), Ordering::Relaxed);
+    }
+    trail(|| {
+        format!(
+            "emergency reclaim ({at}: {why}): {lists} lists (kept {keep_lists}), {preludes} preludes, {chunks} chunks, about {} MiB",
+            about >> 20
+        )
+    });
+    {
+        let mut summary = RECLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+        let summary = summary.get_or_insert_with(|| ReclaimSummary { since: now, ..Default::default() });
+        summary.reclaims += 1;
+        summary.forced += u64::from(forced);
+        summary.lists += lists as u64;
+        summary.preludes += preludes as u64;
+        summary.chunks += chunks;
+        summary.chunk_bytes += chunk_bytes;
+        summary.staging_blocks += staging_blocks as u64;
+        summary.texture_blocks += texture_blocks as u64;
+        summary.about += about;
+        summary.last = format!("{at}: {why}");
+    }
+    reclaim_summary(now);
+    if !forced {
         return;
     }
-    LOGGED.store(now.max(1), Ordering::Relaxed);
     tracing::info!(
         at,
         why,
@@ -1605,7 +1750,6 @@ fn emergency_reclaim(forced: bool, at: &str, why: &str) {
         staging_blocks,
         texture_blocks,
         ms = started.elapsed().as_millis() as u64,
-        unlogged_since = UNSAID.swap(0, Ordering::Relaxed),
         "emergency reclaim: idle host memory let go (VICTORY_EMERGENCY_RECLAIM=0: not)"
     );
 }
@@ -7772,6 +7916,10 @@ impl HostList {
         }
         let mut held = self.prelude.lock().unwrap_or_else(|e| e.into_inner());
         if held.is_none() {
+            PRELUDE_DEMAND
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .note(crate::frame::current(), now_ms());
             let kept = if prelude_pool() { PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).pop().map(|(p, _)| p) } else { None };
             *held = kept.or_else(|| host().and_then(|h| h.make_prelude_patient()).map(|p| (p, now_ms())));
         }

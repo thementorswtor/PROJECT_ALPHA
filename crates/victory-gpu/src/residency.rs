@@ -256,12 +256,48 @@ pub(crate) fn pipeline_pressure() -> Option<&'static str> {
 
 /// Whether an emergency reclaim may run at `now` (milliseconds), the last
 /// having run at `last`: a forced one (after E_OUTOFMEMORY) 100 ms after the
-/// last, one ahead of need 1 s after it, so that lists and preludes let go
+/// last, one ahead of need `rest` ms after it ([`next_reclaim_rest`]: 1 s,
+/// longer while it keeps finding little), so that lists and preludes let go
 /// are not made again and let go once more frame after frame. (RAZDA4A-XEN
 /// 7e9c3b9 waits 100 and 250 ms.)
-pub(crate) fn reclaim_due(now: u64, last: Option<u64>, forced: bool) -> bool {
-    let rest = if forced { 100 } else { 1000 };
+pub(crate) fn reclaim_due(now: u64, last: Option<u64>, forced: bool, rest: u64) -> bool {
+    let rest = if forced { 100 } else { rest };
     last.is_none_or(|last| now.saturating_sub(last) >= rest)
+}
+
+/// The rest between emergency reclaims ahead of need: at first, the most,
+/// and what a reclaim must let go (estimated) not to lengthen it.
+pub(crate) const RECLAIM_REST_FIRST: u64 = 1000;
+pub(crate) const RECLAIM_REST_MOST: u64 = 30_000;
+pub(crate) const RECLAIM_WORTH: u64 = 64 * MIB;
+
+/// The rest before the next emergency reclaim ahead of need, after one that
+/// let go about `freed` bytes, the rest before it having been `rest`:
+/// doubled (up to [`RECLAIM_REST_MOST`]) when it let go under
+/// [`RECLAIM_WORTH`] or what the last one let go was made again since
+/// (`refilled`), else [`RECLAIM_REST_FIRST`]. The card's share of the PC's
+/// memory stays at 88 % for minutes while the title's textures overflow the
+/// card's memory (play-vn-20261128-161158: 95 reclaims in 7.5 minutes, every
+/// 1.3 s, each letting go of up to 301 idle lists the next frames made
+/// again). Back to [`RECLAIM_REST_FIRST`] once memory is no longer short
+/// (`crate::host::maybe_emergency_reclaim`).
+pub(crate) fn next_reclaim_rest(rest: u64, freed: u64, refilled: bool) -> u64 {
+    if freed < RECLAIM_WORTH || refilled {
+        rest.saturating_mul(2).clamp(RECLAIM_REST_FIRST, RECLAIM_REST_MOST)
+    } else {
+        RECLAIM_REST_FIRST
+    }
+}
+
+/// How long memory must not be short before reclaims ahead of need start
+/// again from [`RECLAIM_REST_FIRST`]: the card's share hovering at 88 % goes
+/// under it for a sample now and then.
+pub(crate) const RECLAIM_CALM_MS: u64 = 5000;
+
+/// The rest before the next reclaim ahead of need, `rest` so far, when
+/// memory has not been short for `clear_ms`.
+pub(crate) fn calm_reclaim_rest(rest: u64, clear_ms: u64) -> u64 {
+    if clear_ms >= RECLAIM_CALM_MS { RECLAIM_REST_FIRST } else { rest }
 }
 
 /// Called by the once-per-second submission sweep. A failed sample keeps the last good state.
@@ -389,14 +425,42 @@ mod tests {
 
     #[test]
     fn emergency_reclaims_rest_100_ms_forced_and_1_s_ahead_of_need() {
-        assert!(reclaim_due(0, None, false));
-        assert!(reclaim_due(0, None, true));
-        assert!(!reclaim_due(1099, Some(1000), true));
-        assert!(reclaim_due(1100, Some(1000), true));
-        assert!(!reclaim_due(1999, Some(1000), false));
-        assert!(reclaim_due(2000, Some(1000), false));
+        let first = RECLAIM_REST_FIRST;
+        assert!(reclaim_due(0, None, false, first));
+        assert!(reclaim_due(0, None, true, first));
+        assert!(!reclaim_due(1099, Some(1000), true, first));
+        assert!(reclaim_due(1100, Some(1000), true, first));
+        assert!(!reclaim_due(1999, Some(1000), false, first));
+        assert!(reclaim_due(2000, Some(1000), false, first));
         // A clock behind the last one (another thread's sample) waits.
-        assert!(!reclaim_due(900, Some(1000), true));
+        assert!(!reclaim_due(900, Some(1000), true, first));
+        // A longer rest ahead of need; a forced one keeps its 100 ms.
+        assert!(!reclaim_due(8999, Some(1000), false, 8000));
+        assert!(reclaim_due(9000, Some(1000), false, 8000));
+        assert!(reclaim_due(1100, Some(1000), true, RECLAIM_REST_MOST));
+    }
+
+    #[test]
+    fn emergency_reclaims_ahead_of_need_back_off_while_they_find_little() {
+        let worth = RECLAIM_WORTH;
+        // Little let go: 1 s, 2, 4, 8, 16, then 30 s and no further.
+        let mut rest = RECLAIM_REST_FIRST;
+        let mut seen = Vec::new();
+        for _ in 0..7 {
+            rest = next_reclaim_rest(rest, worth - 1, false);
+            seen.push(rest);
+        }
+        assert_eq!(seen, [2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000]);
+        // Much let go, but made again since the last: backs off as well.
+        assert_eq!(next_reclaim_rest(4000, 10 * worth, true), 8000);
+        // Much let go and not made again: every second again.
+        assert_eq!(next_reclaim_rest(16_000, worth, false), RECLAIM_REST_FIRST);
+        // A rest out of range comes back into it.
+        assert_eq!(next_reclaim_rest(0, 0, false), RECLAIM_REST_FIRST);
+        assert_eq!(next_reclaim_rest(u64::MAX, 0, true), RECLAIM_REST_MOST);
+        // Memory short no longer: back to 1 s only after 5 s of that.
+        assert_eq!(calm_reclaim_rest(16_000, RECLAIM_CALM_MS - 1), 16_000);
+        assert_eq!(calm_reclaim_rest(16_000, RECLAIM_CALM_MS), RECLAIM_REST_FIRST);
     }
 
     #[test]
