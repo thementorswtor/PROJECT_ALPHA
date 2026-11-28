@@ -1,8 +1,8 @@
 # Project Alpha launcher
 
-Native Rust launcher (eframe/egui) for the Project Alpha fork, based on VIctory-NVIDIA. It does
-what `launcher-sp` (the PowerShell launcher, kept as it is) does, in one program with a window:
-reads the PC, picks the settings with the same rules, checks what would stop the game, starts
+Native Rust launcher (eframe/egui) for the Project Alpha fork, based on VIctory-NVIDIA. In one
+program with a window it reads the PC, picks the settings with rules tested on an RTX 4060 8 GB
+with 16 GB of RAM, checks what would stop the game, starts
 `victory.exe` with the same environment, and says why a run ended. Adapted from ScarlettPort's
 launcher (see [CREDITS.md](CREDITS.md)). UI in Brazilian Portuguese.
 
@@ -35,7 +35,7 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
 
 - **Start** (`src/launch.rs`, `src/env.rs`): `<repo>\target\<release|diag>\victory.exe run
   "<game>\game_scarlett_master.exe" --execute --console <series-s|series-x>`, detached, with the
-  environment launcher-sp builds, in the same order: VILauncher's switches for
+  environment built in this order: VILauncher's switches for
   `trustno1-coder/victory-nvidia` (`%APPDATA%\VILauncher\settings.json`, else the embedded list),
   DLSS / frame generation (`VICTORY_STREAMLINE_DIR`), the F1 menu's saved switches
   (`victory-settings.txt`), ray tracing / mip drop / residency, `VICTORY_MENU_*`, `VICTORY_GAME_DIR`,
@@ -46,7 +46,7 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
 - **Your PC** (`src/hw.rs`, `src/rules.rs`): GPU and VRAM (the driver's registry
   `HardwareInformation.qwMemorySize`, nvidia-smi as a second opinion), RTX generation, driver, RAM,
   page file, CPU and AVX2, Windows, HAGS (`HwSchMode`), Resizable BAR (nvidia-smi's BAR1), heavy
-  apps. Automatic settings with a reason each, the rules of `launcher-sp\common.ps1`: Series S at
+  apps. Automatic settings with a reason each (`src/rules.rs`): Series S at
   VRAM <= 10 GB or RAM <= 24 GB; DLSS performance / balanced / quality by VRAM, off without an RTX
   or Streamline; frame generation only on RTX 40/50 + HAGS + RAM >= 32 + VRAM >= 12; ray tracing
   allowed at VRAM >= 16 + RAM >= 32 (off by default); mip drop 2 at <= 6 GB, 1 at <= 8 GB VRAM with
@@ -59,7 +59,7 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
   with `scripts\get-nvidia-sdks.ps1`, what Get-NVIDIA-DLSS.cmd runs, after asking); HAGS for frame
   generation; free RAM < 6 GB; heavy apps, each closed only after asking; page file < 16 GB;
   another victory.exe already running. Risky choices (Series X, frame generation, ray tracing
-  against the recommendation) ask before starting, as launcher-sp does.
+  against the recommendation) ask before starting.
 - **Shaders and pipelines** (`src/jobs.rs`): the commands `victory.exe --help` lists (`preload`,
   `shaders`, `warm`), run with the start's environment; the page is hidden when there are none.
 - **After a run** (`src/exitreason.rs`, `src/history.rs`): the reason from the err.log tail
@@ -84,6 +84,21 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
   reset; values set here are saved in project-alpha.json and applied last to a start, over the
   rules, VILauncher's switches and the F1 menu (the page shows what those already set). Presets
   export and import as `NAME=value` text files; "Restaurar tudo" clears them.
+- **Configurar com IA** (`src/ai.rs`): a recommendation from Claude, applied only item by item
+  after the player ticks it. By default through the project's server (`server/` in the
+  repository; `POST <server>/v1/recommend` with `X-Project-Alpha: <version>`; the API key lives
+  there; the address is set on the page, default the project's deployment, or
+  `PROJECT_ALPHA_SERVER`). As an advanced option, the player's own Anthropic key (raw HTTP to the
+  Messages API, `anthropic-version: 2026-10-21`, Opus 5.5 by default or Sonnet 5.5 / Haiku 5.5,
+  structured JSON output, the instructions and the switch catalog in a cached system block,
+  server-side refusal fallbacks unless turned off); the key is stored encrypted for the Windows user
+  (DPAPI) in project-alpha.json and never goes into "Exportar logs". Both send the same data,
+  which the page shows first ("Ver o que será enviado"; `ProjectAlpha.exe --ai-dry-run` prints it):
+  hardware, current settings and overrides (values that look like paths left out), the last five
+  runs with their VRAM budget line, a random install id, the language; no user name, no paths. The
+  answer is checked (switches not in the catalog and values outside the schema dropped; settings
+  the hard rules forbid for this PC marked and unticked) and shown as current -> proposed with the
+  reason. Refusal, rate limit, the server's daily budget, no network: a message, and the rules stay.
 - **Saves** (`src/saves.rs`): zips of each title's `saves` and `storage` in the data folder
   (`%LOCALAPPDATA%\victory\save-backups`); a restore backs up what is there first and writes only
   those folders.
@@ -93,8 +108,8 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
 - **Exportar logs** (`src/report.rs`): a zip of the last run's logs and switches, the hardware,
   the recommendation, the settings and the history, with the folders and the user name replaced.
 
-Settings: `%LOCALAPPDATA%\victory\project-alpha.json` (launcher-sp's `launcher-sp.json` is imported
-once when there is none). Art: `assets\` (the icon is made from `resource_150.png` at build time;
+Settings: `%LOCALAPPDATA%\victory\project-alpha.json` (an existing `launcher-sp.json` from the
+earlier PowerShell launcher is imported once when there is none). Art: `assets\` (the icon is made from `resource_150.png` at build time;
 the window's backdrop is `resource_splash.png` blurred at start). Look: Apple's "Liquid Glass"
 approximated in egui (`src/theme.rs`, module `glass`): translucent panels with a light rim, a top
 highlight and a soft shadow over the blurred art, capsule buttons, one magenta-to-violet primary

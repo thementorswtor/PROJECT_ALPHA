@@ -31,6 +31,7 @@ pub enum Page {
     Settings,
     Keys,
     Advanced,
+    Ai,
     About,
     Wizard,
 }
@@ -48,6 +49,7 @@ impl Page {
             "settings" | "config" | "configuracoes" => Page::Settings,
             "keys" | "teclado" | "mnk" | "keyboard" => Page::Keys,
             "advanced" | "avancado" | "switches" => Page::Advanced,
+            "ai" | "ia" => Page::Ai,
             "about" | "sobre" => Page::About,
             "wizard" | "assistente" => Page::Wizard,
             _ => return None,
@@ -84,6 +86,22 @@ pub enum Msg {
     /// Avançado: where to export the preset to / import it from (None: cancelled).
     PresetSave(Option<PathBuf>),
     PresetOpen(Option<PathBuf>),
+    /// Configurar com IA: the data that would be sent (built off the UI thread: it reads logs),
+    /// an answer, a key test.
+    AiPreview(serde_json::Value),
+    Ai(Result<crate::ai::Answer, crate::ai::Failure>),
+    AiKeyTest(Result<String, crate::ai::Failure>),
+}
+
+/// The AI page's last answer, checked and ready for the player's OK.
+pub struct AiResult {
+    pub summary: String,
+    pub warnings: Vec<String>,
+    pub items: Vec<crate::ai::Item>,
+    pub dropped: Vec<String>,
+    pub model: String,
+    pub usage: Option<crate::ai::Usage>,
+    pub cached: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +217,16 @@ pub struct App {
     pub adv_full: std::collections::BTreeSet<String>,
     pub adv_edit: std::collections::BTreeMap<String, String>,
     adv_base: std::cell::RefCell<Option<(Instant, crate::env::Vars, crate::env::Vars)>>,
+    /// Configurar com IA.
+    pub ai_busy: bool,
+    pub ai_result: Option<Result<AiResult, crate::ai::Failure>>,
+    pub ai_preview: Option<serde_json::Value>,
+    pub ai_show_preview: bool,
+    /// A preview is being built.
+    pub ai_preview_busy: bool,
+    pub ai_key_edit: String,
+    pub ai_note: (String, Level),
+    pub ai_server_edit: String,
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
 }
@@ -218,7 +246,8 @@ pub const SPLASH_PNG: &[u8] = include_bytes!("../assets/resource_splash.png");
 pub const COVER_PNG: &[u8] = include_bytes!("../assets/resource_480.png");
 pub const LOGO_PNG: &[u8] = include_bytes!("../assets/resource_150.png");
 
-/// The settings at start: the launcher's own, else launcher-sp's imported, else new ones (the
+/// The settings at start: the launcher's own, else the earlier PowerShell launcher's (launcher-sp.json)
+/// imported, else new ones (the
 /// game folder VILauncher knows; the rest from the recommendation once the PC is read).
 pub fn initial_config() -> (Config, bool) {
     if let Some(c) = config::load(&paths::config_path()) {
@@ -294,6 +323,14 @@ impl App {
             adv_full: Default::default(),
             adv_edit: Default::default(),
             adv_base: std::cell::RefCell::new(None),
+            ai_busy: false,
+            ai_result: None,
+            ai_preview: None,
+            ai_show_preview: false,
+            ai_preview_busy: false,
+            ai_key_edit: String::new(),
+            ai_note: (String::new(), Level::Ok),
+            ai_server_edit: String::new(),
             checks_cache: std::cell::RefCell::new(None),
         };
         if fresh {
@@ -323,6 +360,12 @@ impl App {
         if let Some(q) = opt("--search") {
             app.adv_search = q;
         }
+        if app.cfg.install_id.is_empty() && app.shot.is_none() {
+            app.cfg.install_id = crate::ai::new_install_id();
+            let _ = config::save(&paths::config_path(), &app.cfg);
+        }
+        app.ai_server_edit = app.cfg.server_url.clone();
+        app.ai_show_preview = args.iter().any(|a| a == "--ai-preview");
         app.keys_reload();
         app
     }
@@ -458,6 +501,128 @@ impl App {
             let d = rfd::FileDialog::new().set_title("Importar variáveis (preset)").add_filter("Texto", &["txt"]);
             let _ = tx.send(Msg::PresetOpen(d.pick_file()));
         });
+    }
+
+    // ------------------------------------------------------------------ AI
+
+    /// The server the AI page uses: PROJECT_ALPHA_SERVER, else the one set in the page.
+    pub fn ai_server(&self) -> String {
+        std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| self.cfg.server_url.trim().to_string())
+    }
+
+    pub fn ai_key(&self) -> Option<String> {
+        crate::ai::open_key(&self.cfg.api_key)
+    }
+
+    pub fn ai_ready(&self) -> bool {
+        self.hw.is_some() && if self.cfg.ai_byok { self.ai_key().is_some() } else { !self.ai_server().is_empty() }
+    }
+
+    /// Builds what would be sent (reads the last runs' logs for their budget lines) off the UI
+    /// thread.
+    pub fn ai_build_preview(&mut self) {
+        let Some(hw) = self.hw.clone() else { return };
+        if self.ai_preview_busy {
+            return;
+        }
+        self.ai_preview_busy = true;
+        let (cfg, hist, tx) = (self.cfg.clone(), self.history.clone(), self.tx.clone());
+        let mut folders: Vec<(String, &'static str)> = vec![(cfg.game_dir.clone(), "<jogo>")];
+        if let Some(r) = &self.repo {
+            folders.push((r.display().to_string(), "<repo>"));
+        }
+        let lang = crate::ai::lang_code(self.portuguese());
+        std::thread::spawn(move || {
+            let runs: Vec<(Run, Option<String>)> = hist
+                .into_iter()
+                .take(5)
+                .map(|r| {
+                    let b = if r.log.is_empty() { None } else { crate::ai::budget_line(&paths::logs_dir().join(format!("{}.err.log", r.log)), &folders) };
+                    (r, b)
+                })
+                .collect();
+            let body = crate::ai::request_body(&cfg.install_id, VERSION, lang, &hw, &cfg, &runs);
+            let _ = tx.send(Msg::AiPreview(body));
+        });
+    }
+
+    /// The UI language is Portuguese (English comes with the i18n work).
+    pub fn portuguese(&self) -> bool {
+        true
+    }
+
+    /// Asks for a recommendation with the preview's data (built first when missing).
+    pub fn ai_ask(&mut self) {
+        let Some(body) = self.ai_preview.clone() else {
+            self.ai_build_preview();
+            self.ai_note = ("Montando os dados; clique de novo em instantes.".into(), Level::Warn);
+            return;
+        };
+        if self.ai_busy {
+            return;
+        }
+        self.ai_busy = true;
+        self.ai_result = None;
+        self.ai_note = (String::new(), Level::Ok);
+        let tx = self.tx.clone();
+        let lang = crate::ai::lang_code(self.portuguese());
+        if self.cfg.ai_byok {
+            let Some(key) = self.ai_key() else {
+                self.ai_busy = false;
+                return;
+            };
+            let (model, fb) = (self.cfg.ai_model.clone(), self.cfg.ai_fallbacks);
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Ai(crate::ai::ask_anthropic(&key, &model, fb, lang, &body)));
+            });
+        } else {
+            let url = self.ai_server();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Ai(crate::ai::ask_server(&url, VERSION, &body)));
+            });
+        }
+    }
+
+    pub fn ai_save_key(&mut self, key: &str) {
+        match crate::ai::seal_key(key) {
+            Some(s) if !key.trim().is_empty() => {
+                self.cfg.api_key = s;
+                self.ai_key_edit.clear();
+                self.save();
+                self.ai_note = ("Chave salva, criptografada para este usuário do Windows (DPAPI).".into(), Level::Ok);
+            }
+            _ => self.ai_note = ("Não foi possível guardar a chave.".into(), Level::Bad),
+        }
+    }
+
+    pub fn ai_test_key(&mut self) {
+        let Some(key) = self.ai_key() else { return };
+        let (model, tx) = (self.cfg.ai_model.clone(), self.tx.clone());
+        self.ai_note = ("Testando a chave...".into(), Level::Warn);
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::AiKeyTest(crate::ai::test_key(&key, &model)));
+        });
+    }
+
+    /// The ticked items of the last answer applied (one save).
+    pub fn ai_apply(&mut self, all: bool) {
+        let Some(Ok(r)) = &mut self.ai_result else { return };
+        if all {
+            r.items.iter_mut().for_each(|i| i.checked = true);
+        }
+        let n = r.items.iter().filter(|i| i.checked).count();
+        let items = r.items.clone();
+        let mnk_before = self.cfg.mnk;
+        crate::ai::apply(&items, &mut self.cfg);
+        if self.cfg.mnk && !mnk_before {
+            let _ = crate::keys::ensure_file(&paths::mnk_bindings_path());
+        }
+        *self.adv_base.borrow_mut() = None;
+        self.save_choices();
+        self.refresh_paths();
+        self.ai_result = None;
+        self.ai_preview = None;
+        self.set_status(format!("{n} mudança(s) da IA aplicada(s)."), Level::Ok);
     }
 
     // ------------------------------------------------------------------ mouse and keyboard
@@ -1120,7 +1285,8 @@ impl App {
         }
         let hw = self.hw.clone();
         let rec = self.rec.clone();
-        let cfg = self.cfg.clone();
+        // never the API key (even encrypted) nor the install id in a report
+        let cfg = Config { api_key: String::new(), install_id: String::new(), ..self.cfg.clone() };
         let hist = self.history.clone();
         let repo = self.repo.clone();
         let tx = self.tx.clone();
@@ -1241,6 +1407,23 @@ impl App {
                     Err(e) => self.set_status(format!("Falha ao importar: {e}"), Level::Bad),
                 },
                 Msg::PresetSave(None) | Msg::PresetOpen(None) => {}
+                Msg::AiPreview(v) => {
+                    self.ai_preview_busy = false;
+                    self.ai_preview = Some(v);
+                }
+                Msg::Ai(r) => {
+                    self.ai_busy = false;
+                    self.ai_result = Some(r.map(|a| {
+                        let (items, dropped) = crate::ai::validate(&a.proposal, &self.cfg, self.rec.as_ref());
+                        AiResult { summary: a.proposal.summary, warnings: a.proposal.warnings, items, dropped, model: a.model, usage: a.usage, cached: a.proposal.cached }
+                    }));
+                }
+                Msg::AiKeyTest(r) => {
+                    self.ai_note = match r {
+                        Ok(m) => (format!("Chave OK ({m} respondeu)."), Level::Ok),
+                        Err(f) => (f.text(!self.portuguese()), Level::Bad),
+                    }
+                }
             }
         }
         self.poll_game(ctx);

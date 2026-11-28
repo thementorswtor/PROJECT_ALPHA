@@ -1,5 +1,6 @@
 //! The launcher's saved settings (%LOCALAPPDATA%\victory\project-alpha.json): the choices a start
-//! uses (the same fields as launcher-sp's launcher-sp.json, which is imported once) and the
+//! uses (the same fields as the earlier PowerShell launcher's launcher-sp.json, which is imported
+//! once when it is there) and the
 //! launcher's own options.
 use crate::hw::Hardware;
 use crate::paths;
@@ -88,6 +89,34 @@ pub struct Config {
     /// Avançado: VICTORY_* variables set by hand, applied last ("" = removed).
     #[serde(default)]
     pub overrides: std::collections::BTreeMap<String, String>,
+    /// Configurar com IA: a random id made once (the server counts requests by it).
+    #[serde(default)]
+    pub install_id: String,
+    /// The project's server (empty: none; PROJECT_ALPHA_SERVER also names it).
+    #[serde(default = "default_server")]
+    pub server_url: String,
+    /// Ask with the player's own Anthropic key instead of the server.
+    #[serde(default)]
+    pub ai_byok: bool,
+    #[serde(default = "s_opus")]
+    pub ai_model: String,
+    /// The server-side refusal fallback on BYOK requests.
+    #[serde(default = "yes")]
+    pub ai_fallbacks: bool,
+    /// The player's key, encrypted for this Windows user (DPAPI), base64. Never exported.
+    #[serde(default)]
+    pub api_key: String,
+}
+
+/// The recommendation server the project runs (server/ in the repository).
+pub const DEFAULT_SERVER: &str = "https://applications-project-alpha.mpc8tw.easypanel.host";
+
+fn default_server() -> String {
+    DEFAULT_SERVER.into()
+}
+
+fn s_opus() -> String {
+    "claude-opus-5-5".into()
 }
 
 impl Default for Config {
@@ -111,6 +140,12 @@ impl Default for Config {
             prep_light: false,
             mnk: false,
             overrides: Default::default(),
+            install_id: String::new(),
+            server_url: default_server(),
+            ai_byok: false,
+            ai_model: s_opus(),
+            ai_fallbacks: true,
+            api_key: String::new(),
         }
     }
 }
@@ -220,7 +255,7 @@ pub fn parse_iso(s: &str) -> Option<u64> {
 }
 
 /// The settings file; a file that does not parse is kept as `.bad` and the defaults are used.
-/// Without one, launcher-sp's settings are imported (same fields).
+/// Without one, the earlier PowerShell launcher's settings are imported (same fields).
 pub fn load(path: &Path) -> Option<Config> {
     if let Ok(bytes) = std::fs::read(path) {
         let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&bytes);
@@ -235,7 +270,7 @@ pub fn load(path: &Path) -> Option<Config> {
     None
 }
 
-/// launcher-sp.json's choices (its `saved_at` is an ISO string).
+/// The earlier PowerShell launcher's launcher-sp.json choices (its `saved_at` is an ISO string).
 pub fn import_launcher_sp(path: &Path) -> Option<Config> {
     let v = paths::read_json(path)?;
     let s = |k: &str| v[k].as_str().map(str::to_string);

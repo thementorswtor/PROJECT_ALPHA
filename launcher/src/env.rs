@@ -1,5 +1,5 @@
-//! The environment of a start, built in the order launcher-sp (and ScarlettPort's play-vn.ps1)
-//! builds it: VILauncher's switches (or the same set embedded), DLSS / frame generation, the F1
+//! The environment of a start, built in the order ScarlettPort's play-vn.ps1 (and the earlier
+//! PowerShell launcher) built it: VILauncher's switches (or the same set embedded), DLSS / frame generation, the F1
 //! menu's saved switches, ray tracing / mip drop / residency from the choices, then the
 //! VICTORY_MENU_* variables and the game / cache / data folders.
 use crate::config::Choices;

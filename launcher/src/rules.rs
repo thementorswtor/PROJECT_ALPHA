@@ -1,5 +1,5 @@
-//! The automatic settings and the reason for each, the same rules as launcher-sp\common.ps1
-//! (Get-VnRecommendation). Measured on this project's RTX 4060 8 GB / 16 GB RAM / i5-14600KF:
+//! The automatic settings and the reason for each (the rules the earlier PowerShell launcher
+//! used). Measured on this project's RTX 4060 8 GB / 16 GB RAM / i5-14600KF:
 //! Series X, ray tracing or frame generation used up the memory (the card overflowed into shared
 //! memory, then the device hung); Series S + DLSS Performance + no frame generation + no ray
 //! tracing ran 23 minutes stable at ~17-23 fps in the world; dropping a texture mip level helps
@@ -188,7 +188,7 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
 }
 
 /// What the user turned on against the recommendation, in the words of the warning before Play
-/// (as launcher-sp asks: Series X, frame generation, ray tracing).
+/// (Series X, frame generation, ray tracing).
 pub fn risky(rec: &Settings, console: &str, framegen: &str, ray_tracing: bool) -> Vec<&'static str> {
     let mut v = Vec::new();
     if console == "series-x" && rec.console == "series-s" {

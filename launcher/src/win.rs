@@ -147,7 +147,7 @@ pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {
     }
 }
 
-/// `yyyyMMdd-HHmmss` in local time (log file names, as launcher-sp writes them).
+/// `yyyyMMdd-HHmmss` in local time (log file names).
 pub fn local_stamp() -> String {
     let (y, mo, d, h, mi, s) = local_time();
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
@@ -352,4 +352,72 @@ pub fn keys_held() -> [bool; 256] {
         *d = unsafe { GetAsyncKeyState(vk as i32) } < 0;
     }
     down
+}
+
+/// Encrypts `data` for the current Windows user (DPAPI, CryptProtectData).
+pub fn dpapi_protect(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi(data, true)
+}
+
+/// Decrypts what `dpapi_protect` made (only the same user on the same machine can).
+pub fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi(data, false)
+}
+
+fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    // SAFETY: plain calls with valid blobs; the output buffer is LocalAlloc'ed by Windows and freed here.
+    let ok = unsafe {
+        if protect {
+            CryptProtectData(&input, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        } else {
+            CryptUnprotectData(&input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        }
+    };
+    if ok == 0 || out.pbData.is_null() {
+        return None;
+    }
+    // SAFETY: Windows wrote cbData bytes at pbData.
+    let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };
+    unsafe { LocalFree(out.pbData as _) };
+    Some(v)
+}
+
+/// `n` random bytes from the system's generator.
+pub fn random_bytes(n: usize) -> Vec<u8> {
+    use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+    let mut v = vec![0u8; n];
+    // SAFETY: writes n bytes into v.
+    let st = unsafe { BCryptGenRandom(std::ptr::null_mut(), v.as_mut_ptr(), n as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if st != 0 {
+        // never expected; fall back to the clock and the process id
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        for (i, b) in v.iter_mut().enumerate() {
+            *b = ((t >> ((i % 16) * 8)) as u8) ^ (std::process::id() as u8).wrapping_mul(i as u8 + 1);
+        }
+    }
+    v
+}
+
+/// The Windows display language's primary language is Portuguese.
+pub fn ui_language_is_portuguese() -> bool {
+    // SAFETY: a plain query.
+    let lang = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    lang & 0x3ff == 0x16
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dpapi_round_trip() {
+        let secret = b"sk-ant-test-0123456789";
+        let enc = super::dpapi_protect(secret).expect("protect");
+        assert_ne!(enc.as_slice(), secret.as_slice());
+        assert_eq!(super::dpapi_unprotect(&enc).as_deref(), Some(secret.as_slice()));
+        assert!(super::dpapi_unprotect(b"not a blob").is_none());
+        assert_eq!(super::random_bytes(16).len(), 16);
+    }
 }

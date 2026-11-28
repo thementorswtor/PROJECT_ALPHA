@@ -7,8 +7,9 @@
   command parsing and the path scrubbing. Its art is not used.
 - **VIctory-NVIDIA** (github.com/trustno1-coder/VIctory-NVIDIA), which Project Alpha is based on:
   the runtime this launcher starts, its F1 menu and its command line.
-- **launcher-sp** (this repository): the hardware detection, the automatic settings and their
-  reasons, the environment of a start and the exit reasons are ported from its `common.ps1`.
+- The earlier PowerShell launcher of this repository (now removed): the hardware detection, the
+  automatic settings and their reasons, the environment of a start and the exit reasons were
+  ported from it.
 - Art in `assets/`: Project Alpha's own.
 - Discord and GitHub marks (`assets/icons/discord.svg`, `assets/icons/github.svg`): from
   **Simple Icons** (github.com/simple-icons/simple-icons, `icons/`), CC0 1.0 (public domain

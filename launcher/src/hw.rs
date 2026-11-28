@@ -1,4 +1,4 @@
-//! What the PC has, as launcher-sp\common.ps1 (Get-VnHardware) reads it: the GPU and its memory
+//! What the PC has (as the earlier PowerShell launcher read it): the GPU and its memory
 //! (the driver's registry `HardwareInformation.qwMemorySize`, nvidia-smi as a second opinion), the
 //! RTX generation, RAM, the page file, the CPU, Windows, hardware-accelerated GPU scheduling
 //! (HAGS), Resizable BAR (nvidia-smi's BAR1 size), heavy apps and the repository's files.

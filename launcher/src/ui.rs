@@ -115,6 +115,10 @@ impl App {
             }
             self.last_page = Some(self.page);
         }
+        if self.page == Page::Ai && self.ai_preview.is_none() && self.hw.is_some() {
+            // (again once the detection is done)
+            self.ai_build_preview();
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
             let r = ui.max_rect();
             self.backdrop(ui, r);
@@ -140,6 +144,7 @@ impl App {
                 Page::Settings => "Configurações",
                 Page::Keys => "Teclado e mouse",
                 Page::Advanced => "Avançado",
+                Page::Ai => "Configurar com IA",
                 Page::About => "Sobre",
                 Page::Wizard => "Bem-vindo ao Project Alpha",
             };
@@ -157,6 +162,7 @@ impl App {
                 Page::Settings => scrolled(self, ui, area, "settings", |me, ui, w| me.settings_page(ui, w)),
                 Page::Keys => scrolled(self, ui, area, "keys", |me, ui, w| me.keys_page(ui, w)),
                 Page::Advanced => scrolled(self, ui, area, "advanced", |me, ui, w| me.advanced_page(ui, w)),
+                Page::Ai => scrolled(self, ui, area, "ai", |me, ui, w| me.ai_page(ui, w)),
                 Page::About => scrolled(self, ui, area, "about", |me, ui, w| me.about_page(ui, w)),
                 Page::Wizard => self.wizard_page(ui, area),
             }
@@ -223,6 +229,7 @@ impl App {
             entries.push((Page::Prep, Icon::Download, "Shaders e pipelines", false));
         }
         entries.push((Page::Keys, Icon::Keyboard, "Teclado e mouse", false));
+        entries.push((Page::Ai, Icon::Sparkle, "Configurar com IA", false));
         entries.push((Page::Saves, Icon::History, "Saves", false));
         entries.push((Page::Logs, Icon::News, "Logs e histórico", false));
         let bottom = [(Page::Advanced, Icon::Mods, "Avançado"), (Page::Settings, Icon::Gear, "Configurações"), (Page::About, Icon::Info, "Sobre")];
@@ -1314,6 +1321,252 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------------ AI
+
+    fn ai_page(&mut self, ui: &mut Ui, w: f32) {
+        let w = w.min(1000.);
+        let en = !self.portuguese();
+        glass_card(ui, w, |ui, iw| {
+            let r = take(ui, iw, 26.);
+            icon(ui.painter(), Icon::Sparkle, pos2(r.min.x + 10., r.center().y), 18., ACCENT);
+            ui.painter().text(pos2(r.min.x + 30., r.center().y), Align2::LEFT_CENTER, "Uma segunda opinião sobre as configurações", font(16., "semibold"), TEXT);
+            ui.add_space(-4.);
+            para(ui, iw, "O Claude (Anthropic) lê o hardware detectado, as configurações atuais e as últimas sessões, e propõe ajustes com o motivo de cada um. Nada muda sem você marcar e aplicar. Sem servidor, sem chave ou sem internet, as regras do launcher continuam valendo.", 13., TEXT_MUTED);
+        });
+
+        // where the request goes
+        let mut byok = self.cfg.ai_byok;
+        let r = take(ui, w, 38.);
+        if let Some(k) = segmented(ui, Rect::from_min_size(r.min, vec2(440f32.min(w), 38.)), "ai-mode", &["Servidor do projeto", "Minha chave (avançado)"], Some(usize::from(byok)), !self.ai_busy) {
+            byok = k == 1;
+            self.cfg.ai_byok = byok;
+            self.save();
+        }
+        if !byok {
+            let env_url = std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty());
+            glass_card(ui, w, |ui, iw| {
+                ui.spacing_mut().item_spacing.y = 10.;
+                let r = take(ui, iw, 50.);
+                let resp = text_field(ui, Rect::from_min_size(r.min, vec2(iw - 140., 50.)), "ai-server", &mut self.ai_server_edit, "Endereço do servidor (https://...)", Some(Icon::Server), env_url.is_none());
+                let save = button(ui, Rect::from_min_size(pos2(r.max.x - 128., r.center().y - 19.), vec2(128., 38.)), "ai-server-save", "Salvar", Kind::Secondary, self.ai_server_edit.trim() != self.cfg.server_url, Some(Icon::Check));
+                if save || (resp.lost_focus() && self.ai_server_edit.trim() != self.cfg.server_url) {
+                    self.cfg.server_url = self.ai_server_edit.trim().trim_end_matches('/').to_string();
+                    self.ai_server_edit = self.cfg.server_url.clone();
+                    self.save();
+                }
+                let note = match (&env_url, self.ai_server().is_empty()) {
+                    (Some(u), _) => format!("Usando PROJECT_ALPHA_SERVER = {u}."),
+                    (None, true) => "Nenhum servidor configurado: as regras do launcher continuam valendo.".to_string(),
+                    (None, false) => "A chave da API fica no servidor, nunca neste PC. O servidor tem um limite diário de pedidos.".to_string(),
+                };
+                para(ui, iw, &note, 12.5, if self.ai_server().is_empty() { WARNING } else { TEXT_MUTED });
+            });
+        } else {
+            let has_key = !self.cfg.api_key.is_empty();
+            let env_key = std::env::var("ANTHROPIC_API_KEY").ok().filter(|k| !k.trim().is_empty());
+            let model_now = self.cfg.ai_model.clone();
+            let mut fallbacks = self.cfg.ai_fallbacks;
+            let (fb_flip, model_pick) = glass_card(ui, w, |ui, iw| {
+                ui.spacing_mut().item_spacing.y = 12.;
+                let r = take(ui, iw, 50.);
+                let field = Rect::from_min_size(r.min, vec2(iw - 140., 50.));
+                Self::secret_field(ui, field, "ai-key", &mut self.ai_key_edit, if has_key { "Chave da API Anthropic (salva; cole outra para trocar)" } else { "Chave da API Anthropic (sk-ant-...)" });
+                if button(ui, Rect::from_min_size(pos2(r.max.x - 128., r.center().y - 19.), vec2(128., 38.)), "ai-key-save", "Salvar", Kind::Secondary, !self.ai_key_edit.trim().is_empty(), Some(Icon::Check)) {
+                    let k = self.ai_key_edit.clone();
+                    self.ai_save_key(&k);
+                }
+                let mut items: Vec<(&str, Kind, bool, Option<Icon>)> = vec![("Testar chave", Kind::Secondary, has_key, Some(Icon::Refresh)), ("Apagar chave", Kind::Ghost, has_key, Some(Icon::Close))];
+                if env_key.is_some() {
+                    items.push(("Usar ANTHROPIC_API_KEY", Kind::Ghost, true, Some(Icon::Download)));
+                }
+                match Self::button_row(ui, iw, "ai-keyrow", &items) {
+                    Some(0) => self.ai_test_key(),
+                    Some(1) => {
+                        self.cfg.api_key.clear();
+                        self.save();
+                        self.ai_note = ("Chave apagada.".into(), Level::Ok);
+                    }
+                    Some(2) => {
+                        if let Some(k) = env_key.clone() {
+                            self.ai_save_key(&k);
+                        }
+                    }
+                    _ => {}
+                }
+                para(ui, iw, "Guardada criptografada para este usuário do Windows (DPAPI); nunca vai para logs nem para o Exportar logs. O custo dos pedidos vai para a sua conta da Anthropic.", 12.5, TEXT_MUTED);
+                hairline(ui, iw);
+                let r = take(ui, iw, 24.);
+                ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Modelo", font(14., "semibold"), TEXT);
+                let labels: Vec<String> = crate::ai::MODELS.iter().map(|m| format!("{} · ${}/${}", m.1, m.2, m.3)).collect();
+                let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                let sel = crate::ai::MODELS.iter().position(|m| m.0 == model_now);
+                let mr = take(ui, iw, 36.);
+                let pick = segmented(ui, Rect::from_min_size(mr.min, vec2(iw.min(620.), 36.)), "ai-model", &labels, sel, true);
+                para(ui, iw, "Preço por milhão de tokens (entrada/saída). Opus é o padrão; Sonnet e Haiku custam menos.", 12., TEXT_FAINT);
+                let fb = toggle_row(ui, iw, "ai-fb", &mut fallbacks, "Reencaminhar recusas para outro modelo", "Se o modelo recusar por política, a Anthropic tenta outro modelo na mesma chamada (fallbacks do servidor; não existe no Haiku).");
+                (fb, pick)
+            });
+            if fb_flip {
+                self.cfg.ai_fallbacks = fallbacks;
+                self.save();
+            }
+            if let Some(k) = model_pick {
+                self.cfg.ai_model = crate::ai::MODELS[k].0.to_string();
+                self.save();
+            }
+        }
+        if !self.ai_note.0.is_empty() {
+            let (t, l) = self.ai_note.clone();
+            para(ui, w, &t, 13., level_color(l));
+        }
+
+        // what is sent
+        let r = take(ui, w, 44.);
+        let ready = self.ai_ready() && !self.ai_busy;
+        if button(ui, Rect::from_min_size(r.min, vec2(250., 44.)), "ai-ask", if self.ai_busy { "Perguntando..." } else { "Pedir recomendação" }, Kind::Primary, ready, Some(Icon::Sparkle)) {
+            self.ai_ask();
+        }
+        let label = if self.ai_show_preview { "Esconder o que será enviado" } else { "Ver o que será enviado" };
+        if button(ui, Rect::from_min_size(pos2(r.min.x + 262., r.min.y + 2.), vec2(256., 40.)), "ai-prev", label, Kind::Ghost, true, Some(Icon::Info)) {
+            self.ai_show_preview = !self.ai_show_preview;
+            if self.ai_preview.is_none() {
+                self.ai_build_preview();
+            }
+        }
+        if self.ai_busy {
+            let pr = take(ui, w, 6.);
+            progress(ui.painter(), pr, None, ui.input(|i| i.time) as f32);
+        }
+        if self.ai_show_preview {
+            let text = match &self.ai_preview {
+                Some(v) => serde_json::to_string_pretty(v).unwrap_or_default(),
+                None => "Montando...".into(),
+            };
+            let extra = if self.cfg.ai_byok {
+                format!("\n\nCom a sua chave isso vai como a mensagem do usuário para {}, junto com instruções fixas e o catálogo de {} variáveis (parte em cache). Sem nome de usuário nem pastas.", crate::ai::API_URL, crate::switches::catalog().len())
+            } else {
+                format!("\n\nPara {}/v1/recommend. Sem nome de usuário nem pastas.", if self.ai_server().is_empty() { "<servidor>".into() } else { self.ai_server() })
+            };
+            glass_card(ui, w, |ui, iw| {
+                let r = take(ui, iw, 300.);
+                ui.painter().rect_filled(r, RADIUS_MD, INSET);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(12.)), |ui| {
+                    egui::ScrollArea::vertical().id_salt("ai-preview").auto_shrink([false, false]).show(ui, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(&text).color(TEXT_MUTED).font(egui::FontId::monospace(11.5))).wrap());
+                    });
+                });
+                para(ui, iw, extra.trim(), 12.5, TEXT_FAINT);
+            });
+        }
+
+        // the answer
+        let mut apply: Option<bool> = None;
+        let mut cancel = false;
+        let mut retry = false;
+        match &mut self.ai_result {
+            None => {}
+            Some(Err(f)) => {
+                let t = f.text(en);
+                glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(WARNING), |ui, iw| {
+                    para(ui, iw, &t, 13.5, WARNING);
+                    let r = take(ui, iw, 38.);
+                    retry = button(ui, Rect::from_min_size(r.min, vec2(160., 38.)), "ai-retry", "Tentar de novo", Kind::Secondary, true, Some(Icon::Refresh));
+                });
+            }
+            Some(Ok(res)) => {
+                heading(ui, w, "Proposta");
+                glass_card(ui, w, |ui, iw| {
+                    ui.spacing_mut().item_spacing.y = 10.;
+                    para(ui, iw, &res.summary, 14., TEXT);
+                    let mut meta = format!("Modelo: {}", if res.model.is_empty() { "?" } else { &res.model });
+                    if res.cached == Some(true) {
+                        meta += " · resposta em cache do servidor";
+                    }
+                    if let Some(u) = &res.usage {
+                        meta += &format!(" · {} tokens de entrada ({} do cache), {} de saída · ~US$ {:.4}", u.input + u.cache_read + u.cache_write, u.cache_read, u.output, u.cost(&res.model));
+                    }
+                    para(ui, iw, &meta, 12., TEXT_FAINT);
+                    for warn in &res.warnings {
+                        para(ui, iw, &format!("• {warn}"), 13., WARNING);
+                    }
+                    if !res.dropped.is_empty() {
+                        para(ui, iw, &format!("Ignorado (fora do catálogo ou do formato): {}", res.dropped.join(", ")), 12., TEXT_FAINT);
+                    }
+                });
+                if res.items.is_empty() {
+                    glass_card(ui, w, |ui, iw| para(ui, iw, "Nada a mudar: a IA concorda com as configurações atuais.", 13.5, SUCCESS));
+                } else {
+                    glass_card(ui, w, |ui, iw| {
+                        ui.spacing_mut().item_spacing.y = 8.;
+                        for (n, it) in res.items.iter_mut().enumerate() {
+                            if n > 0 {
+                                hairline(ui, iw);
+                            }
+                            let label = match it.key.as_str() {
+                                "console" => "Console",
+                                "dlss" => "DLSS",
+                                "framegen" => "Geração de quadros",
+                                "ray_tracing" => "Ray tracing",
+                                "mip_drop" => "Mip drop",
+                                "residency" => "Despejo por prioridade",
+                                "keyboard_mouse" => "Teclado e mouse",
+                                other => other,
+                            };
+                            let show = |v: &str| if v.is_empty() { "(padrão)".to_string() } else { v.to_string() };
+                            let rh = text_height(ui, &it.reason, 12.5, iw - 60.);
+                            let r = take(ui, iw, 26. + rh);
+                            let mut on = it.checked;
+                            let cb = Rect::from_min_size(pos2(r.min.x, r.min.y + 1.), vec2(40., 24.));
+                            if switch(ui, cb, ("ai-it", n), &mut on) {
+                                it.checked = on;
+                            }
+                            let p = ui.painter().clone();
+                            let x = r.min.x + 54.;
+                            let lf = font(14., "semibold");
+                            p.text(pos2(x, r.min.y + 13.), Align2::LEFT_CENTER, label, lf.clone(), TEXT);
+                            let mut cx = x + text_width(ui, label, lf).min(iw * 0.4) + 12.;
+                            let change = format!("{}  →  {}", show(&it.current), show(&it.proposed));
+                            p.text(pos2(cx, r.min.y + 13.), Align2::LEFT_CENTER, &change, font(13., "regular"), ACCENT);
+                            cx += text_width(ui, &change, font(13., "regular")) + 12.;
+                            if it.risky {
+                                glass::chip(&p, pos2(cx, r.min.y + 13.), "acima das regras para este PC", Some(WARNING));
+                            }
+                            para_at(&p, pos2(x, r.min.y + 26.), iw - 60., &it.reason, 12.5, TEXT_MUTED);
+                        }
+                    });
+                    let n = res.items.iter().filter(|i| i.checked).count();
+                    let sel = format!("Aplicar selecionados ({n})");
+                    match Self::button_row(ui, w, "ai-apply", &[(&sel, Kind::Primary, n > 0, Some(Icon::Check)), ("Aplicar tudo", Kind::Secondary, true, None), ("Cancelar", Kind::Ghost, true, None)]) {
+                        Some(0) => apply = Some(false),
+                        Some(1) => apply = Some(true),
+                        Some(2) => cancel = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if let Some(all) = apply {
+            self.ai_apply(all);
+        }
+        if cancel {
+            self.ai_result = None;
+        }
+        if retry {
+            self.ai_ask();
+        }
+    }
+
+    /// A masked text field in the inset glass style.
+    fn secret_field(ui: &mut Ui, rect: Rect, id: &str, value: &mut String, label: &str) {
+        let p = ui.painter().clone();
+        p.rect_filled(rect, RADIUS_MD, black(0.30));
+        p.rect_stroke(rect, RADIUS_MD, Stroke::new(1.0_f32, white(0.16)), egui::StrokeKind::Inside);
+        icon(&p, Icon::Shield, pos2(rect.min.x + 24., rect.center().y), 16., TEXT_MUTED);
+        p.text(pos2(rect.min.x + 44., rect.min.y + 13.), Align2::LEFT_CENTER, label, font(11., "semibold"), TEXT_MUTED);
+        let inner = Rect::from_min_max(pos2(rect.min.x + 44., rect.center().y - 2.), pos2(rect.max.x - 14., rect.center().y + 18.));
+        ui.put(inner, egui::TextEdit::singleline(value).id_salt(id).password(true).frame(false).margin(egui::Margin::ZERO).desired_width(inner.width()).font(font(14., "regular")).text_color(TEXT));
+    }
+
     // ------------------------------------------------------------------ mouse and keyboard
 
     fn keys_page(&mut self, ui: &mut Ui, w: f32) {
@@ -1536,7 +1789,7 @@ impl App {
             0 => me.wizard_game(ui, w),
             1 => {
                 let w = w.min(1000.);
-                para(ui, w, "O launcher leu o seu PC e escolheu as configurações com as mesmas regras do launcher-sp (testadas numa RTX 4060 8 GB com 16 GB de RAM). Cada uma diz por quê; dá para mudar agora ou depois em Seu PC.", 13.5, TEXT_MUTED);
+                para(ui, w, "O launcher leu o seu PC e escolheu as configurações com regras testadas numa RTX 4060 8 GB com 16 GB de RAM. Cada uma diz por quê; dá para mudar agora ou depois em Seu PC.", 13.5, TEXT_MUTED);
                 me.hardware_summary(ui, w, false);
                 me.settings_cards(ui, w, true);
             }

@@ -1,5 +1,6 @@
 //! Project Alpha launcher: native Rust (eframe/egui), frameless fixed-size window. Starts the
-//! repository's victory.exe with settings picked for the PC (the rules of launcher-sp), checks
+//! repository's victory.exe with settings picked for the PC (rules tested on an RTX 4060 8 GB
+//! with 16 GB of RAM), checks
 //! what would stop the game, prepares shaders, keeps save backups and a run history.
 //! Adapted from ScarlettPort's launcher (GPL); see CREDITS.md.
 //!
@@ -11,6 +12,7 @@
 //!                               renders a page, saves it as a PNG and exits
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod app;
 mod checks;
 mod config;
@@ -42,6 +44,8 @@ const HELP: &str = "Project Alpha launcher
   ProjectAlpha.exe --play     inicia o jogo com as configurações salvas, sem a janela
                               (o SAVE AND RESTART do menu F1 usa este modo)
   ProjectAlpha.exe --version
+  ProjectAlpha.exe --ai-dry-run [--lang en]
+                              mostra o que Configurar com IA enviaria (nada é enviado)
   ProjectAlpha.exe --gen-switches <repo> [saida.json]
                               gera o catálogo de variáveis VICTORY_* da página Avançado
   ProjectAlpha.exe --screenshot <arquivo.png> [--page <nome>] [--size <L>x<A>]
@@ -57,7 +61,7 @@ fn print(text: &str) {
     let _ = out.flush();
 }
 
-/// `--detect`: what the launcher reads and decides, as launcher-sp's `detect` prints it.
+/// `--detect`: what the launcher reads and decides, as JSON.
 fn detect_json() -> String {
     let (mut cfg, fresh) = app::initial_config();
     let repo = paths::find_repo(&cfg.repo_dir);
@@ -153,6 +157,31 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        return;
+    }
+    if has("--ai-dry-run") {
+        // the body Configurar com IA would send, printed; nothing goes out
+        let (mut cfg, _) = app::initial_config();
+        if cfg.install_id.is_empty() {
+            cfg.install_id = "00000000-0000-4000-8000-000000000000".into();
+        }
+        let repo = paths::find_repo(&cfg.repo_dir);
+        let hw = hw::detect(repo.as_deref(), &cfg.game_dir, &cfg.streamline_dir);
+        let mut folders: Vec<(String, &'static str)> = vec![(cfg.game_dir.clone(), "<jogo>")];
+        if let Some(r) = &repo {
+            folders.push((r.display().to_string(), "<repo>"));
+        }
+        let runs: Vec<_> = history::load(&paths::history_path())
+            .into_iter()
+            .take(5)
+            .map(|r| {
+                let b = if r.log.is_empty() { None } else { ai::budget_line(&paths::logs_dir().join(format!("{}.err.log", r.log)), &folders) };
+                (r, b)
+            })
+            .collect();
+        let lang = app::arg_value(&std::env::args().collect::<Vec<_>>(), "--lang").unwrap_or_else(|| "pt-BR".into());
+        let body = ai::request_body(&cfg.install_id, app::VERSION, &lang, &hw, &cfg, &runs);
+        print(&serde_json::to_string_pretty(&body).unwrap_or_default());
         return;
     }
     if has("--detect") {

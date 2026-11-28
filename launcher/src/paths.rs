@@ -1,6 +1,5 @@
 //! Where things are: the repository (victory.exe, the F1 menu's file, NVIDIA's files), VIctory's
 //! folders under %LOCALAPPDATA%\victory, and VILauncher's settings and folders when it is installed.
-//! Same places as launcher-sp\common.ps1.
 use std::path::{Path, PathBuf};
 
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
@@ -44,7 +43,7 @@ pub fn reports_dir() -> PathBuf {
     victory_home().join("reports")
 }
 
-/// launcher-sp's settings (imported once when this launcher has none of its own).
+/// The earlier PowerShell launcher's settings (imported once when this launcher has none of its own).
 pub fn launcher_sp_config() -> PathBuf {
     victory_home().join("launcher-sp.json")
 }
