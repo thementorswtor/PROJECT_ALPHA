@@ -1254,6 +1254,9 @@ pub(crate) struct HostTexture {
     /// `base` is past the level the views need: the mip drop left levels out
     /// (`crate::budget::mip_drop`).
     pub(crate) dropped: bool,
+    /// The texture block it was cut from (`crate::pool::block_of`;
+    /// `u32::MAX`: none), told of its uses (`crate::pool::touch`).
+    block: u32,
     /// Tells host copies apart that one texture had one after the other.
     pub(crate) serial: u64,
     /// Made in place of one with fewer levels: the slots that show that one
@@ -1963,6 +1966,10 @@ fn hosted(this: This, make: bool) -> Option<Made> {
     let now = crate::host::moment();
     if r.host.used.load(Relaxed) != now {
         r.host.used.store(now, Relaxed);
+        // (`VICTORY_RESIDENCY_PRIORITY`) Its block was used.
+        if let Some((host, _)) = made.as_ref() {
+            crate::pool::touch(host.block);
+        }
     }
     made.clone()
 }
@@ -3017,6 +3024,7 @@ impl HostTexture {
         let flags = unsafe { texture.GetDesc() }.Flags.0 as u32;
         HOST_TEXTURES[0].fetch_add(1, Relaxed);
         HOST_TEXTURES[1].fetch_add(bytes, Relaxed);
+        let block = crate::pool::block_of(&texture);
         HostTexture {
             texture,
             state: std::sync::atomic::AtomicU32::new(state),
@@ -3025,6 +3033,7 @@ impl HostTexture {
             tiled: None,
             base: 0,
             dropped: false,
+            block,
             serial: SERIAL.fetch_add(1, Relaxed) + 1,
             grown: Default::default(),
             holds: Default::default(),
@@ -3051,6 +3060,7 @@ impl HostTexture {
             tiled: Some(tiled),
             base: 0,
             dropped: false,
+            block: u32::MAX,
             serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
             grown: Default::default(),
             holds: Default::default(),
@@ -3280,6 +3290,12 @@ fn host_texture_as(
         crate::host::name(t, || {
             format!("texture {}x{} f{} flags {:#x}", d.width, d.height, d.format, d.flags)
         });
+        // (`VICTORY_RESIDENCY_PRIORITY`) Render targets and depth textures,
+        // which frames draw into, are the last the system moves out of the
+        // card.
+        if !reserved && d.flags & (TARGET | DEPTH) != 0 {
+            crate::budget::prioritize(t, crate::budget::Priority::High);
+        }
     }
     texture
 }

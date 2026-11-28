@@ -54,6 +54,9 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
         pool.reclaim(tick, limit, true);
         pool.drain = drain();
         pool.mark_draining();
+        if crate::budget::priorities_on() {
+            residency(&mut pool, tick, crate::budget::over_budget());
+        }
     }
     if let Some(pct) = drain() {
         static ASKED: AtomicU64 = AtomicU64::new(0);
@@ -236,6 +239,14 @@ struct Block<B> {
     /// (`VICTORY_POOL_DRAIN`) New pieces go elsewhere while another block
     /// can take them, so that it empties and goes ([`drain`]).
     draining: bool,
+    /// (`VICTORY_RESIDENCY_PRIORITY`) When a piece was last cut from it or
+    /// it was made (ms; uses of its textures: [`touch`]).
+    used_at: u64,
+    /// Its residency priority was set low ([`residency`]).
+    low: bool,
+    /// Evicted while empty ([`residency`]): no piece is cut from it before
+    /// it is made resident again ([`Pool::woke`]).
+    evicted: bool,
 }
 
 impl<B> Block<B> {
@@ -271,11 +282,14 @@ struct Pool<B> {
     retry_growth_at: u64,
     /// (`VICTORY_POOL_DRAIN`) The fill percentage blocks are drained to.
     drain: Option<u64>,
+    /// The evicted block the last piece was cut from, which the caller makes
+    /// resident before the piece is used.
+    woke: Option<usize>,
 }
 
 impl<B: Clone> Pool<B> {
     const fn new(most: usize) -> Pool<B> {
-        Pool { blocks: Vec::new(), resting: VecDeque::new(), spare: 0, most, retry_growth_at: 0, drain: None }
+        Pool { blocks: Vec::new(), resting: VecDeque::new(), spare: 0, most, retry_growth_at: 0, drain: None, woke: None }
     }
 
     /// The first ripe block with room for `len` bytes at a multiple of
@@ -286,6 +300,7 @@ impl<B: Clone> Pool<B> {
         for &tier in tiers {
             for (i, block) in self.blocks.iter_mut().enumerate() {
                 if let Some(block) = block
+                    && !block.evicted
                     && ripe.is(block)
                     && tier.is_none_or(|t| block.tier() == t)
                     && let Some(start) = block.free.take(len, align)
@@ -295,6 +310,17 @@ impl<B: Clone> Pool<B> {
                     }
                     return Some((i, start));
                 }
+            }
+        }
+        // An evicted block before a new one: made resident by the caller.
+        for (i, block) in self.blocks.iter_mut().enumerate() {
+            if let Some(block) = block
+                && block.evicted
+                && let Some(start) = block.free.take(len, align)
+            {
+                block.evicted = false;
+                self.woke = Some(i);
+                return Some((i, start));
             }
         }
         None
@@ -368,8 +394,12 @@ impl<B: Clone> Pool<B> {
         let mut found = self.find(len, align, ripe);
         if found.is_none() && ripe.ahead > 0 {
             // The one that has been there the longest.
-            let mut unripe: Vec<(u64, usize)> =
-                self.blocks.iter().enumerate().filter_map(|(i, b)| Some((b.as_ref()?.made, i))).collect();
+            let mut unripe: Vec<(u64, usize)> = self
+                .blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, b)| Some((b.as_ref().filter(|b| !b.evicted)?.made, i)))
+                .collect();
             unripe.sort_unstable();
             found = unripe.into_iter().find_map(|(_, i)| Some((i, self.blocks[i].as_mut()?.free.take(len, align)?)));
         }
@@ -390,7 +420,7 @@ impl<B: Clone> Pool<B> {
                     tracing::info!("textures cut from blocks made while lists ran that still run: {n}");
                 }
             }
-            let empty = self.blocks.iter().flatten().filter(|b| b.free.whole(BLOCK)).count();
+            let empty = self.blocks.iter().flatten().filter(|b| b.free.whole(BLOCK) && !b.evicted).count();
             if empty < ripe.ahead
                 && let Some(memory) = self.grow(now, &mut make)
             {
@@ -400,6 +430,7 @@ impl<B: Clone> Pool<B> {
         let block = self.blocks[i].as_mut()?;
         let again = start < block.used_to;
         block.used_to = block.used_to.max(start + len);
+        block.used_at = now;
         Some((Piece { block: i, start, len }, block.memory.clone(), again))
     }
 
@@ -429,6 +460,9 @@ impl<B: Clone> Pool<B> {
             made,
             since: crate::host::now_ms(),
             draining: false,
+            used_at: crate::host::now_ms(),
+            low: false,
+            evicted: false,
         });
         i
     }
@@ -545,6 +579,116 @@ fn drain_excess(held: impl Iterator<Item = u64>, pct: u64) -> (usize, usize) {
     (blocks.saturating_sub(needed), needed)
 }
 
+/// Milliseconds without a use of any texture in a block after which its
+/// residency priority is set low ([`residency`]).
+const LOW_AFTER_MS: u64 = 10_000;
+
+/// What [`residency`] does to a block now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Residency {
+    Evict,
+    Low,
+    Normal,
+}
+
+/// What [`residency`] does to a block idle for `idle_ms`, `empty` or not,
+/// with the card `over` its budget, as the block stands (`evicted`, `low`):
+/// an empty block is evicted while the card is over (and stays so until a
+/// piece of it is wanted); one idle for [`LOW_AFTER_MS`] goes low, back to
+/// normal once used; nothing when it is as it should be.
+fn block_residency(idle_ms: u64, empty: bool, over: bool, evicted: bool, low: bool) -> Option<Residency> {
+    if evicted {
+        return None;
+    }
+    if empty && over {
+        return Some(Residency::Evict);
+    }
+    let want_low = idle_ms > LOW_AFTER_MS;
+    (want_low != low).then_some(if want_low { Residency::Low } else { Residency::Normal })
+}
+
+/// Once a second (`VICTORY_RESIDENCY_PRIORITY`): texture blocks whose
+/// textures nothing used for [`LOW_AFTER_MS`] get the low residency
+/// priority (the system moves those out of the card first when it must),
+/// used ones the normal; empty blocks (every piece rested back, so no list
+/// and no slot names them) are evicted while the card is over its budget
+/// (`crate::budget::over_budget`). A block holding textures is never
+/// evicted: a slot shaders pick by index may name any of them, and a read
+/// of evicted memory loses the device.
+fn residency(pool: &mut Pool<ID3D12Heap>, now: u64, over: bool) {
+    let Some(host) = crate::host::host() else { return };
+    for (i, block) in pool.blocks.iter_mut().enumerate() {
+        let Some(block) = block else { continue };
+        let touched = TOUCHED.get(i).map_or(0, |t| t.load(Ordering::Relaxed)).max(block.used_at);
+        let action = block_residency(now.saturating_sub(touched), block.free.whole(BLOCK), over, block.evicted, block.low);
+        match action {
+            Some(Residency::Evict) => {
+                let Ok(pageable) = block.memory.cast::<ID3D12Pageable>() else { continue };
+                // SAFETY: a live heap of the device with nothing placed in it
+                // that a list or slot names.
+                if unsafe { host.device.Evict(&[Some(pageable)]) }.is_ok() {
+                    block.evicted = true;
+                    RESIDENCY[0].fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            Some(Residency::Low) => {
+                crate::budget::prioritize(&block.memory, crate::budget::Priority::Low);
+                block.low = true;
+            }
+            Some(Residency::Normal) => {
+                crate::budget::prioritize(&block.memory, crate::budget::Priority::Normal);
+                block.low = false;
+            }
+            None => {}
+        }
+    }
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    if ASKED.fetch_add(1, Ordering::Relaxed).is_multiple_of(30) {
+        let blocks = pool.blocks.iter().flatten();
+        let (mut low, mut evicted, mut all) = (0, 0, 0);
+        for b in blocks {
+            all += 1;
+            low += usize::from(b.low && !b.evicted);
+            evicted += usize::from(b.evicted);
+        }
+        if low + evicted > 0 {
+            tracing::info!(
+                "texture blocks by residency (VICTORY_RESIDENCY_PRIORITY): {all} blocks, {low} low (unused for 10 s), {evicted} evicted while empty; since the start {} evicted, {} made resident again",
+                RESIDENCY[0].load(Ordering::Relaxed),
+                RESIDENCY[1].load(Ordering::Relaxed),
+            );
+        }
+    }
+}
+
+/// Since the start: texture blocks evicted, and made resident again.
+static RESIDENCY: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// When a texture in each texture block was last used (ms), by the block's
+/// place in the pool ([`touch`]).
+static TOUCHED: [AtomicU64; 4096] = [const { AtomicU64::new(0) }; 4096];
+
+/// A texture in block `block` ([`block_of`]) is used now.
+pub(crate) fn touch(block: u32) {
+    if let Some(t) = TOUCHED.get(block as usize) {
+        t.store(now(), Ordering::Relaxed);
+    }
+}
+
+/// The place in the pool of the block `texture` was cut from (`u32::MAX`:
+/// none), for [`touch`]: known for the texture this thread made last in a
+/// block ([`texture`]), which is the one a host copy is made of right
+/// after (`crate::resource::HostTexture::new`).
+pub(crate) fn block_of(texture: &ID3D12Resource) -> u32 {
+    let (raw, block) = LAST_MADE.get();
+    if raw == texture.as_raw() as usize { block } else { u32::MAX }
+}
+
+thread_local! {
+    /// The texture this thread made last in a block, and the block's place.
+    static LAST_MADE: std::cell::Cell<(usize, u32)> = const { std::cell::Cell::new((0, u32::MAX)) };
+}
+
 /// (`VICTORY_POOL_DRAIN`) Since the start: pieces put in a drained block
 /// for want of another, drained blocks that emptied.
 static DRAIN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -587,7 +731,9 @@ static HELD: AtomicU64 = AtomicU64::new(0);
 /// Bytes of the texture blocks no texture holds: the card's memory in use
 /// by us that new textures take first.
 pub(crate) fn texture_room() -> u64 {
-    (lock(&TEXTURES).blocks() as u64 * BLOCK).saturating_sub(HELD.load(Ordering::Relaxed))
+    // (Evicted blocks are no memory of the card's: `residency`.)
+    let resident = lock(&TEXTURES).blocks.iter().flatten().filter(|b| !b.evicted).count() as u64;
+    (resident * BLOCK).saturating_sub(HELD.load(Ordering::Relaxed))
 }
 
 /// For the memory line: blocks of textures and of staging buffers, in MiB.
@@ -720,6 +866,7 @@ pub(crate) fn staging(host: &crate::host::Host, bytes: u64) -> Option<(StagingPi
         }
         let (buffer, data) = host.upload_buffer(BLOCK)?;
         crate::host::name(&buffer, || "staging of textures (a block)".into());
+        crate::budget::prioritize(&buffer, crate::budget::Priority::High);
         Some(Upload(buffer, data))
     })?;
     let owned = StagingPiece(piece);
@@ -1005,8 +1152,9 @@ pub(crate) unsafe fn texture(
     } else {
         0
     };
+    let mut pool = lock(&TEXTURES);
     #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
-    let (piece, heap, again) = lock(&TEXTURES).take_ripe(info.SizeInBytes, info.Alignment.max(1), now(), Ripe::now(), || {
+    let (piece, heap, again) = pool.take_ripe(info.SizeInBytes, info.Alignment.max(1), now(), Ripe::now(), || {
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: BLOCK,
             Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
@@ -1027,12 +1175,37 @@ pub(crate) unsafe fn texture(
         }
         heap
     })?;
+    // (`VICTORY_RESIDENCY_PRIORITY`) An evicted block is made resident, and
+    // mapped, before anything is placed in it; under the lock, so no other
+    // piece of it is handed out before.
+    if let Some(i) = pool.woke.take() {
+        let resident = heap
+            .cast::<ID3D12Pageable>()
+            // SAFETY: a live heap of the device.
+            .and_then(|p| unsafe { device.MakeResident(&[Some(p)]) })
+            .and_then(|()| crate::host::mapped(device));
+        if let Err(e) = resident {
+            tracing::warn!(error = %e, "an evicted block of texture memory could not be made resident again");
+            if let Some(block) = pool.blocks.get_mut(i).and_then(Option::as_mut) {
+                block.evicted = true;
+            }
+            pool.give(piece, now());
+            return None;
+        }
+        crate::budget::prioritize(&heap, crate::budget::Priority::Normal);
+        if let Some(block) = pool.blocks.get_mut(i).and_then(Option::as_mut) {
+            block.low = false;
+        }
+        RESIDENCY[1].fetch_add(1, Ordering::Relaxed);
+    }
+    drop(pool);
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: the piece is no one else's; the heap lives while a piece of
     // it is taken.
     let result = unsafe { device.CreatePlacedResource(&heap, piece.start, &d, state, None, &mut made) };
     match (result, made) {
         (Ok(()), Some(made)) => {
+            LAST_MADE.set((made.as_raw() as usize, piece.block as u32));
             HELD.fetch_add(piece.len, Ordering::Relaxed);
             counted(piece, small, true);
             give_back_with(&made, piece, small);
@@ -1170,6 +1343,68 @@ mod tests {
         // An empty block is never marked.
         pool.mark_draining();
         assert!(!pool.blocks[0].as_ref().unwrap().draining);
+    }
+
+    #[test]
+    fn blocks_go_low_when_unused_and_empty_ones_are_evicted_when_over() {
+        use Residency::*;
+        // Used lately: normal (nothing to do), back from low.
+        assert_eq!(block_residency(1_000, false, false, false, false), None);
+        assert_eq!(block_residency(1_000, false, false, false, true), Some(Normal));
+        // Unused for over 10 s: low, once.
+        assert_eq!(block_residency(10_001, false, false, false, false), Some(Low));
+        assert_eq!(block_residency(10_001, false, true, false, true), None);
+        // Empty while over: evicted; never one holding textures.
+        assert_eq!(block_residency(0, true, true, false, false), Some(Evict));
+        assert_eq!(block_residency(60_000, false, true, false, true), None);
+        assert_eq!(block_residency(0, true, false, false, false), None);
+        // Evicted stays so until a piece of it is wanted.
+        assert_eq!(block_residency(0, true, false, true, false), None);
+    }
+
+    #[test]
+    fn an_evicted_block_is_used_before_a_new_one_and_woken() {
+        let mut pool: Pool<u32> = Pool::new(SPARE_KEPT);
+        let (a, ..) = pool.take(BLOCK / 2, 1, 0, || Some(1)).unwrap();
+        pool.add(2, 0);
+        pool.blocks[1].as_mut().unwrap().evicted = true;
+        // A resident block with room first.
+        let (b, ..) = pool.take(BLOCK / 4, 1, 0, || Some(3)).unwrap();
+        assert_eq!((a.block, b.block, pool.woke), (0, 0, None));
+        // None has room: the evicted one, not a new block, and it is woken.
+        let (c, memory, _) = pool.take(BLOCK / 2, 1, 0, || Some(3)).unwrap();
+        assert_eq!((c.block, memory, pool.woke), (1, 2, Some(1)));
+        assert!(!pool.blocks[1].as_ref().unwrap().evicted);
+        assert_eq!(pool.blocks(), 2);
+    }
+
+    /// A block's priorities, its eviction and its return leave the device
+    /// as it was. (A priority on a shader-visible descriptor heap removed
+    /// the device on an RTX 4060: those keep the system's.)
+    #[test]
+    fn a_block_is_prioritized_evicted_and_made_resident_again() {
+        let Some(host) = crate::host::host() else { return };
+        let desc = D3D12_HEAP_DESC {
+            SizeInBytes: BLOCK,
+            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Alignment: 0,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain creation.
+        unsafe { host.device.CreateHeap(&desc, &mut heap) }.unwrap();
+        let heap = heap.unwrap();
+        crate::budget::prioritize(&heap, crate::budget::Priority::Low);
+        crate::budget::prioritize(&heap, crate::budget::Priority::Normal);
+        let pageable: ID3D12Pageable = heap.cast().unwrap();
+        // SAFETY: a live heap with nothing in it.
+        unsafe {
+            host.device.Evict(&[Some(pageable.clone())]).unwrap();
+            host.device.MakeResident(&[Some(pageable)]).unwrap();
+        }
+        crate::host::mapped(&host.device).unwrap();
+        // SAFETY: plain query.
+        assert!(unsafe { host.device.GetDeviceRemovedReason() }.is_ok());
     }
 
     #[test]

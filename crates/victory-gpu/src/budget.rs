@@ -276,6 +276,59 @@ pub(crate) fn mip_drop() -> u32 {
 /// copies into or out of the texture.
 pub(crate) static DROPPED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+/// Whether host memory is given residency priorities by its use
+/// (`VICTORY_RESIDENCY_PRIORITY`, on by default; `=0`: all at the system's
+/// normal, and no texture block evicted): render targets, depth textures
+/// and the staging blocks high (not the shader-visible descriptor heaps: a
+/// priority on one removed the device in the tests on an RTX 4060); texture
+/// blocks normal, low when no texture in them was used for 10 s
+/// (`crate::pool::room`); empty texture blocks evicted while the card is
+/// over its budget, and made resident again before a piece of one is used.
+/// What the system must move out of the card when it is full is then what
+/// was not used, not what every frame draws into.
+pub(crate) fn priorities_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RESIDENCY_PRIORITY").is_none_or(|v| v != "0"))
+}
+
+/// A residency priority ([`prioritize`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Priority {
+    Low,
+    Normal,
+    High,
+}
+
+/// Sets `object`'s (a heap or a resource of the host device) residency
+/// priority, with [`priorities_on`].
+#[cfg(windows)]
+pub(crate) fn prioritize(object: &impl windows::core::Interface, priority: Priority) {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::core::Interface;
+    if !priorities_on() {
+        return;
+    }
+    let Some(host) = crate::host::host() else { return };
+    let (Ok(device), Ok(pageable)) = (host.device.cast::<ID3D12Device1>(), object.cast::<ID3D12Pageable>()) else {
+        return;
+    };
+    let value = match priority {
+        Priority::Low => D3D12_RESIDENCY_PRIORITY_LOW,
+        Priority::Normal => D3D12_RESIDENCY_PRIORITY_NORMAL,
+        Priority::High => D3D12_RESIDENCY_PRIORITY_HIGH,
+    };
+    // SAFETY: one live object of the device and its priority.
+    let set = unsafe { device.SetResidencyPriority(1, &Some(pageable), &value) };
+    PRIORITIES[priority as usize].fetch_add(1, Relaxed);
+    if let Err(e) = set {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::warn!(error = %e, "a residency priority was refused"));
+    }
+}
+
+/// Residency priorities set since the start: low, normal, high.
+pub(crate) static PRIORITIES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
 /// The system's notification that the budget changed: asked without
 /// waiting, at most every tenth of a second (`crate::resource::room_lately`),
 /// and when it was signalled the budget is read again at once.
