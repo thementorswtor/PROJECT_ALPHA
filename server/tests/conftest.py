@@ -124,11 +124,11 @@ def catalog_file(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def make_app(tmp_path: Path, catalog_file: Path):
-    def make(peer: tuple[str, int] = ("testclient", 50000), **cfg_over):
-        cfg = Config(**{"db_path": str(tmp_path / "db.sqlite3"), "catalog_path": str(catalog_file), **cfg_over})
+    def make(peer: tuple[str, int] = ("testclient", 50000), base_url: str = "http://testserver", **cfg_over):
+        cfg = Config(**{"db_path": str(tmp_path / "db.sqlite3"), "sessions_db_path": str(tmp_path / "sessions.sqlite3"), "catalog_path": str(catalog_file), **cfg_over})
         fake = FakeClient()
         app = create_app(cfg, fake)
-        return TestClient(app, client=peer), fake, app
+        return TestClient(app, client=peer, base_url=base_url), fake, app
 
     return make
 

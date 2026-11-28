@@ -229,7 +229,7 @@ def test_real_sdk_sends_the_expected_wire_request(tmp_path, catalog_file):
         )
 
     client = anthropic.AsyncAnthropic(api_key="test-key", max_retries=0, http_client=anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler)))
-    app = create_app(Config(db_path=str(tmp_path / "w.db"), catalog_path=str(catalog_file)), client)
+    app = create_app(Config(db_path=str(tmp_path / "w.db"), sessions_db_path=str(tmp_path / "ws.db"), catalog_path=str(catalog_file)), client)
     r = TestClient(app).post("/v1/recommend", content=json.dumps(request_body()), headers={"Content-Type": "application/json", **HEADERS})
     assert r.status_code == 200, r.text
     assert seen["url"].endswith("/v1/messages?beta=true") or seen["url"].endswith("/v1/messages")

@@ -118,20 +118,26 @@ class Store:
 
     # -- rate limits ---------------------------------------------------------------------------
 
-    def take(self, install_id: str, ip: str, now: float | None = None) -> str | None:
+    def take(self, install_id: str, ip: str, now: float | None = None, scope: str = "", per_install: int | None = None, per_ip: int | None = None) -> str | None:
         """Counts one request for the install and the IP, unless either is at its daily limit.
-        Returns None when allowed, or "install" / "ip" (which limit was hit)."""
+        Returns None when allowed, or "install" / "ip" (which limit was hit). `scope` keeps
+        separate counters per endpoint ("" = /v1/recommend, "sessions" = /v1/sessions)."""
         day = utc_day(now)
+        p_install = self.limits.per_install if per_install is None else per_install
+        p_ip = self.limits.per_ip if per_ip is None else per_ip
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
             try:
-                keys = (("install", self._hash(day, "install", install_id), self.limits.per_install), ("ip", self._hash(day, "ip", ip_key(ip)), self.limits.per_ip))
-                for kind, key, limit in keys:
+                keys = (
+                    (scope + "install", "install", self._hash(day, "install", install_id), p_install),
+                    (scope + "ip", "ip", self._hash(day, "ip", ip_key(ip)), p_ip),
+                )
+                for kind, label, key, limit in keys:
                     row = self.db.execute("SELECT count FROM hits WHERE day = ? AND kind = ? AND key = ?", (day, kind, key)).fetchone()
                     if row and row[0] >= limit:
                         self.db.execute("COMMIT")
-                        return kind
-                for kind, key, _ in keys:
+                        return label
+                for kind, _, key, _ in keys:
                     self.db.execute(
                         "INSERT INTO hits (day, kind, key, count) VALUES (?, ?, ?, 1) ON CONFLICT (day, kind, key) DO UPDATE SET count = count + 1",
                         (day, kind, key),
@@ -142,12 +148,12 @@ class Store:
                 self.db.execute("ROLLBACK")
                 raise
 
-    def give_back(self, install_id: str, ip: str, now: float | None = None) -> None:
+    def give_back(self, install_id: str, ip: str, now: float | None = None, scope: str = "") -> None:
         """Returns a counted request (the upstream call failed through no fault of the user)."""
         day = utc_day(now)
         with self.lock:
-            for kind, value in (("install", install_id), ("ip", ip_key(ip))):
-                self.db.execute("UPDATE hits SET count = MAX(count - 1, 0) WHERE day = ? AND kind = ? AND key = ?", (day, kind, self._hash(day, kind, value)))
+            for label, value in (("install", install_id), ("ip", ip_key(ip))):
+                self.db.execute("UPDATE hits SET count = MAX(count - 1, 0) WHERE day = ? AND kind = ? AND key = ?", (day, scope + label, self._hash(day, label, value)))
 
     # -- spend ---------------------------------------------------------------------------------
 
