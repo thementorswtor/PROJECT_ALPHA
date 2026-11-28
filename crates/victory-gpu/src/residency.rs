@@ -170,14 +170,15 @@ fn emergency_for(physical: u64, commit: u64, shared: Option<(u64, u64)>) -> Opti
     }
 }
 
-/// [`emergency`]'s last answer (0: none) and when it is asked again.
+/// [`emergency`]'s and [`pipeline_pressure`]'s last answers (0: none) and
+/// when they are asked again.
 static EMERGENCY_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static PIPELINE_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static NEXT_EMERGENCY_SAMPLE: AtomicU64 = AtomicU64::new(0);
 
-/// Whether memory is short enough for an emergency reclaim, and why
-/// ([`emergency_for`]); sampled at most every 50 ms, as host lists are made
-/// on many threads.
-pub(crate) fn emergency() -> Option<Emergency> {
+/// Samples the PC's memory for [`emergency`] and [`pipeline_pressure`], at
+/// most every 50 ms, as host lists and pipelines are made on many threads.
+fn sample_emergency() {
     let now = crate::host::coarse_ms();
     let next = NEXT_EMERGENCY_SAMPLE.load(Ordering::Relaxed);
     if now >= next
@@ -186,10 +187,65 @@ pub(crate) fn emergency() -> Option<Emergency> {
             .is_ok()
         && let Some(status) = memory_status()
     {
-        let found = emergency_for(status.ullAvailPhys, status.ullAvailPageFile, shared_use());
+        let shared = shared_use();
+        let found = emergency_for(status.ullAvailPhys, status.ullAvailPageFile, shared);
         EMERGENCY_STATE.store(found.map_or(0, |e| e as u8), Ordering::Relaxed);
+        let pipelines = pipeline_pressure_for(status.ullAvailPhys, shared, critical_commit());
+        PIPELINE_STATE.store(pipelines.map_or(0, |p| p as u8), Ordering::Relaxed);
     }
+}
+
+/// Whether memory is short enough for an emergency reclaim, and why
+/// ([`emergency_for`]).
+pub(crate) fn emergency() -> Option<Emergency> {
+    sample_emergency();
     Emergency::from_code(EMERGENCY_STATE.load(Ordering::Relaxed))
+}
+
+/// Why host pipelines are made one at a time (`crate::pipeline::make`'s RAM
+/// gate): the driver's compiles take memory of their own, and on a 16 GB PC
+/// (RTX 4060, 2026-11-28) the NVIDIA driver faulted inside pipeline creation
+/// with 275 MB of physical memory free.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PipelinePressure {
+    SharedGpu = 1,
+    PhysicalRam = 2,
+    Commit = 3,
+}
+
+/// Shared GPU use (percent of its budget) and free physical memory under
+/// which [`pipeline_pressure`] says so.
+const PIPELINE_SHARED_PERCENT: u64 = 92;
+const PIPELINE_PHYSICAL: u64 = 768 * MIB;
+
+/// [`pipeline_pressure`]'s decision: `shared` is the card's share's (budget,
+/// use), `critical` [`critical_commit`].
+fn pipeline_pressure_for(physical: u64, shared: Option<(u64, u64)>, critical: bool) -> Option<PipelinePressure> {
+    if shared.is_some_and(|(budget, used)| {
+        budget > 0 && u128::from(used) * 100 >= u128::from(budget) * u128::from(PIPELINE_SHARED_PERCENT)
+    }) {
+        Some(PipelinePressure::SharedGpu)
+    } else if physical < PIPELINE_PHYSICAL {
+        Some(PipelinePressure::PhysicalRam)
+    } else if critical {
+        Some(PipelinePressure::Commit)
+    } else {
+        None
+    }
+}
+
+/// Whether memory is short enough that host pipelines are made one at a
+/// time, and why: the card's share of the PC's memory at 92 % of its
+/// budget, free physical memory under 768 MiB, or commit critical
+/// ([`critical_commit`]).
+pub(crate) fn pipeline_pressure() -> Option<&'static str> {
+    sample_emergency();
+    match PIPELINE_STATE.load(Ordering::Relaxed) {
+        1 => Some("shared GPU memory at 92 % of its budget"),
+        2 => Some("free physical memory under 768 MiB"),
+        3 => Some("free commit under 1.5 GiB or an allocation just failed"),
+        _ => None,
+    }
 }
 
 /// Whether an emergency reclaim may run at `now` (milliseconds), the last
@@ -308,6 +364,21 @@ mod tests {
             assert_eq!(Emergency::from_code(e as u8), Some(e));
         }
         assert_eq!(Emergency::from_code(0), None);
+    }
+
+    #[test]
+    fn pipelines_go_one_at_a_time_from_92_percent_shared_or_768_mib_free() {
+        let plenty = 8 * GIB;
+        assert_eq!(pipeline_pressure_for(plenty, None, false), None);
+        assert_eq!(pipeline_pressure_for(plenty, Some((100, 91)), false), None);
+        assert_eq!(pipeline_pressure_for(plenty, Some((100, 92)), false), Some(PipelinePressure::SharedGpu));
+        assert_eq!(pipeline_pressure_for(plenty, Some((0, 5 * GIB)), false), None);
+        assert_eq!(pipeline_pressure_for(767 * MIB, None, false), Some(PipelinePressure::PhysicalRam));
+        assert_eq!(pipeline_pressure_for(768 * MIB, None, false), None);
+        // The crash: 275 MB free.
+        assert_eq!(pipeline_pressure_for(275 * MIB, Some((100, 50)), false), Some(PipelinePressure::PhysicalRam));
+        assert_eq!(pipeline_pressure_for(plenty, None, true), Some(PipelinePressure::Commit));
+        assert_eq!(pipeline_pressure_for(100 * MIB, Some((100, 99)), true), Some(PipelinePressure::SharedGpu));
     }
 
     #[test]

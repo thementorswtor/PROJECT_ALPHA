@@ -1445,6 +1445,15 @@ pub(crate) fn maybe_emergency_reclaim(at: &str) {
     }
 }
 
+/// Memory is short for another reason than [`crate::residency::emergency`]
+/// (`why`; the pipeline RAM gate, `crate::pipeline::make`): what is kept idle
+/// goes as ahead of need ([`emergency_reclaim`], at most once a second).
+pub(crate) fn reclaim_ahead(at: &str, why: &str) {
+    if emergency_reclaim_on() {
+        emergency_reclaim(false, at, why);
+    }
+}
+
 /// After E_OUTOFMEMORY at `at`: everything kept idle goes
 /// ([`emergency_reclaim`], forced), and whether the caller should try again
 /// (false with `VICTORY_EMERGENCY_RECLAIM=0`). After

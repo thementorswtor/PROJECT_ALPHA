@@ -613,6 +613,87 @@ fn workers() -> bool {
     })
 }
 
+/// Whether host pipelines are made one at a time while memory is short
+/// ([`ram_gate`]; on by default, `VICTORY_PIPELINE_RAM_GATE=0`: as many at
+/// once as there are workers, as before).
+fn ram_gate_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_RAM_GATE").is_none_or(|v| v != "0"))
+}
+
+/// Whether a pipeline is being made under [`ram_gate`].
+static RAM_GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// How often a pipeline waiting at [`ram_gate`] looks again.
+const RAM_GATE_LOOK: Duration = Duration::from_millis(50);
+
+/// Since the last log line of [`ram_gate`]: pipelines that waited there.
+static RAM_GATE_WAITED: AtomicU64 = AtomicU64::new(0);
+
+/// The slot of [`ram_gate`], given back when dropped (none while memory is
+/// not short).
+pub(super) struct RamGate(bool);
+
+impl Drop for RamGate {
+    fn drop(&mut self) {
+        if self.0 {
+            let (lock, free) = &RAM_GATE;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = false;
+            free.notify_one();
+        }
+    }
+}
+
+/// Before the host driver is asked to make (or load) a pipeline: while the
+/// PC's memory is short (`crate::residency::pipeline_pressure`: free physical
+/// memory under 768 MiB, the card's share of it at 92 % of its budget, or
+/// commit critical), what the host keeps idle goes first
+/// (`crate::host::reclaim_ahead`), and only one pipeline is made at a time:
+/// the others wait, looking again every 50 ms, until the one being made is
+/// done or memory is no longer short. On a 16 GB PC (RTX 4060, 2026-11-28)
+/// a run ended with the NVIDIA driver faulting inside pipeline creation
+/// (nvwgf2umx.dll reading 0x36, under D3D12Core, from a pipeline worker)
+/// with 275 MB of physical memory free: every worker compiling at once had
+/// taken the rest. Logged at most once every 10 s while it holds pipelines
+/// back. `VICTORY_PIPELINE_RAM_GATE=0`: not, as before.
+pub(super) fn ram_gate() -> RamGate {
+    if !ram_gate_on() {
+        return RamGate(false);
+    }
+    let Some(why) = crate::residency::pipeline_pressure() else {
+        return RamGate(false);
+    };
+    crate::host::reclaim_ahead("making a pipeline", why);
+    let (lock, free) = &RAM_GATE;
+    let mut busy = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut waited = false;
+    while *busy {
+        waited = true;
+        busy = free.wait_timeout(busy, RAM_GATE_LOOK).unwrap_or_else(|e| e.into_inner()).0;
+        if *busy && crate::residency::pipeline_pressure().is_none() {
+            return RamGate(false);
+        }
+    }
+    *busy = true;
+    drop(busy);
+    if waited {
+        RAM_GATE_WAITED.fetch_add(1, Ordering::Relaxed);
+    }
+    static LOGGED: AtomicU64 = AtomicU64::new(0);
+    let now = crate::host::now_ms();
+    let logged = LOGGED.load(Ordering::Relaxed);
+    if (logged == 0 || now.saturating_sub(logged) >= 10_000)
+        && LOGGED.compare_exchange(logged, now.max(1), Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    {
+        tracing::warn!(
+            why,
+            waited = RAM_GATE_WAITED.swap(0, Ordering::Relaxed),
+            "memory short: host pipelines made one at a time (VICTORY_PIPELINE_RAM_GATE=0: not)"
+        );
+    }
+    RamGate(true)
+}
+
 /// The most pipelines waiting at once since the workers last ran out.
 static PEAK: AtomicU64 = AtomicU64::new(0);
 
