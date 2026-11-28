@@ -1040,6 +1040,9 @@ impl App {
             self.page = Page::Wizard;
         }
 
+        heading(ui, w, t!("Relatórios das sessões", "Session reports"));
+        self.sessions_card(ui, w);
+
         heading(ui, w, t!("Atualizações", "Updates"));
         let text = match &self.update {
             _ if self.update_busy => t!("Procurando...", "Searching...").to_string(),
@@ -1068,6 +1071,61 @@ impl App {
         match picked {
             Some(0) => self.check_update(),
             Some(1) => paths::open_url(&page),
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------------ session reports
+
+    /// The consent switch (off by default), what is sent, the preview, "Apagar meus dados".
+    fn sessions_card(&mut self, ui: &mut Ui, w: f32) {
+        let mut on = self.cfg.share_sessions;
+        let mut act = None;
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 12.;
+            if toggle_row(
+                ui,
+                iw,
+                "share-sessions",
+                &mut on,
+                t!("Enviar relatórios das sessões para ajudar a otimizar o Project Alpha", "Send session reports to help optimize Project Alpha"),
+                t!(
+                    "Desligado até você ligar. Depois de cada sessão vai para o servidor do projeto: o hardware (GPU, VRAM, RAM, CPU, Windows), as configurações usadas, o tipo de controle, a duração, o motivo do fim, o FPS, a VRAM usada e um trecho do log (avisos, erros e o final). Sem nome de usuário, nome do PC, pastas ou e-mails: são trocados por marcadores antes de sair.",
+                    "Off until you turn it on. After each session it goes to the project's server: the hardware (GPU, VRAM, RAM, CPU, Windows), the settings used, the controller type, the duration, why it ended, the FPS, the VRAM used and part of the log (warnings, errors and the end). No user name, PC name, folders or e-mails: they are replaced by placeholders before anything leaves."
+                ),
+            ) {
+                act = Some(0);
+            }
+            let label = if self.report_preview.is_some() { t!("Esconder", "Hide") } else { t!("Ver o que será enviado", "See what will be sent") };
+            match Self::button_row(ui, iw, "sess", &[(label, Kind::Secondary, true, Some(Icon::Info)), (t!("Apagar meus dados", "Delete my data"), Kind::Ghost, !self.ai_server().is_empty(), Some(Icon::Close))]) {
+                Some(0) => act = Some(1),
+                Some(1) => act = Some(2),
+                _ => {}
+            }
+            if !self.sessions_note.0.is_empty() {
+                let (t, l) = self.sessions_note.clone();
+                para(ui, iw, &t, 12.5, level_color(l));
+            }
+            if let Some(text) = &self.report_preview {
+                let r = take(ui, iw, 280.);
+                ui.painter().rect_filled(r, RADIUS_MD, INSET);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(12.)), |ui| {
+                    egui::ScrollArea::vertical().id_salt("sess-preview").auto_shrink([false, false]).show(ui, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(text).color(TEXT_MUTED).font(egui::FontId::monospace(11.5))).wrap());
+                    });
+                });
+            }
+        });
+        match act {
+            Some(0) => self.set_share_sessions(on),
+            Some(1) => {
+                if self.report_preview.is_some() {
+                    self.report_preview = None;
+                } else {
+                    self.sessions_preview();
+                }
+            }
+            Some(2) => self.sessions_delete(),
             _ => {}
         }
     }
@@ -1985,11 +2043,11 @@ impl App {
     // ------------------------------------------------------------------ first run
 
     fn wizard_page(&mut self, ui: &mut Ui, area: Rect) {
-        let steps: [&str; 4] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Verificação", "Checks"), t!("Pronto", "Ready")];
-        let step = self.wizard_step.min(3);
+        let steps: [&str; 5] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Verificação", "Checks"), t!("Relatórios", "Reports"), t!("Pronto", "Ready")];
+        let step = self.wizard_step.min(4);
         let p = ui.painter().clone();
         let bar = Rect::from_min_size(pos2(area.min.x, area.min.y + 4.), vec2(area.width(), 40.));
-        let sw = (bar.width() - 30.) / 4.;
+        let sw = (bar.width() - 40.) / 5.;
         for (k, s) in steps.iter().enumerate() {
             let r = Rect::from_min_size(pos2(bar.min.x + (sw + 10.) * k as f32, bar.min.y), vec2(sw, 40.));
             let (tone, fill) = if k < step { (SUCCESS, 0.10) } else if k == step { (ACCENT, 0.20) } else { (TEXT_FAINT, 0.06) };
@@ -2022,6 +2080,10 @@ impl App {
                     me.job_panel(ui, w);
                 }
             }
+            3 => {
+                let w = w.min(1000.);
+                me.sessions_card(ui, w);
+            }
             _ => {
                 let w = w.min(940.);
                 let ok = me.hw.is_some() && crate::checks::worst(&me.checks()) != Level::Bad;
@@ -2044,7 +2106,7 @@ impl App {
         if step > 0 && button(ui, Rect::from_min_size(foot.min, vec2(116., 44.)), "wiz-back", t!("Voltar", "Back"), Kind::Ghost, true, None) {
             self.wizard_step -= 1;
         }
-        if step < 3 && button(ui, Rect::from_min_size(pos2(foot.min.x + 126., foot.min.y), vec2(180., 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
+        if step < 4 && button(ui, Rect::from_min_size(pos2(foot.min.x + 126., foot.min.y), vec2(180., 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
             self.finish_wizard();
         }
         let next = Rect::from_min_size(pos2(foot.max.x - 190., foot.min.y), vec2(190., 44.));
@@ -2061,9 +2123,9 @@ impl App {
                     self.wizard_step = 2;
                 }
             }
-            2 => {
+            2 | 3 => {
                 if button(ui, next, "wiz-next", t!("Próximo", "Next"), Kind::Primary, true, Some(Icon::Chevron)) {
-                    self.wizard_step = 3;
+                    self.wizard_step = step + 1;
                 }
             }
             _ => {

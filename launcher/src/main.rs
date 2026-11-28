@@ -31,6 +31,7 @@ mod report;
 mod rules;
 mod saves;
 mod search;
+mod sessions;
 mod switches;
 mod theme;
 mod ui;
@@ -49,6 +50,8 @@ const HELP: &str = "Project Alpha launcher
   ProjectAlpha.exe --version
   ProjectAlpha.exe --ai-dry-run [--lang en]
                               mostra o que Configurar com IA enviaria (nada é enviado)
+  ProjectAlpha.exe --session-dry-run
+                              mostra o relatório da última sessão como seria enviado (nada é enviado)
   ProjectAlpha.exe --gen-switches <repo> [saida.json]
                               gera o catálogo de variáveis VICTORY_* da página Avançado
   ProjectAlpha.exe --screenshot <arquivo.png> [--page <nome>] [--size <L>x<A>]
@@ -186,6 +189,23 @@ fn main() {
         let lang = app::arg_value(&std::env::args().collect::<Vec<_>>(), "--lang").unwrap_or_else(|| "pt-BR".into());
         let body = ai::request_body(&cfg.install_id, app::VERSION, &lang, &hw, &cfg, &runs);
         print(&serde_json::to_string_pretty(&body).unwrap_or_default());
+        return;
+    }
+    if has("--session-dry-run") {
+        // the report of the last run as a session report would send it (scrubbed); nothing goes out
+        let (mut cfg, _) = app::initial_config();
+        if cfg.install_id.is_empty() {
+            cfg.install_id = "00000000-0000-4000-8000-000000000000".into();
+        }
+        let repo = paths::find_repo(&cfg.repo_dir);
+        let hw = hw::detect(repo.as_deref(), &cfg.game_dir, &cfg.streamline_dir);
+        let Some(run) = history::load(&paths::history_path()).into_iter().next() else {
+            print("Nenhuma sessão no histórico.");
+            return;
+        };
+        let log = if run.log.is_empty() { String::new() } else { std::fs::read_to_string(paths::logs_dir().join(format!("{}.err.log", run.log))).unwrap_or_default() };
+        let s = sessions::Scrub::from_env(&cfg.game_dir);
+        print(&serde_json::to_string_pretty(&sessions::report(&cfg.install_id, &hw, &cfg, &run, &log, &s)).unwrap_or_default());
         return;
     }
     if has("--detect") {

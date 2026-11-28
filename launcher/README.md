@@ -113,6 +113,21 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lan
   answer is checked (switches not in the catalog and values outside the schema dropped; settings
   the hard rules forbid for this PC marked and unticked) and shown as current -> proposed with the
   reason. Refusal, rate limit, the server's daily budget, no network: a message, and the rules stay.
+- **Session reports** (`src/sessions.rs`, opt-in): off by default (no pre-ticked consent); a step
+  of the first-run wizard and a switch in Configurações turn them on, with a plain list of what is
+  sent, "Ver o que será enviado" (the last run's report, exactly as it would go) and "Apagar meus
+  dados" (`DELETE <server>/v1/sessions/mine`). After a run the launcher started or followed, a
+  report goes gzip-compressed to `POST <server>/v1/sessions` (the AI page's server) off the UI
+  thread: hardware, settings, controller type (from the log), duration, exit reason and code, FPS,
+  VRAM peak/budget from the budget lines, the device-removed code, the runtime's version line, the
+  launcher version, and the log filtered to WARN/ERROR, budget and generic-pad lines plus the last
+  300 lines (at most 4000 lines of 500 characters). Everything is scrubbed first: the game folder ->
+  `<GAME>`, the user folders and any `X:\Users\<name>` -> `<USER>`, the computer and user names ->
+  `<PC>`/`<USER>`, any other drive or `\\server` path -> `<PATH>`, e-mails -> `<EMAIL>`, backslashes
+  left -> `/`. A report that cannot go waits in `%LOCALAPPDATA%\victory\outbox\` (20 files / 20 MB,
+  oldest dropped) and is retried at the next start; turning the switch off deletes the outbox and
+  nothing is ever sent while it is off. `ProjectAlpha.exe --session-dry-run` prints the last run's
+  report.
 - **Languages** (`src/i18n.rs`): Brazilian Portuguese and English. Every user-facing text is a
   pair at the place it is used (`t!("Salvar", "Save")`, `tf!(...)` for formatted ones: both halves
   go through `format!`, so the compiler checks that their placeholders agree); a test fails on

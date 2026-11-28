@@ -93,6 +93,7 @@ pub enum Msg {
     AiPreview(serde_json::Value),
     Ai(Result<crate::ai::Answer, crate::ai::Failure>),
     AiKeyTest(Result<String, crate::ai::Failure>),
+    SessionsDeleted(Result<(), String>),
 }
 
 /// The Controle page's mapping wizard: the pad, the step, the pad at rest when the step began,
@@ -249,6 +250,9 @@ pub struct App {
     pub pad_wizard: Option<PadWizard>,
     pub toast: Option<(String, Instant, bool)>,
     pub pad_note: (String, Level),
+    /// Session reports: the last run's report as it would be sent (built on request), a note.
+    pub report_preview: Option<String>,
+    pub sessions_note: (String, Level),
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
 }
@@ -361,6 +365,8 @@ impl App {
             pad_wizard: None,
             toast: None,
             pad_note: (String::new(), Level::Ok),
+            report_preview: None,
+            sessions_note: (String::new(), Level::Ok),
             checks_cache: std::cell::RefCell::new(None),
         };
         if fresh {
@@ -404,6 +410,15 @@ impl App {
             let _ = config::save(&paths::config_path(), &app.cfg);
         }
         app.keys_reload();
+        // reports kept from earlier runs go now (only when the player agreed)
+        if app.cfg.share_sessions && app.shot.is_none() {
+            let server = app.ai_server();
+            if !server.is_empty() {
+                std::thread::spawn(move || {
+                    crate::sessions::flush(&server, &crate::sessions::outbox_dir());
+                });
+            }
+        }
         app
     }
 
@@ -660,6 +675,62 @@ impl App {
         self.ai_result = None;
         self.ai_preview = None;
         self.set_status(tf!("{n} mudança(s) da IA aplicada(s).", "{n} AI change(s) applied."), Level::Ok);
+    }
+
+    // ------------------------------------------------------------------ session reports
+
+    /// The report of a run, scrubbed (needs the detection; reads the run's log).
+    fn session_report(&self, run: &Run) -> Option<serde_json::Value> {
+        let hw = self.hw.as_ref()?;
+        let log = if run.log.is_empty() { String::new() } else { std::fs::read_to_string(paths::logs_dir().join(format!("{}.err.log", run.log))).unwrap_or_default() };
+        let s = crate::sessions::Scrub::from_env(&self.cfg.game_dir);
+        Some(crate::sessions::report(&self.cfg.install_id, hw, &self.cfg, run, &log, &s))
+    }
+
+    /// "Ver o que será enviado": the last run's report.
+    pub fn sessions_preview(&mut self) {
+        self.report_preview = Some(match self.history.first().cloned().and_then(|r| self.session_report(&r)) {
+            Some(v) => serde_json::to_string_pretty(&v).unwrap_or_default(),
+            None => t!("Nenhuma sessão ainda (ou o hardware ainda está sendo lido).", "No session yet (or the hardware is still being read).").into(),
+        });
+    }
+
+    /// After a run this launcher started or followed: sent off the UI thread when allowed, kept
+    /// in the outbox when it cannot go.
+    fn send_session(&self, run: &Run) {
+        if !self.cfg.share_sessions || self.shot.is_some() {
+            return;
+        }
+        let Some(report) = self.session_report(run) else { return };
+        let server = self.ai_server();
+        std::thread::spawn(move || {
+            let gz = crate::sessions::gzip(report.to_string().as_bytes());
+            let dir = crate::sessions::outbox_dir();
+            if server.is_empty() || crate::sessions::send(&server, &gz).is_err() {
+                let _ = crate::sessions::keep(&dir, &gz);
+            } else {
+                crate::sessions::flush(&server, &dir);
+            }
+        });
+    }
+
+    /// The consent switch: off also deletes what waits in the outbox.
+    pub fn set_share_sessions(&mut self, on: bool) {
+        self.cfg.share_sessions = on;
+        if !on {
+            crate::sessions::clear_outbox(&crate::sessions::outbox_dir());
+        }
+        self.save();
+    }
+
+    /// "Apagar meus dados": asks the server to delete this install's reports.
+    pub fn sessions_delete(&mut self) {
+        let (server, id, tx) = (self.ai_server(), self.cfg.install_id.clone(), self.tx.clone());
+        crate::sessions::clear_outbox(&crate::sessions::outbox_dir());
+        self.sessions_note = (t!("Pedindo ao servidor para apagar...", "Asking the server to delete...").into(), Level::Warn);
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::SessionsDeleted(crate::sessions::delete_mine(&server, &id)));
+        });
     }
 
     // ------------------------------------------------------------------ controllers
@@ -1343,6 +1414,9 @@ impl App {
         let secs = run.started.elapsed().as_secs();
         self.live_fps = None;
         let entry = Run { started: run.started_display.clone(), started_unix: run.started_unix, seconds: secs, reason: reason.clone(), fps: None, setup: run.setup.clone(), log: run.base.clone() };
+        if run.started_here {
+            self.send_session(&entry);
+        }
         history::push(&mut self.history, entry);
         history::save(&paths::history_path(), &self.history);
         if !run.err_log.as_os_str().is_empty() {
@@ -1558,6 +1632,12 @@ impl App {
                     Err(e) => self.set_status(tf!("Falha ao importar: {e}", "Import failed: {e}"), Level::Bad),
                 },
                 Msg::PresetSave(None) | Msg::PresetOpen(None) => {}
+                Msg::SessionsDeleted(r) => {
+                    self.sessions_note = match r {
+                        Ok(()) => (t!("O servidor apagou os relatórios deste PC.", "The server deleted this PC's reports.").into(), Level::Ok),
+                        Err(e) => (tf!("Não foi possível apagar: {e}", "Could not delete: {e}"), Level::Bad),
+                    }
+                }
                 Msg::AiPreview(v) => {
                     self.ai_preview_busy = false;
                     self.ai_preview = Some(v);

@@ -135,6 +135,9 @@ pub struct Config {
     /// The generic pads' stick dead zone (VICTORY_PAD_DEADZONE, 0..0.5).
     #[serde(default = "deadzone")]
     pub pad_deadzone: f32,
+    /// Session reports to the project's server: off unless the player turns them on (consent).
+    #[serde(default)]
+    pub share_sessions: bool,
     /// "pt-BR" or "en" (empty: from Windows' display language at the first start).
     #[serde(default)]
     pub lang: String,
@@ -190,6 +193,7 @@ impl Default for Config {
             pad_layout: s_ps(),
             pad_deadzone: deadzone(),
             lang: String::new(),
+            share_sessions: false,
         }
     }
 }

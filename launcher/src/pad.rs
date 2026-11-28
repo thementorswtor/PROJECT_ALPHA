@@ -110,15 +110,26 @@ pub fn known_name(vendor: u16, product: u16) -> Option<&'static str> {
     })
 }
 
-/// The name shown: the table above, else the HID product string, else "Controle genérico VVVV:PPPP".
-pub fn friendly_name(vendor: u16, product: u16, hid_product: Option<String>) -> String {
-    if let Some(n) = known_name(vendor, product) {
-        return n.to_string();
+/// The name shown, in the order Windows' own Game Controllers panel (joy.cpl) would agree with:
+/// the registry's OEMName, else the HID product string, else the table above, else "Controle
+/// genérico VVVV:PPPP". One function, so the runtime can name pads the same way.
+pub fn friendly_name(vendor: u16, product: u16, oem_name: Option<String>, hid_product: Option<String>) -> String {
+    let clean = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(n) = clean(oem_name) {
+        return n;
     }
-    match hid_product.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        Some(s) => s,
+    if let Some(n) = clean(hid_product) {
+        return n;
+    }
+    match known_name(vendor, product) {
+        Some(n) => n.to_string(),
         None => tf!("Controle genérico {:04X}:{:04X}", "Generic controller {:04X}:{:04X}", vendor, product),
     }
+}
+
+/// The registry key joy.cpl reads a pad's name from (`OEMName`), HKCU first, then HKLM.
+pub fn oem_key(vendor: u16, product: u16) -> String {
+    format!(r"System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_{vendor:04X}&PID_{product:04X}")
 }
 
 /// SDL's GUID for a USB pad (bus 3, version 0), as SDL_GameControllerDB lists DirectInput pads.
@@ -630,7 +641,9 @@ mod host {
             }
             let Some((caps, _driver_name)) = caps(joy) else { continue };
             if let Some(kind) = classify(caps.vendor, caps.product, &xi) {
-                let name = friendly_name(caps.vendor, caps.product, hid_product(&paths, caps.vendor, caps.product));
+                let key = oem_key(caps.vendor, caps.product);
+                let oem = crate::win::reg_text_user(&key, "OEMName").or_else(|| crate::win::reg_text(&key, "OEMName"));
+                let name = friendly_name(caps.vendor, caps.product, oem, hid_product(&paths, caps.vendor, caps.product));
                 pads.push(Pad { kind, name, vendor: caps.vendor, product: caps.product, from: Source::WinMM(joy), caps });
             }
         }
@@ -705,9 +718,11 @@ mod tests {
         assert_eq!(classify(0x054C, 0x0CE6, &xi), Some(Kind::PlayStation));
         assert_eq!(classify(0x0079, 0x0006, &xi), Some(Kind::Generic));
         assert_eq!(sdl_guid(0x0079, 0x0006), "03000000790000000600000000000000");
-        assert_eq!(friendly_name(0x054C, 0x0CE6, Some("Wireless Controller".into())), "DualSense");
-        assert_eq!(friendly_name(0x1234, 0x5678, Some(" USB Gamepad ".into())), "USB Gamepad");
-        assert_eq!(friendly_name(0x1234, 0x5678, None), "Controle genérico 1234:5678");
+        assert_eq!(friendly_name(0x054C, 0x0CE6, Some("DualSense Wireless Controller".into()), Some("Wireless Controller".into())), "DualSense Wireless Controller");
+        assert_eq!(friendly_name(0x054C, 0x0CE6, None, Some("Wireless Controller".into())), "Wireless Controller");
+        assert_eq!(friendly_name(0x054C, 0x0CE6, Some(" ".into()), None), "DualSense");
+        assert_eq!(friendly_name(0x1234, 0x5678, None, None), "Controle genérico 1234:5678");
+        assert_eq!(oem_key(0x054c, 0x0ce6), r"System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_054C&PID_0CE6");
     }
 
     #[test]

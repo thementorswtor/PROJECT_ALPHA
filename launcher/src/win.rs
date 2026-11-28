@@ -54,19 +54,29 @@ impl RegValue {
 }
 
 pub fn reg_value(subkey: &str, name: &str) -> Option<RegValue> {
+    reg_value_in(HKEY_LOCAL_MACHINE, subkey, name)
+}
+
+/// A text value under HKEY_CURRENT_USER.
+pub fn reg_text_user(subkey: &str, name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
+    reg_value_in(HKEY_CURRENT_USER, subkey, name).and_then(|v| v.as_text()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn reg_value_in(root: HKEY, subkey: &str, name: &str) -> Option<RegValue> {
     let sk = wide(subkey);
     let nm = wide(name);
     let mut ty = 0u32;
     let mut size = 0u32;
     // SAFETY: NUL-terminated wide strings; a null data pointer asks for the size.
-    let rc = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, sk.as_ptr(), nm.as_ptr(), 0x0000_ffff | 0x1000_0000, &mut ty, std::ptr::null_mut(), &mut size) };
+    let rc = unsafe { RegGetValueW(root, sk.as_ptr(), nm.as_ptr(), 0x0000_ffff | 0x1000_0000, &mut ty, std::ptr::null_mut(), &mut size) };
     if rc != 0 || size == 0 {
         return None;
     }
     let mut buf = vec![0u8; size as usize + 8];
     let mut size2 = buf.len() as u32;
     // SAFETY: `buf` holds `size2` bytes.
-    let rc = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, sk.as_ptr(), nm.as_ptr(), 0x0000_ffff | 0x1000_0000, &mut ty, buf.as_mut_ptr() as *mut c_void, &mut size2) };
+    let rc = unsafe { RegGetValueW(root, sk.as_ptr(), nm.as_ptr(), 0x0000_ffff | 0x1000_0000, &mut ty, buf.as_mut_ptr() as *mut c_void, &mut size2) };
     if rc != 0 {
         return None;
     }
