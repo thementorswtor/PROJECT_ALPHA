@@ -94,8 +94,8 @@ flowchart LR
 |---|---|---|
 | 📦 **PE** | `crates/victory-pe` | Reads the console executable (PE format) and its import tables. |
 | 🚚 **Loader** | `crates/victory-loader` | Maps the game into memory, binds every imported function to the right implementation, creates threads and TLS, and handles the few instructions the console has and the PC does not. |
-| 🧩 **HLE** | `crates/victory-hle` | *High-Level Emulation*: re-implements the console's system APIs (`XMem` memory, files, saves, `GameInput`, audio, network) on top of Windows. |
-| 🎨 **GPU** | `crates/victory-gpu` | Translates the console's graphics API (Direct3D 12.X) to PC Direct3D 12: resources, descriptors, command lists, submission, textures, upscaling and Project Alpha's memory guard. |
+| 🧩 **HLE** | `crates/victory-hle` | *High-Level Emulation*: re-implements the console's and the GDK's system APIs (`XGameRuntime`, `XMem` memory, files, saves, `GameInput`, audio, network) on top of Windows. |
+| 🎨 **GPU** | `crates/victory-gpu` | Translates the console's graphics API (Direct3D 12.X, `d3d12_xs.dll`) to PC Direct3D 12: resources, descriptors, command lists, submission, textures, upscaling and Project Alpha's memory guard. |
 | 🔤 **Shaders** | `crates/victory-shader` | Converts shaders already compiled for the console GPU (RDNA ISA, *wave64*) into DXIL for the PC GPU (*wave32* on NVIDIA). |
 | 🗃️ **Pipelines** | `crates/victory-pipeline` | Cache of translated shaders and the pipeline library, so nothing is rebuilt every start. |
 | 🎞️ **Formats** | `crates/victory-formats` | Console textures (tiling, compression) and XMA audio. |
