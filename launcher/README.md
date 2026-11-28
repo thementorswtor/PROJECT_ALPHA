@@ -1,0 +1,78 @@
+# Project Alpha launcher
+
+Native Rust launcher (eframe/egui) for the Project Alpha fork, based on VIctory-NVIDIA. It does
+what `launcher-sp` (the PowerShell launcher, kept as it is) does, in one program with a window:
+reads the PC, picks the settings with the same rules, checks what would stop the game, starts
+`victory.exe` with the same environment, and says why a run ended. Adapted from ScarlettPort's
+launcher (see [CREDITS.md](CREDITS.md)). UI in Brazilian Portuguese.
+
+## Build and run
+
+```
+cd launcher
+cargo build --release          # -> launcher\target\release\ProjectAlpha.exe
+cargo test
+```
+
+A standalone crate (its own `[workspace]` and `Cargo.lock`), not a member of the repository's
+workspace. It finds the repository from its own place (it is built in `<repo>\launcher\target\release`),
+from `VICTORY_REPO`, or from the folder picked in Settings.
+
+```
+ProjectAlpha.exe            the window
+ProjectAlpha.exe --detect   the hardware detection, the recommendation and the start it would make (JSON)
+ProjectAlpha.exe --play     starts the game with the saved settings, without the window
+```
+
+`--play` is what the F1 menu's SAVE AND RESTART runs (`VICTORY_MENU_PLAY` = this program,
+`VICTORY_MENU_ARGS` = `--play`; with PRELOAD SHADERS it passes `VICTORY_PRELOAD=1` on).
+
+## What it does
+
+- **Start** (`src/launch.rs`, `src/env.rs`): `<repo>\target\<release|diag>\victory.exe run
+  "<game>\game_scarlett_master.exe" --execute --console <series-s|series-x>`, detached, with the
+  environment launcher-sp builds, in the same order: VILauncher's switches for
+  `trustno1-coder/victory-nvidia` (`%APPDATA%\VILauncher\settings.json`, else the embedded list),
+  DLSS / frame generation (`VICTORY_STREAMLINE_DIR`), the F1 menu's saved switches
+  (`victory-settings.txt`), ray tracing / mip drop / residency, `VICTORY_MENU_*`, `VICTORY_GAME_DIR`,
+  `VICTORY_CACHE_DIR` / `VICTORY_DATA_DIR` (VILauncher's VIctory-NVIDIA folders when present, else
+  `%LOCALAPPDATA%\victory\cache|data`). When the F1 menu saved after the launcher, its console /
+  DLSS / frame generation / ray tracing / mip drop / residency stand in. Logs:
+  `%LOCALAPPDATA%\victory\logs\play-<stamp>.{log,err.log,switches.txt}`.
+- **Your PC** (`src/hw.rs`, `src/rules.rs`): GPU and VRAM (the driver's registry
+  `HardwareInformation.qwMemorySize`, nvidia-smi as a second opinion), RTX generation, driver, RAM,
+  page file, CPU and AVX2, Windows, HAGS (`HwSchMode`), Resizable BAR (nvidia-smi's BAR1), heavy
+  apps. Automatic settings with a reason each, the rules of `launcher-sp\common.ps1`: Series S at
+  VRAM <= 10 GB or RAM <= 24 GB; DLSS performance / balanced / quality by VRAM, off without an RTX
+  or Streamline; frame generation only on RTX 40/50 + HAGS + RAM >= 32 + VRAM >= 12; ray tracing
+  allowed at VRAM >= 16 + RAM >= 32 (off by default); mip drop 2 at <= 6 GB, 1 at <= 8 GB VRAM with
+  <= 16 GB RAM, else adaptive; residency eviction off. Every choice can be changed; "Restaurar
+  recomendado" puts them back. A first-run wizard walks through the game folder, the PC and the checks.
+- **Checks before Play** (`src/checks.rs`): game folder; victory.exe built (offers
+  `cargo build --release -p victory --locked`); `D3D12\D3D12Core.dll` beside victory.exe (copied
+  from VILauncher's Agility folder or another build when there is one, else fetched with
+  `victory get-d3d12` / `scripts\get-d3d12.ps1` after asking); NVIDIA's Streamline files (fetched
+  with `scripts\get-nvidia-sdks.ps1`, what Get-NVIDIA-DLSS.cmd runs, after asking); HAGS for frame
+  generation; free RAM < 6 GB; heavy apps, each closed only after asking; page file < 16 GB;
+  another victory.exe already running. Risky choices (Series X, frame generation, ray tracing
+  against the recommendation) ask before starting, as launcher-sp does.
+- **Shaders and pipelines** (`src/jobs.rs`): the commands `victory.exe --help` lists (`preload`,
+  `shaders`, `warm`), run with the start's environment; the page is hidden when there are none.
+- **After a run** (`src/exitreason.rs`, `src/history.rs`): the reason from the err.log tail
+  (window closed, title suspended, out of RAM, GPU hung 0x887A0006, GPU command error
+  0x887A0001/5, crash with its module), the average fps of the log's `N fps` lines, and a history
+  of the last 30 runs. A run the F1 menu restarted is followed.
+- **Saves** (`src/saves.rs`): zips of each title's `saves` and `storage` in the data folder
+  (`%LOCALAPPDATA%\victory\save-backups`); a restore backs up what is there first and writes only
+  those folders.
+- **Updates** (`src/update.rs`): the newest release and the commits on GitHub
+  (github.com/thementorswtor/PROJECT_ALPHA) that the local repository lacks; only a notice and
+  "Abrir página", nothing is downloaded. Can be turned off.
+- **Exportar logs** (`src/report.rs`): a zip of the last run's logs and switches, the hardware,
+  the recommendation, the settings and the history, with the folders and the user name replaced.
+
+Settings: `%LOCALAPPDATA%\victory\project-alpha.json` (launcher-sp's `launcher-sp.json` is imported
+once when there is none). Art: `assets\` (the icon is made from `resource_150.png` at build time).
+
+Left out from ScarlettPort's launcher: Discord Rich Presence, the bundled runtime and
+`scarlett.exe`, its presets (`SCARLETT_*`), its shader build steps, self-updating.
