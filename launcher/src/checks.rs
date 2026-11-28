@@ -64,81 +64,81 @@ pub fn run(i: &Inputs) -> Vec<Check> {
     let hw = i.hw;
     let game = i.choices.game_dir.trim();
     if crate::paths::valid_game(std::path::Path::new(game)) {
-        v.push(check(Ok, "Pasta do jogo", game, Fix::None, ""));
+        v.push(check(Ok, t!("Pasta do jogo", "Game folder"), game, Fix::None, ""));
     } else if game.is_empty() {
-        v.push(check(Bad, "Pasta do jogo", format!("Escolha a pasta que tem {}.", crate::paths::GAME_EXE), Fix::PickGame, "Escolher pasta"));
+        v.push(check(Bad, t!("Pasta do jogo", "Game folder"), tf!("Escolha a pasta que tem {}.", "Choose the folder that has {}.", crate::paths::GAME_EXE), Fix::PickGame, t!("Escolher pasta", "Choose folder")));
     } else {
-        v.push(check(Bad, "Pasta do jogo", format!("{game} não tem {}.", crate::paths::GAME_EXE), Fix::PickGame, "Escolher pasta"));
+        v.push(check(Bad, t!("Pasta do jogo", "Game folder"), tf!("{game} não tem {}.", "{game} has no {}.", crate::paths::GAME_EXE), Fix::PickGame, t!("Escolher pasta", "Choose folder")));
     }
 
     if !i.repo_found {
-        v.push(check(Bad, "Repositório", "A pasta do repositório (com Cargo.toml e apps\\victory) não foi encontrada.", Fix::PickRepo, "Escolher pasta"));
+        v.push(check(Bad, t!("Repositório", "Repository"), t!("A pasta do repositório (com Cargo.toml e apps\\victory) não foi encontrada.", "The repository folder (with Cargo.toml and apps\\victory) was not found."), Fix::PickRepo, t!("Escolher pasta", "Choose folder")));
     } else if i.exe_present {
         v.push(check(Ok, "victory.exe", i.exe_path.clone(), Fix::None, ""));
     } else if i.cargo {
-        v.push(check(Bad, "victory.exe", format!("Não compilado: {}. A compilação leva alguns minutos e usa bastante RAM.", i.exe_path), Fix::Build, "Compilar"));
+        v.push(check(Bad, "victory.exe", tf!("Não compilado: {}. A compilação leva alguns minutos e usa bastante RAM.", "Not built: {}. Building takes a few minutes and uses a lot of RAM.", i.exe_path), Fix::Build, t!("Compilar", "Build")));
     } else {
-        v.push(check(Bad, "victory.exe", format!("Não compilado: {}. Instale o Rust (rustup.rs) e rode cargo build --release -p victory --locked no repositório.", i.exe_path), Fix::None, ""));
+        v.push(check(Bad, "victory.exe", tf!("Não compilado: {}. Instale o Rust (rustup.rs) e rode cargo build --release -p victory --locked no repositório.", "Not built: {}. Install Rust (rustup.rs) and run cargo build --release -p victory --locked in the repository.", i.exe_path), Fix::None, ""));
     }
 
     if i.exe_present {
         let win10 = hw.windows.build_number > 0 && hw.windows.build_number < 22000;
         if i.d3d12_present {
-            v.push(check(Ok, "Direct3D 12 (Agility)", "D3D12\\D3D12Core.dll ao lado do victory.exe.", Fix::None, ""));
+            v.push(check(Ok, "Direct3D 12 (Agility)", t!("D3D12\\D3D12Core.dll ao lado do victory.exe.", "D3D12\\D3D12Core.dll beside victory.exe."), Fix::None, ""));
         } else {
             let level = if win10 { Bad } else { Warn };
             let why = if win10 {
-                "Falta D3D12\\D3D12Core.dll ao lado do victory.exe: no Windows 10 o Direct3D 12 do sistema recusa os shaders traduzidos e o jogo fecha no início."
+                t!("Falta D3D12\\D3D12Core.dll ao lado do victory.exe: no Windows 10 o Direct3D 12 do sistema recusa os shaders traduzidos e o jogo fecha no início.", "D3D12\\D3D12Core.dll is missing beside victory.exe: on Windows 10 the system's Direct3D 12 refuses the translated shaders and the game closes at start.")
             } else {
-                "Falta D3D12\\D3D12Core.dll ao lado do victory.exe. O Windows 11 costuma dar conta, mas o runtime novo da Microsoft evita recusas de shaders."
+                t!("Falta D3D12\\D3D12Core.dll ao lado do victory.exe. O Windows 11 costuma dar conta, mas o runtime novo da Microsoft evita recusas de shaders.", "D3D12\\D3D12Core.dll is missing beside victory.exe. Windows 11 usually copes, but Microsoft's newer runtime avoids shader refusals.")
             };
             match i.d3d12_sources.first() {
-                Some(src) => v.push(check(level, "Direct3D 12 (Agility)", format!("{why} Há uma cópia em {}.", src.display()), Fix::CopyD3d12(src.clone()), "Copiar")),
-                None if i.d3d12_fetch => v.push(check(level, "Direct3D 12 (Agility)", format!("{why} Pode ser baixado da Microsoft (nuget.org, ~22 MB)."), Fix::FetchD3d12, "Baixar")),
-                None => v.push(check(level, "Direct3D 12 (Agility)", format!("{why} Rode scripts\\get-d3d12.ps1 do repositório."), Fix::None, "")),
+                Some(src) => v.push(check(level, "Direct3D 12 (Agility)", tf!("{why} Há uma cópia em {}.", "{why} There is a copy in {}.", src.display()), Fix::CopyD3d12(src.clone()), t!("Copiar", "Copy"))),
+                None if i.d3d12_fetch => v.push(check(level, "Direct3D 12 (Agility)", tf!("{why} Pode ser baixado da Microsoft (nuget.org, ~22 MB).", "{why} It can be downloaded from Microsoft (nuget.org, ~22 MB)."), Fix::FetchD3d12, t!("Baixar", "Download"))),
+                None => v.push(check(level, "Direct3D 12 (Agility)", tf!("{why} Rode scripts\\get-d3d12.ps1 do repositório.", "{why} Run the repository's scripts\\get-d3d12.ps1."), Fix::None, "")),
             }
         }
     }
 
     let wants_dlss = i.choices.dlss != "off";
     if i.streamline_present {
-        v.push(check(Ok, "DLSS (Streamline)", "Arquivos da NVIDIA encontrados.", Fix::None, ""));
+        v.push(check(Ok, "DLSS (Streamline)", t!("Arquivos da NVIDIA encontrados.", "NVIDIA's files found."), Fix::None, ""));
     } else {
         let level = if wants_dlss { Bad } else { Warn };
-        let detail = if wants_dlss { "DLSS está ligado, mas sl.interposer.dll não foi encontrado. Baixe os arquivos da NVIDIA (~70 MB) ou desligue o DLSS." } else { "Sem os arquivos da NVIDIA o DLSS e a geração de quadros ficam indisponíveis (o jogo roda com o upscaler dele)." };
+        let detail = if wants_dlss { t!("DLSS está ligado, mas sl.interposer.dll não foi encontrado. Baixe os arquivos da NVIDIA (~70 MB) ou desligue o DLSS.", "DLSS is on, but sl.interposer.dll was not found. Download NVIDIA's files (~70 MB) or turn DLSS off.") } else { t!("Sem os arquivos da NVIDIA o DLSS e a geração de quadros ficam indisponíveis (o jogo roda com o upscaler dele).", "Without NVIDIA's files DLSS and frame generation are unavailable (the game runs with its own upscaler).") };
         if i.dlss_script {
-            v.push(check(level, "DLSS (Streamline)", detail, Fix::FetchDlss, "Baixar"));
+            v.push(check(level, "DLSS (Streamline)", detail, Fix::FetchDlss, t!("Baixar", "Download")));
         } else {
             v.push(check(level, "DLSS (Streamline)", detail, Fix::None, ""));
         }
     }
 
     if i.choices.framegen != "0" && !hw.hags {
-        v.push(check(Warn, "HAGS", "Geração de quadros ligada, mas o agendamento de GPU acelerado por hardware está desligado (Configurações > Sistema > Tela > Gráficos). Precisa reiniciar o PC depois.", Fix::OpenGraphicsSettings, "Abrir"));
+        v.push(check(Warn, "HAGS", t!("Geração de quadros ligada, mas o agendamento de GPU acelerado por hardware está desligado (Configurações > Sistema > Tela > Gráficos). Precisa reiniciar o PC depois.", "Frame generation is on, but hardware-accelerated GPU scheduling is off (Settings > System > Display > Graphics). The PC needs a restart afterwards."), Fix::OpenGraphicsSettings, t!("Abrir", "Open")));
     }
 
     if hw.cpu.avx2 == Some(false) {
-        v.push(check(Bad, "CPU", "O processador não tem AVX2, que o build exige.", Fix::None, ""));
+        v.push(check(Bad, "CPU", t!("O processador não tem AVX2, que o build exige.", "The processor has no AVX2, which the build requires."), Fix::None, ""));
     }
 
     if hw.ram.free_gb < 6. {
-        v.push(check(Warn, "RAM livre", format!("Só {:.1} GB livres agora (< 6 GB): o jogo pode fechar por falta de memória. Feche apps pesados.", hw.ram.free_gb), Fix::None, ""));
+        v.push(check(Warn, t!("RAM livre", "Free RAM"), tf!("Só {:.1} GB livres agora (< 6 GB): o jogo pode fechar por falta de memória. Feche apps pesados.", "Only {:.1} GB free now (< 6 GB): the game may close for lack of memory. Close heavy apps.", hw.ram.free_gb), Fix::None, ""));
     } else {
-        v.push(check(Ok, "RAM livre", format!("{:.1} GB livres de {:.1} GB.", hw.ram.free_gb, hw.ram.total_gb), Fix::None, ""));
+        v.push(check(Ok, t!("RAM livre", "Free RAM"), tf!("{:.1} GB livres de {:.1} GB.", "{:.1} GB free of {:.1} GB.", hw.ram.free_gb, hw.ram.total_gb), Fix::None, ""));
     }
 
     let heavy: Vec<String> = hw.heavy_apps.iter().filter(|a| a.ram_mb >= 100).map(|a| format!("{} ~{} MB", a.name, a.ram_mb)).collect();
     if !heavy.is_empty() {
-        v.push(check(Warn, "Apps pesados abertos", heavy.join(", "), Fix::CloseApps, "Fechar..."));
+        v.push(check(Warn, t!("Apps pesados abertos", "Heavy apps open"), heavy.join(", "), Fix::CloseApps, t!("Fechar...", "Close...")));
     }
 
     if hw.pagefile.total_gb < 16. {
-        v.push(check(Warn, "Arquivo de paginação", format!("{:.1} GB (< 16 GB): aumente para evitar falta de memória (Sistema > Avançado > Desempenho > Memória virtual).", hw.pagefile.total_gb), Fix::OpenPagefileSettings, "Abrir"));
+        v.push(check(Warn, t!("Arquivo de paginação", "Page file"), tf!("{:.1} GB (< 16 GB): aumente para evitar falta de memória (Sistema > Avançado > Desempenho > Memória virtual).", "{:.1} GB (< 16 GB): raise it to avoid running out of memory (System > Advanced > Performance > Virtual memory).", hw.pagefile.total_gb), Fix::OpenPagefileSettings, t!("Abrir", "Open")));
     }
 
     if !hw.victory_running.is_empty() {
         let pids: Vec<String> = hw.victory_running.iter().map(u32::to_string).collect();
-        v.push(check(Warn, "Jogo já aberto", format!("victory.exe já está rodando (pid {}). Iniciar outro pode esgotar a memória.", pids.join(", ")), Fix::None, ""));
+        v.push(check(Warn, t!("Jogo já aberto", "Game already open"), tf!("victory.exe já está rodando (pid {}). Iniciar outro pode esgotar a memória.", "victory.exe is already running (pid {}). Starting another can run out of memory.", pids.join(", ")), Fix::None, ""));
     }
     v
 }

@@ -334,7 +334,7 @@ impl Failure {
 /// A Messages API response body (HTTP 200): stop_reason first; on end_turn the first text block
 /// is the JSON answer (thinking and fallback blocks are skipped).
 pub fn parse_messages(body: &str) -> Result<(Proposal, Usage, String), Failure> {
-    let v: Value = serde_json::from_str(body).map_err(|e| Failure::Other(format!("resposta ilegível: {e}")))?;
+    let v: Value = serde_json::from_str(body).map_err(|e| Failure::Other(tf!("resposta ilegível: {e}", "unreadable answer: {e}")))?;
     let usage = Usage {
         input: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
         output: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
@@ -346,13 +346,13 @@ pub fn parse_messages(body: &str) -> Result<(Proposal, Usage, String), Failure> 
         Some("refusal") => return Err(Failure::Refused),
         Some("max_tokens") => return Err(Failure::TooLong),
         Some("end_turn") => {}
-        other => return Err(Failure::Other(format!("stop_reason inesperado: {}", other.unwrap_or("?")))),
+        other => return Err(Failure::Other(tf!("stop_reason inesperado: {}", "unexpected stop_reason: {}", other.unwrap_or("?")))),
     }
     let text = v["content"]
         .as_array()
         .and_then(|blocks| blocks.iter().find(|b| b["type"] == "text").and_then(|b| b["text"].as_str()))
-        .ok_or_else(|| Failure::Other("a resposta não tem texto".into()))?;
-    let p: Proposal = serde_json::from_str(text).map_err(|e| Failure::Other(format!("JSON da resposta fora do formato: {e}")))?;
+        .ok_or_else(|| Failure::Other(t!("a resposta não tem texto", "the answer has no text").into()))?;
+    let p: Proposal = serde_json::from_str(text).map_err(|e| Failure::Other(tf!("JSON da resposta fora do formato: {e}", "the answer's JSON is not in the expected shape: {e}")))?;
     Ok((p, usage, model))
 }
 
@@ -370,9 +370,9 @@ pub fn failure(status: u16, retry_after: Option<&str>, body: &str, server: bool)
             (503, "budget") => Failure::NoBudget,
             (503, _) => Failure::RateLimited(secs),
             (422, "refused") => Failure::Refused,
-            (422, _) => Failure::Other(format!("O servidor recusou os dados (422 {msg}).")),
-            (403, _) => Failure::Other("O servidor não aceitou este launcher (403); atualize o launcher.".into()),
-            (413, _) => Failure::Other("Dados grandes demais para o servidor (413).".into()),
+            (422, _) => Failure::Other(tf!("O servidor recusou os dados (422 {msg}).", "The server refused the data (422 {msg}).")),
+            (403, _) => Failure::Other(t!("O servidor não aceitou este launcher (403); atualize o launcher.", "The server did not accept this launcher (403); update the launcher.").into()),
+            (413, _) => Failure::Other(t!("Dados grandes demais para o servidor (413).", "Data too large for the server (413).").into()),
             (500..=599, m) => Failure::Unavailable(format!("HTTP {status} {m}")),
             _ => Failure::Other(format!("HTTP {status}: {msg}")),
         };
@@ -423,7 +423,7 @@ pub fn ask_server(url: &str, version: &str, body: &Value) -> Result<Answer, Fail
         let r = agent().post(&endpoint).set("X-Project-Alpha", version).set("content-type", "application/json").send_string(&body.to_string());
         match read(r) {
             Ok(text) => {
-                let p: Proposal = serde_json::from_str(&text).map_err(|e| Failure::Other(format!("resposta do servidor fora do formato: {e}")))?;
+                let p: Proposal = serde_json::from_str(&text).map_err(|e| Failure::Other(tf!("resposta do servidor fora do formato: {e}", "the server's answer is not in the expected shape: {e}")))?;
                 let model = p.model.clone().unwrap_or_default();
                 return Ok(Answer { proposal: p, usage: None, model });
             }
@@ -579,7 +579,7 @@ pub fn validate(p: &Proposal, cfg: &Config, rec: Option<&Recommendation>) -> (Ve
     let yes = |b: bool| if b { "1".to_string() } else { "0".to_string() };
     push("console", cfg.console.clone(), s.console.clone(), ["series-s", "series-x"].contains(&s.console.as_str()), risky.contains(&"Series X"));
     push("dlss", cfg.dlss.clone(), s.dlss.clone(), crate::rules::DLSS_MODES.contains(&s.dlss.as_str()), false);
-    push("framegen", cfg.framegen.clone(), fg, fg_ok, risky.contains(&"geração de quadros"));
+    push("framegen", cfg.framegen.clone(), fg, fg_ok, risky.contains(&"framegen"));
     push("ray_tracing", yes(cfg.ray_tracing), yes(s.ray_tracing), true, risky.contains(&"ray tracing"));
     push("mip_drop", cfg.mip_drop.clone(), mip.clone(), ["auto", "0", "1", "2", "3"].contains(&mip.as_str()), false);
     let res_ok = s.residency == "on" || s.residency == "off";
@@ -587,7 +587,7 @@ pub fn validate(p: &Proposal, cfg: &Config, rec: Option<&Recommendation>) -> (Ve
     push("keyboard_mouse", yes(cfg.mnk), yes(s.keyboard_mouse), true, false);
     for sw in &p.switches {
         let Some(known) = crate::switches::find(&sw.name) else {
-            dropped.push(format!("{} (fora do catálogo)", sw.name));
+            dropped.push(tf!("{} (fora do catálogo)", "{} (not in the catalog)", sw.name));
             continue;
         };
         let v = sw.value.trim();
@@ -597,7 +597,7 @@ pub fn validate(p: &Proposal, cfg: &Config, rec: Option<&Recommendation>) -> (Ve
             _ => !v.contains(['\r', '\n']),
         };
         if !ok {
-            dropped.push(format!("{} = {v} (valor inválido)", sw.name));
+            dropped.push(tf!("{} = {v} (valor inválido)", "{} = {v} (invalid value)", sw.name));
             continue;
         }
         let current = cfg.overrides.get(&sw.name).cloned().unwrap_or_default();

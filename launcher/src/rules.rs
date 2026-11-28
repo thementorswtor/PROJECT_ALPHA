@@ -49,40 +49,40 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
     let mut why = Reasons::default();
 
     let console = if v <= 10 || r <= 24 {
-        why.console = format!("VRAM {v} GB / RAM {r} GB: o Series X esgotou a memória nos testes com 8 GB + 16 GB (GPU travou); Series S rodou 23 min estável.");
+        why.console = tf!("VRAM {v} GB / RAM {r} GB: o Series X esgotou a memória nos testes com 8 GB + 16 GB (GPU travou); Series S rodou 23 min estável.", "VRAM {v} GB / RAM {r} GB: Series X ran out of memory in the tests with 8 GB + 16 GB (the GPU hung); Series S ran 23 min stable.");
         "series-s"
     } else {
-        why.console = format!("VRAM {v} GB e RAM {r} GB: folga suficiente para o Series X (imagem maior).");
+        why.console = tf!("VRAM {v} GB e RAM {r} GB: folga suficiente para o Series X (imagem maior).", "VRAM {v} GB and RAM {r} GB: enough headroom for Series X (a bigger picture).");
         "series-x"
     };
 
     let dlss = if !rtx {
         why.dlss = if is_nv {
-            "DLSS precisa de uma NVIDIA RTX: desligado (use o upscaler do próprio jogo).".into()
+            t!("DLSS precisa de uma NVIDIA RTX: desligado (use o upscaler do próprio jogo).", "DLSS needs an NVIDIA RTX: off (use the game's own upscaler).").into()
         } else {
-            format!("GPU {} não tem DLSS: desligado (use o upscaler do próprio jogo).", hw.gpu.vendor)
+            tf!("GPU {} não tem DLSS: desligado (use o upscaler do próprio jogo).", "A {} GPU has no DLSS: off (use the game's own upscaler).", hw.gpu.vendor)
         };
         "off"
     } else if !hw.paths.streamline_present {
-        why.dlss = "Pasta do Streamline (sl.interposer.dll) não encontrada: DLSS desligado até configurá-la.".into();
+        why.dlss = t!("Pasta do Streamline (sl.interposer.dll) não encontrada: DLSS desligado até configurá-la.", "Streamline folder (sl.interposer.dll) not found: DLSS off until it is set.").into();
         "off"
     } else if v <= 8 {
-        why.dlss = format!("RTX com {v} GB: Desempenho renderiza menos pixels e economiza VRAM (configuração dos 23 min estáveis).");
+        why.dlss = tf!("RTX com {v} GB: Desempenho renderiza menos pixels e economiza VRAM (configuração dos 23 min estáveis).", "RTX with {v} GB: Performance renders fewer pixels and saves VRAM (the setup of the 23 stable minutes).");
         "performance"
     } else if v <= 12 {
-        why.dlss = format!("RTX com {v} GB: Equilibrado é um meio-termo entre nitidez e memória.");
+        why.dlss = tf!("RTX com {v} GB: Equilibrado é um meio-termo entre nitidez e memória.", "RTX with {v} GB: Balanced is a middle ground between sharpness and memory.");
         "balanced"
     } else {
-        why.dlss = format!("RTX com {v} GB: memória de sobra para Qualidade.");
+        why.dlss = tf!("RTX com {v} GB: memória de sobra para Qualidade.", "RTX with {v} GB: plenty of memory for Quality.");
         "quality"
     };
 
     let mut fg_miss = Vec::new();
     if !(is_nv && gen >= 40) {
-        fg_miss.push("precisa RTX 40/50".to_string());
+        fg_miss.push(t!("precisa RTX 40/50", "needs RTX 40/50").to_string());
     }
     if !hw.hags {
-        fg_miss.push("HAGS desligado".into());
+        fg_miss.push(t!("HAGS desligado", "HAGS off").into());
     }
     if r < 32 {
         fg_miss.push(format!("RAM {r} GB (< 32)"));
@@ -91,14 +91,14 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
         fg_miss.push(format!("VRAM {v} GB (< 12)"));
     }
     if dlss == "off" {
-        fg_miss.push("DLSS desligado".into());
+        fg_miss.push(t!("DLSS desligado", "DLSS off").into());
     }
     let framegen = if !fg_miss.is_empty() {
-        why.framegen = format!("Desligada: {}. Nos testes com 8 GB/16 GB ela esgotou a memória.", fg_miss.join(", "));
+        why.framegen = tf!("Desligada: {}. Nos testes com 8 GB/16 GB ela esgotou a memória.", "Off: {}. In the tests with 8 GB/16 GB it ran out of memory.", fg_miss.join(", "));
         "0"
     } else {
         why.framegen = if gen >= 50 && v >= 16 {
-            format!("RTX 50 com {v} GB: 2x recomendado; 3x/4x permitidos (custam mais memória).")
+            tf!("RTX 50 com {v} GB: 2x recomendado; 3x/4x permitidos (custam mais memória).", "RTX 50 with {v} GB: 2x recommended; 3x/4x allowed (they cost more memory).")
         } else {
             "RTX 40/50 + HAGS + RAM ≥ 32 GB + VRAM ≥ 12 GB: 2x.".into()
         };
@@ -107,68 +107,68 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
 
     let rt_allowed = v >= 16 && r >= 32;
     why.ray_tracing = if rt_allowed {
-        "Memória suficiente para testar, mas o ray tracing ainda é lento/quebrado no build: desligado por padrão.".into()
+        t!("Memória suficiente para testar, mas o ray tracing ainda é lento/quebrado no build: desligado por padrão.", "Enough memory to try, but ray tracing is still slow/broken in the build: off by default.").into()
     } else {
-        format!("Precisa VRAM ≥ 16 GB e RAM ≥ 32 GB (aqui {v} GB / {r} GB); nos testes esgotou a memória.")
+        tf!("Precisa VRAM ≥ 16 GB e RAM ≥ 32 GB (aqui {v} GB / {r} GB); nos testes esgotou a memória.", "Needs VRAM ≥ 16 GB and RAM ≥ 32 GB (here {v} GB / {r} GB); in the tests it ran out of memory.")
     };
 
     let mip_drop = if v <= 6 {
-        why.mip_drop = format!("VRAM {v} GB: texturas grandes começam 2 níveis abaixo para caber.");
+        why.mip_drop = tf!("VRAM {v} GB: texturas grandes começam 2 níveis abaixo para caber.", "VRAM {v} GB: big textures start 2 levels down to fit.");
         "2"
     } else if v <= 8 && r <= 16 {
-        why.mip_drop = format!("VRAM {v} GB + RAM {r} GB: 1 nível fixo a menos nas texturas grandes ajuda placas de 8 GB.");
+        why.mip_drop = tf!("VRAM {v} GB + RAM {r} GB: 1 nível fixo a menos nas texturas grandes ajuda placas de 8 GB.", "VRAM {v} GB + RAM {r} GB: 1 fixed level less on big textures helps 8 GB cards.");
         "1"
     } else {
-        why.mip_drop = format!("VRAM {v} GB / RAM {r} GB: adaptativo (o build escolhe 0/1/2 pelo orçamento da placa).");
+        why.mip_drop = tf!("VRAM {v} GB / RAM {r} GB: adaptativo (o build escolhe 0/1/2 pelo orçamento da placa).", "VRAM {v} GB / RAM {r} GB: adaptive (the build picks 0/1/2 from the card's budget).");
         "auto"
     };
 
-    why.residency_off = "Experimental: VICTORY_RESIDENCY_PRIORITY=0 (despejo por prioridade em investigação).".into();
+    why.residency_off = t!("Experimental: VICTORY_RESIDENCY_PRIORITY=0 (despejo por prioridade em investigação).", "Experimental: VICTORY_RESIDENCY_PRIORITY=0 (eviction by priority is being investigated).").into();
 
     let build = if hw.paths.exe_release_present {
-        why.build = "Build normal (mais rápido).".into();
+        why.build = t!("Build normal (mais rápido).", "Normal build (faster).").into();
         "release"
     } else if hw.paths.exe_diag_present {
-        why.build = "Só o build diag foi encontrado (mais lento).".into();
+        why.build = t!("Só o build diag foi encontrado (mais lento).", "Only the diag build was found (slower).").into();
         "diag"
     } else {
-        why.build = "Nenhum victory.exe encontrado: compile com cargo build --release.".into();
+        why.build = t!("Nenhum victory.exe encontrado: compile com cargo build --release.", "No victory.exe found: build it with cargo build --release.").into();
         "release"
     };
-    why.bar = "Janelas BAR / reserva de render targets: padrão do build (já se adapta a ≤ 20 GiB de RAM / Series S).".into();
+    why.bar = t!("Janelas BAR / reserva de render targets: padrão do build (já se adapta a ≤ 20 GiB de RAM / Series S).", "BAR windows / render target reserve: the build's default (it already adapts to ≤ 20 GiB of RAM / Series S).").into();
 
     let mut warn = Vec::new();
     if r <= 16 {
         let apps: Vec<String> = hw.heavy_apps.iter().filter(|a| a.ram_mb >= 50).map(|a| format!("{} ~{} MB", a.name, a.ram_mb)).collect();
-        let list = if apps.is_empty() { "nenhum aberto agora".to_string() } else { apps.join(", ") };
-        warn.push(format!("RAM de {r} GB: feche Chrome/Discord/etc. antes de jogar ({list})."));
+        let list = if apps.is_empty() { t!("nenhum aberto agora", "none open now").to_string() } else { apps.join(", ") };
+        warn.push(tf!("RAM de {r} GB: feche Chrome/Discord/etc. antes de jogar ({list}).", "{r} GB of RAM: close Chrome/Discord/etc. before playing ({list})."));
     }
     if !hw.hags {
-        warn.push("HAGS (agendamento de GPU acelerado por hardware) desligado: geração de quadros indisponível.".into());
+        warn.push(t!("HAGS (agendamento de GPU acelerado por hardware) desligado: geração de quadros indisponível.", "HAGS (hardware-accelerated GPU scheduling) off: frame generation unavailable.").into());
     }
     if hw.ram.free_gb < 6. {
-        warn.push(format!("Só {} GB de RAM livre agora (< 6 GB): risco de falta de memória.", hw.ram.free_gb));
+        warn.push(tf!("Só {} GB de RAM livre agora (< 6 GB): risco de falta de memória.", "Only {} GB of RAM free now (< 6 GB): risk of running out of memory.", hw.ram.free_gb));
     }
     if hw.pagefile.total_gb < 16. {
-        warn.push(format!("Arquivo de paginação com {} GB (< 16 GB): aumente para evitar falta de memória.", hw.pagefile.total_gb));
+        warn.push(tf!("Arquivo de paginação com {} GB (< 16 GB): aumente para evitar falta de memória.", "Page file of {} GB (< 16 GB): raise it to avoid running out of memory.", hw.pagefile.total_gb));
     }
     if hw.cpu.avx2 == Some(false) {
-        warn.push("CPU sem AVX2 detectado: o build precisa de AVX2.".into());
+        warn.push(t!("CPU sem AVX2 detectado: o build precisa de AVX2.", "CPU without AVX2 detected: the build needs AVX2.").into());
     }
     if !hw.paths.streamline_present {
-        warn.push(format!("Streamline não encontrado em {}: DLSS indisponível.", hw.paths.streamline_configured));
+        warn.push(tf!("Streamline não encontrado em {}: DLSS indisponível.", "Streamline not found in {}: DLSS unavailable.", hw.paths.streamline_configured));
     } else if !hw.paths.streamline_found.eq_ignore_ascii_case(&hw.paths.streamline_configured) {
-        warn.push(format!("Streamline não está em {}; usando {}.", hw.paths.streamline_configured, hw.paths.streamline_found));
+        warn.push(tf!("Streamline não está em {}; usando {}.", "Streamline is not in {}; using {}.", hw.paths.streamline_configured, hw.paths.streamline_found));
     }
     if !hw.paths.exe_release_present && !hw.paths.exe_diag_present {
-        warn.push("victory.exe não encontrado em target\\release nem target\\diag.".into());
+        warn.push(t!("victory.exe não encontrado em target\\release nem target\\diag.", "victory.exe not found in target\\release or target\\diag.").into());
     }
     if !hw.paths.game_valid {
-        warn.push(format!("Pasta do jogo inválida: {} não tem {}.", hw.paths.game_dir, crate::paths::GAME_EXE));
+        warn.push(tf!("Pasta do jogo inválida: {} não tem {}.", "Invalid game folder: {} has no {}.", hw.paths.game_dir, crate::paths::GAME_EXE));
     }
     if !hw.victory_running.is_empty() {
         let pids: Vec<String> = hw.victory_running.iter().map(u32::to_string).collect();
-        warn.push(format!("victory.exe já está rodando (pid {}).", pids.join(", ")));
+        warn.push(tf!("victory.exe já está rodando (pid {}).", "victory.exe is already running (pid {}).", pids.join(", ")));
     }
 
     Recommendation {
@@ -188,14 +188,14 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
 }
 
 /// What the user turned on against the recommendation, in the words of the warning before Play
-/// (Series X, frame generation, ray tracing).
+/// (Series X, "framegen", ray tracing; the screens name them).
 pub fn risky(rec: &Settings, console: &str, framegen: &str, ray_tracing: bool) -> Vec<&'static str> {
     let mut v = Vec::new();
     if console == "series-x" && rec.console == "series-s" {
         v.push("Series X");
     }
     if framegen != "0" && rec.framegen == "0" {
-        v.push("geração de quadros");
+        v.push("framegen");
     }
     if ray_tracing && !rec.ray_tracing_allowed {
         v.push("ray tracing");
@@ -318,6 +318,6 @@ mod tests {
     fn risky_overrides() {
         let rec = recommend(&pc(8, 16, "NVIDIA", 40, true, true)).settings;
         assert!(risky(&rec, "series-s", "0", false).is_empty());
-        assert_eq!(risky(&rec, "series-x", "2", true), ["Series X", "geração de quadros", "ray tracing"]);
+        assert_eq!(risky(&rec, "series-x", "2", true), ["Series X", "framegen", "ray tracing"]);
     }
 }

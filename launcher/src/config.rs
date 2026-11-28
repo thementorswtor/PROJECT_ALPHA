@@ -16,8 +16,28 @@ pub const MIP_DROP: [(&str, &str); 5] = [("auto", "Adaptativo"), ("0", "0 (compl
 #[allow(dead_code)]
 pub const BUILDS: [(&str, &str); 2] = [("release", "release (normal)"), ("diag", "diag (diagnóstico)")];
 
-pub fn label(list: &[(&str, &str)], key: &str) -> String {
-    list.iter().find(|(k, _)| *k == key).map(|(_, l)| l.to_string()).unwrap_or_else(|| key.to_string())
+pub fn label(list: &[(&str, &'static str)], key: &str) -> String {
+    list.iter().find(|(k, _)| *k == key).map(|(_, l)| tr_label(l).to_string()).unwrap_or_else(|| key.to_string())
+}
+
+/// A choice's label above in the current language.
+pub fn tr_label(l: &'static str) -> &'static str {
+    match l {
+        "Series S (mais leve)" => t!("Series S (mais leve)", "Series S (lighter)"),
+        "Series X (imagem maior)" => t!("Series X (imagem maior)", "Series X (bigger picture)"),
+        "Desligado" => t!("Desligado", "Off"),
+        "Qualidade" => t!("Qualidade", "Quality"),
+        "Equilibrado" => t!("Equilibrado", "Balanced"),
+        "Desempenho" => t!("Desempenho", "Performance"),
+        "Desligada" => t!("Desligada", "Off"),
+        "Adaptativo" => t!("Adaptativo", "Adaptive"),
+        "0 (completas)" => t!("0 (completas)", "0 (full)"),
+        "1 nível" => t!("1 nível", "1 level"),
+        "2 níveis" => t!("2 níveis", "2 levels"),
+        "3 níveis" => t!("3 níveis", "3 levels"),
+        "diag (diagnóstico)" => t!("diag (diagnóstico)", "diag (diagnostics)"),
+        other => other,
+    }
 }
 
 fn yes() -> bool {
@@ -115,6 +135,9 @@ pub struct Config {
     /// The generic pads' stick dead zone (VICTORY_PAD_DEADZONE, 0..0.5).
     #[serde(default = "deadzone")]
     pub pad_deadzone: f32,
+    /// "pt-BR" or "en" (empty: from Windows' display language at the first start).
+    #[serde(default)]
+    pub lang: String,
 }
 
 fn s_ps() -> String {
@@ -166,6 +189,7 @@ impl Default for Config {
             pad_generic: true,
             pad_layout: s_ps(),
             pad_deadzone: deadzone(),
+            lang: String::new(),
         }
     }
 }

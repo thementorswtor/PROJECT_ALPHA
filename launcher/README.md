@@ -4,7 +4,7 @@ Native Rust launcher (eframe/egui) for the Project Alpha fork, based on VIctory-
 program with a window it reads the PC, picks the settings with rules tested on an RTX 4060 8 GB
 with 16 GB of RAM, checks what would stop the game, starts
 `victory.exe` with the same environment, and says why a run ended. Adapted from ScarlettPort's
-launcher (see [CREDITS.md](CREDITS.md)). UI in Brazilian Portuguese.
+launcher (see [CREDITS.md](CREDITS.md)). UI in Brazilian Portuguese and English.
 
 ## Build and run
 
@@ -22,9 +22,9 @@ from `VICTORY_REPO`, or from the folder picked in Settings.
 ProjectAlpha.exe            the window
 ProjectAlpha.exe --detect   the hardware detection, the recommendation and the start it would make (JSON)
 ProjectAlpha.exe --play     starts the game with the saved settings, without the window
-ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
+ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lang en|pt-BR]
                             renders one page (home, pc, checks, prep, saves, logs, settings,
-                            keys, about, wizard), saves it as a PNG and exits; it does not follow
+                            keys, pad, advanced, ai, about, wizard), saves it as a PNG and exits; it does not follow
                             a running game nor write the history
 ```
 
@@ -113,6 +113,14 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
   answer is checked (switches not in the catalog and values outside the schema dropped; settings
   the hard rules forbid for this PC marked and unticked) and shown as current -> proposed with the
   reason. Refusal, rate limit, the server's daily budget, no network: a message, and the rules stay.
+- **Languages** (`src/i18n.rs`): Brazilian Portuguese and English. Every user-facing text is a
+  pair at the place it is used (`t!("Salvar", "Save")`, `tf!(...)` for formatted ones: both halves
+  go through `format!`, so the compiler checks that their placeholders agree); a test fails on
+  Portuguese text left outside a pair. The language comes from Windows' display language at the
+  first start (Portuguese -> Português, anything else -> English), can be switched live in
+  Configurações ("Idioma / Language"), is saved in project-alpha.json and `--lang en|pt-BR`
+  overrides it. Technical tokens (VICTORY_* names, paths, pad names, error codes) stay as they are;
+  the history keeps a run's detail text in the language it ended in.
 - **Saves** (`src/saves.rs`): zips of each title's `saves` and `storage` in the data folder
   (`%LOCALAPPDATA%\victory\save-backups`); a restore backs up what is there first and writes only
   those folders.

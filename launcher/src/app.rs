@@ -396,6 +396,13 @@ impl App {
         }
         app.ai_server_edit = app.cfg.server_url.clone();
         app.ai_show_preview = args.iter().any(|a| a == "--ai-preview");
+        // the language: --lang, else the saved one, else Windows' (saved on the first start)
+        let lang = opt("--lang").and_then(|l| crate::i18n::Lang::from_code(&l)).or_else(|| crate::i18n::Lang::from_code(&app.cfg.lang)).unwrap_or_else(crate::i18n::Lang::from_windows);
+        crate::i18n::set(lang);
+        if app.cfg.lang.is_empty() && app.shot.is_none() {
+            app.cfg.lang = lang.code().into();
+            let _ = config::save(&paths::config_path(), &app.cfg);
+        }
         app.keys_reload();
         app
     }
@@ -520,7 +527,7 @@ impl App {
     pub fn export_preset(&mut self) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_title("Exportar variáveis (preset)").add_filter("Texto", &["txt"]).set_file_name("project-alpha-variaveis.txt");
+            let d = rfd::FileDialog::new().set_title(t!("Exportar variáveis (preset)", "Export variables (preset)")).add_filter(t!("Texto", "Text"), &["txt"]).set_file_name("project-alpha-variaveis.txt");
             let _ = tx.send(Msg::PresetSave(d.save_file()));
         });
     }
@@ -528,7 +535,7 @@ impl App {
     pub fn import_preset(&mut self) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_title("Importar variáveis (preset)").add_filter("Texto", &["txt"]);
+            let d = rfd::FileDialog::new().set_title(t!("Importar variáveis (preset)", "Import variables (preset)")).add_filter(t!("Texto", "Text"), &["txt"]);
             let _ = tx.send(Msg::PresetOpen(d.pick_file()));
         });
     }
@@ -576,16 +583,16 @@ impl App {
         });
     }
 
-    /// The UI language is Portuguese (English comes with the i18n work).
+    /// The UI language is Portuguese.
     pub fn portuguese(&self) -> bool {
-        true
+        !crate::i18n::en()
     }
 
     /// Asks for a recommendation with the preview's data (built first when missing).
     pub fn ai_ask(&mut self) {
         let Some(body) = self.ai_preview.clone() else {
             self.ai_build_preview();
-            self.ai_note = ("Montando os dados; clique de novo em instantes.".into(), Level::Warn);
+            self.ai_note = (t!("Montando os dados; clique de novo em instantes.", "Gathering the data; click again in a moment.").into(), Level::Warn);
             return;
         };
         if self.ai_busy {
@@ -619,16 +626,16 @@ impl App {
                 self.cfg.api_key = s;
                 self.ai_key_edit.clear();
                 self.save();
-                self.ai_note = ("Chave salva, criptografada para este usuário do Windows (DPAPI).".into(), Level::Ok);
+                self.ai_note = (t!("Chave salva, criptografada para este usuário do Windows (DPAPI).", "Key saved, encrypted for this Windows user (DPAPI).").into(), Level::Ok);
             }
-            _ => self.ai_note = ("Não foi possível guardar a chave.".into(), Level::Bad),
+            _ => self.ai_note = (t!("Não foi possível guardar a chave.", "The key could not be stored.").into(), Level::Bad),
         }
     }
 
     pub fn ai_test_key(&mut self) {
         let Some(key) = self.ai_key() else { return };
         let (model, tx) = (self.cfg.ai_model.clone(), self.tx.clone());
-        self.ai_note = ("Testando a chave...".into(), Level::Warn);
+        self.ai_note = (t!("Testando a chave...", "Testing the key...").into(), Level::Warn);
         std::thread::spawn(move || {
             let _ = tx.send(Msg::AiKeyTest(crate::ai::test_key(&key, &model)));
         });
@@ -652,7 +659,7 @@ impl App {
         self.refresh_paths();
         self.ai_result = None;
         self.ai_preview = None;
-        self.set_status(format!("{n} mudança(s) da IA aplicada(s)."), Level::Ok);
+        self.set_status(tf!("{n} mudança(s) da IA aplicada(s).", "{n} AI change(s) applied."), Level::Ok);
     }
 
     // ------------------------------------------------------------------ controllers
@@ -672,7 +679,7 @@ impl App {
                 self.pads_seen.push(key);
                 let mapped = self.pad_maps.iter().any(|m| (m.vendor, m.product) == key);
                 if !first && !mapped {
-                    self.toast = Some((format!("Controle genérico conectado: {}", p.name), Instant::now(), true));
+                    self.toast = Some((tf!("Controle genérico conectado: {}", "Generic controller connected: {}", p.name), Instant::now(), true));
                 }
             }
         }
@@ -721,14 +728,14 @@ impl App {
             None => w.rest = Some(now),
             Some(rest) if w.settle => {
                 // the pad back where it rested (buttons let go, hat centred, the axis home)
-                let target = crate::pad::STEPS[w.step].0;
+                let target = crate::pad::STEPS[w.step];
                 if quiet(&rest, &now) && crate::pad::detect(target, &rest, &now, &w.pad.caps).is_none() {
                     w.settle = false;
                     w.rest = Some(now);
                 }
             }
             Some(rest) => {
-                let target = crate::pad::STEPS[w.step].0;
+                let target = crate::pad::STEPS[w.step];
                 if let Some(raw) = crate::pad::detect(target, &rest, &now, &w.pad.caps) {
                     w.got.retain(|(t, _)| t != target);
                     w.got.push((target.to_string(), raw));
@@ -746,10 +753,10 @@ impl App {
         match crate::pad::save_mapping(&path, w.pad.vendor, w.pad.product, &line) {
             Ok(()) => {
                 self.pad_maps = crate::pad::parse_file(&std::fs::read_to_string(&path).unwrap_or_default());
-                self.pad_note = (format!("Mapeamento salvo em {} (vale no próximo início do jogo).", path.display()), Level::Ok);
+                self.pad_note = (tf!("Mapeamento salvo em {} (vale no próximo início do jogo).", "Mapping saved to {} (applies at the next game start).", path.display()), Level::Ok);
                 self.recheck();
             }
-            Err(e) => self.pad_note = (format!("Falha ao salvar: {e}"), Level::Bad),
+            Err(e) => self.pad_note = (tf!("Falha ao salvar: {e}", "Could not save: {e}"), Level::Bad),
         }
     }
 
@@ -785,16 +792,16 @@ impl App {
             Ok(()) => {
                 self.binds_saved = self.binds.clone();
                 self.binds_error = None;
-                self.binds_note = (format!("Salvo em {}. Vale no próximo início do jogo.", path.display()), Level::Ok);
+                self.binds_note = (tf!("Salvo em {}. Vale no próximo início do jogo.", "Saved to {}. Applies at the next game start.", path.display()), Level::Ok);
             }
-            Err(e) => self.binds_note = (format!("Falha ao salvar: {e}"), Level::Bad),
+            Err(e) => self.binds_note = (tf!("Falha ao salvar: {e}", "Could not save: {e}"), Level::Bad),
         }
     }
 
     pub fn keys_defaults(&mut self) {
         self.capture = None;
         self.binds = crate::keys::defaults();
-        self.binds_note = ("Padrão restaurado na tela; clique em Salvar para gravar.".into(), Level::Warn);
+        self.binds_note = (t!("Padrão restaurado na tela; clique em Salvar para gravar.", "Defaults restored on screen; click Save to write them.").into(), Level::Warn);
     }
 
     /// The "Jogar com teclado e mouse" switch: saved as a choice; the file made the first time.
@@ -802,7 +809,7 @@ impl App {
         self.cfg.mnk = on;
         if on {
             if let Err(e) = crate::keys::ensure_file(&paths::mnk_bindings_path()) {
-                self.set_status(format!("Não foi possível criar {}: {e}", paths::mnk_bindings_path().display()), Level::Bad);
+                self.set_status(tf!("Não foi possível criar {}: {e}", "Could not create {}: {e}", paths::mnk_bindings_path().display()), Level::Bad);
             }
             if !self.keys_dirty() {
                 self.keys_reload();
@@ -841,11 +848,24 @@ impl App {
         self.capture = None;
     }
 
+    /// Switches the language now: the texts computed from it (the recommendation's reasons,
+    /// the checks, what the AI page would send) are made again.
+    pub fn set_lang(&mut self, lang: crate::i18n::Lang) {
+        crate::i18n::set(lang);
+        self.cfg.lang = lang.code().into();
+        if let Some(hw) = &self.hw {
+            self.rec = Some(rules::recommend(hw));
+        }
+        self.recheck();
+        self.ai_preview = None;
+        self.save();
+    }
+
     pub fn restore_recommended(&mut self) {
         if let Some(rec) = self.rec.clone() {
             self.cfg.apply_recommendation(&rec);
             self.save_choices();
-            self.set_status("Configurações recomendadas restauradas.", Level::Ok);
+            self.set_status(t!("Configurações recomendadas restauradas.", "Recommended settings restored."), Level::Ok);
         }
     }
 
@@ -862,9 +882,9 @@ impl App {
         };
         std::thread::spawn(move || {
             let title = match what {
-                Pick::Game => "Pasta do jogo (com game_scarlett_master.exe)",
-                Pick::Repo => "Pasta do repositório (com Cargo.toml e apps\\victory)",
-                Pick::Streamline => "Pasta do Streamline (com sl.interposer.dll)",
+                Pick::Game => t!("Pasta do jogo (com game_scarlett_master.exe)", "Game folder (with game_scarlett_master.exe)"),
+                Pick::Repo => t!("Pasta do repositório (com Cargo.toml e apps\\victory)", "Repository folder (with Cargo.toml and apps\\victory)"),
+                Pick::Streamline => t!("Pasta do Streamline (com sl.interposer.dll)", "Streamline folder (with sl.interposer.dll)"),
             };
             let mut d = rfd::FileDialog::new().set_title(title);
             if Path::new(start.trim()).is_dir() {
@@ -881,21 +901,21 @@ impl App {
                 Some(found) => {
                     self.cfg.game_dir = found.display().to_string();
                     self.game_edit = self.cfg.game_dir.clone();
-                    self.set_status(format!("Pasta do jogo: {}", self.cfg.game_dir), Level::Ok);
+                    self.set_status(tf!("Pasta do jogo: {}", "Game folder: {}", self.cfg.game_dir), Level::Ok);
                 }
                 None => {
                     self.cfg.game_dir = dir.display().to_string();
                     self.game_edit = self.cfg.game_dir.clone();
-                    self.set_status(format!("Essa pasta não tem {}.", paths::GAME_EXE), Level::Bad);
+                    self.set_status(tf!("Essa pasta não tem {}.", "That folder has no {}.", paths::GAME_EXE), Level::Bad);
                 }
             },
             Pick::Repo => {
                 if paths::is_repo(&dir) {
                     self.cfg.repo_dir = dir.display().to_string();
                     self.repo = Some(dir.clone());
-                    self.set_status(format!("Repositório: {}", dir.display()), Level::Ok);
+                    self.set_status(tf!("Repositório: {}", "Repository: {}", dir.display()), Level::Ok);
                 } else {
-                    self.set_status("Essa pasta não é o repositório (precisa de Cargo.toml e apps\\victory).", Level::Bad);
+                    self.set_status(t!("Essa pasta não é o repositório (precisa de Cargo.toml e apps\\victory).", "That folder is not the repository (it needs Cargo.toml and apps\\victory)."), Level::Bad);
                 }
                 self.repo_edit = dir.display().to_string();
             }
@@ -903,7 +923,7 @@ impl App {
                 self.cfg.streamline_dir = dir.display().to_string();
                 self.sl_edit = self.cfg.streamline_dir.clone();
                 if !paths::has_streamline(&dir) {
-                    self.set_status("Essa pasta não tem sl.interposer.dll.", Level::Warn);
+                    self.set_status(t!("Essa pasta não tem sl.interposer.dll.", "That folder has no sl.interposer.dll."), Level::Warn);
                 }
             }
         }
@@ -986,19 +1006,19 @@ impl App {
             Fix::PickRepo => self.pick(Pick::Repo),
             Fix::Build => {
                 let cmd = if self.cfg.build == "diag" { "cargo build --profile diag -p victory --features diagnostics --locked" } else { "cargo build --release -p victory --locked" };
-                self.confirm("Compilar o victory.exe", &format!("Roda no repositório:\n{cmd}\n\nLeva alguns minutos e usa bastante CPU e RAM. Não jogue enquanto compila."), "Compilar", Action::Build);
+                self.confirm(t!("Compilar o victory.exe", "Build victory.exe"), &tf!("Roda no repositório:\n{cmd}\n\nLeva alguns minutos e usa bastante CPU e RAM. Não jogue enquanto compila.", "Runs in the repository:\n{cmd}\n\nIt takes a few minutes and uses a lot of CPU and RAM. Do not play while it builds."), t!("Compilar", "Build"), Action::Build);
             }
             Fix::CopyD3d12(src) => self.copy_d3d12(src),
             Fix::FetchD3d12 => self.confirm(
-                "Baixar o Direct3D 12 da Microsoft",
-                "Baixa o runtime D3D12 Agility (D3D12Core.dll, ~22 MB) do pacote oficial da Microsoft no nuget.org para a pasta D3D12 ao lado do victory.exe. É da Microsoft, sob a licença da Microsoft.",
-                "Baixar",
+                t!("Baixar o Direct3D 12 da Microsoft", "Download Microsoft's Direct3D 12"),
+                t!("Baixa o runtime D3D12 Agility (D3D12Core.dll, ~22 MB) do pacote oficial da Microsoft no nuget.org para a pasta D3D12 ao lado do victory.exe. É da Microsoft, sob a licença da Microsoft.", "Downloads the D3D12 Agility runtime (D3D12Core.dll, ~22 MB) from Microsoft's official package on nuget.org into the D3D12 folder beside victory.exe. It is Microsoft's, under Microsoft's licence."),
+                t!("Baixar", "Download"),
                 Action::FetchD3d12,
             ),
             Fix::FetchDlss => self.confirm(
-                "Baixar o DLSS da NVIDIA",
-                "Baixa os arquivos do Streamline/DLSS e da geração de quadros (~70 MB) do GitHub da própria NVIDIA para nvidia-sdk no repositório (o mesmo que Get-NVIDIA-DLSS.cmd faz). São da NVIDIA, sob as licenças da NVIDIA, salvas ao lado deles.",
-                "Baixar",
+                t!("Baixar o DLSS da NVIDIA", "Download NVIDIA's DLSS"),
+                t!("Baixa os arquivos do Streamline/DLSS e da geração de quadros (~70 MB) do GitHub da própria NVIDIA para nvidia-sdk no repositório (o mesmo que Get-NVIDIA-DLSS.cmd faz). São da NVIDIA, sob as licenças da NVIDIA, salvas ao lado deles.", "Downloads the Streamline/DLSS and frame generation files (~70 MB) from NVIDIA's own GitHub into nvidia-sdk in the repository (what Get-NVIDIA-DLSS.cmd does). They are NVIDIA's, under NVIDIA's licences, saved beside them."),
+                t!("Baixar", "Download"),
                 Action::FetchDlss,
             ),
             Fix::OpenGraphicsSettings => paths::open_url("ms-settings:display-advancedgraphics"),
@@ -1009,7 +1029,7 @@ impl App {
                 self.refresh_live(true);
                 self.close_queue = self.hw.as_ref().map(|h| h.heavy_apps.iter().cloned().collect()).unwrap_or_default();
                 if self.close_queue.is_empty() {
-                    self.info("Apps pesados", "Nenhum app pesado aberto.");
+                    self.info(t!("Apps pesados", "Heavy apps"), t!("Nenhum app pesado aberto.", "No heavy app open."));
                 } else {
                     self.next_close();
                 }
@@ -1020,10 +1040,10 @@ impl App {
     fn next_close(&mut self) {
         if let Some(a) = self.close_queue.pop_front() {
             self.modal = Some(Modal::Confirm {
-                title: format!("Fechar {}?", a.name),
-                body: format!("{} processo(s), ~{} MB de RAM.\n\nAbas, chamadas e trabalho não salvo nesse app podem ser perdidos.", a.count, a.ram_mb),
-                yes: "Fechar".into(),
-                no: Some("Pular".into()),
+                title: tf!("Fechar {}?", "Close {}?", a.name),
+                body: tf!("{} processo(s), ~{} MB de RAM.\n\nAbas, chamadas e trabalho não salvo nesse app podem ser perdidos.", "{} process(es), ~{} MB of RAM.\n\nTabs, calls and unsaved work in that app can be lost.", a.count, a.ram_mb),
+                yes: t!("Fechar", "Close").into(),
+                no: Some(t!("Pular", "Skip").into()),
                 action: Action::CloseApp(a),
             });
         } else {
@@ -1047,9 +1067,9 @@ impl App {
         match r {
             Ok(n) => {
                 self.recheck();
-                self.set_status(format!("{n} arquivo(s) do D3D12 copiados para {}.", dir.display()), Level::Ok)
+                self.set_status(tf!("{n} arquivo(s) do D3D12 copiados para {}.", "{n} D3D12 file(s) copied to {}.", dir.display()), Level::Ok)
             }
-            Err(e) => self.set_status(format!("Falha ao copiar o D3D12: {e}"), Level::Bad),
+            Err(e) => self.set_status(tf!("Falha ao copiar o D3D12: {e}", "Could not copy D3D12: {e}"), Level::Bad),
         }
     }
 
@@ -1067,7 +1087,7 @@ impl App {
             Action::PlayAnyway => self.launch(ctx),
             Action::CloseApp(a) => {
                 let tx = self.tx.clone();
-                self.set_status(format!("Fechando {}...", a.name), Level::Ok);
+                self.set_status(tf!("Fechando {}...", "Closing {}...", a.name), Level::Ok);
                 std::thread::spawn(move || {
                     close_app(&a.name);
                     let _ = tx.send(Msg::AppClosed(a.name));
@@ -1080,7 +1100,7 @@ impl App {
                 self.adv_edit.clear();
                 *self.adv_base.borrow_mut() = None;
                 self.save();
-                self.set_status(format!("{n} variável(is) de volta ao padrão."), Level::Ok);
+                self.set_status(tf!("{n} variável(is) de volta ao padrão.", "{n} variable(s) back to their defaults."), Level::Ok);
             }
             Action::Build => {
                 let (Some(repo), Some(cargo)) = (self.repo.clone(), paths::cargo_exe()) else { return };
@@ -1089,27 +1109,27 @@ impl App {
                 } else {
                     ["build", "--release", "-p", "victory", "--locked"].map(String::from).to_vec()
                 };
-                self.run_job(jobs::Kind::Build, "Compilando o victory.exe".into(), cargo, args, repo, Vec::new(), false);
+                self.run_job(jobs::Kind::Build, t!("Compilando o victory.exe", "Building victory.exe").into(), cargo, args, repo, Vec::new(), false);
             }
             Action::FetchDlss => {
                 let Some(repo) = self.repo.clone() else { return };
                 let script = repo.join("scripts").join("get-nvidia-sdks.ps1");
                 if script.is_file() {
                     let (ps, args) = jobs::powershell(&script, &[]);
-                    self.run_job(jobs::Kind::Dlss, "Baixando o DLSS da NVIDIA".into(), ps, args, repo, Vec::new(), true);
+                    self.run_job(jobs::Kind::Dlss, t!("Baixando o DLSS da NVIDIA", "Downloading NVIDIA's DLSS").into(), ps, args, repo, Vec::new(), true);
                 } else if let Some(exe) = self.exe().filter(|e| e.is_file()) {
                     let dir = exe.parent().map(Path::to_path_buf).unwrap_or(repo);
-                    self.run_job(jobs::Kind::Dlss, "Baixando o DLSS da NVIDIA".into(), exe, vec!["get-dlss".into()], dir, Vec::new(), true);
+                    self.run_job(jobs::Kind::Dlss, t!("Baixando o DLSS da NVIDIA", "Downloading NVIDIA's DLSS").into(), exe, vec!["get-dlss".into()], dir, Vec::new(), true);
                 }
             }
             Action::FetchD3d12 => {
                 let Some(exe) = self.exe() else { return };
                 let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
                 if self.has_command("get-d3d12") {
-                    self.run_job(jobs::Kind::D3d12, "Baixando o D3D12 da Microsoft".into(), exe, vec!["get-d3d12".into()], dir, Vec::new(), true);
+                    self.run_job(jobs::Kind::D3d12, t!("Baixando o D3D12 da Microsoft", "Downloading Microsoft's D3D12").into(), exe, vec!["get-d3d12".into()], dir, Vec::new(), true);
                 } else if let Some(repo) = self.repo.clone() {
                     let (ps, args) = jobs::powershell(&repo.join("scripts").join("get-d3d12.ps1"), &["-To".into(), dir.join("D3D12").display().to_string()]);
-                    self.run_job(jobs::Kind::D3d12, "Baixando o D3D12 da Microsoft".into(), ps, args, repo, Vec::new(), true);
+                    self.run_job(jobs::Kind::D3d12, t!("Baixando o D3D12 da Microsoft", "Downloading Microsoft's D3D12").into(), ps, args, repo, Vec::new(), true);
                 }
             }
         }
@@ -1120,7 +1140,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn run_job(&mut self, kind: jobs::Kind, title: String, program: PathBuf, args: Vec<String>, cwd: PathBuf, env: Vec<(String, String)>, clear_victory: bool) {
         if self.job.is_some() {
-            self.set_status("Já há uma tarefa rodando; espere ela terminar.", Level::Warn);
+            self.set_status(t!("Já há uma tarefa rodando; espere ela terminar.", "A task is already running; wait for it to finish."), Level::Warn);
             return;
         }
         self.job_log.clear();
@@ -1148,7 +1168,7 @@ impl App {
     pub fn start_prep(&mut self, cmd: &str) {
         let (Some(repo), Some(exe)) = (self.repo.clone(), self.exe().filter(|e| e.is_file())) else { return };
         if !hw::victory_running().is_empty() {
-            self.info("Jogo aberto", "Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.");
+            self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.", "Close the game before preparing shaders: both together run out of memory."));
             return;
         }
         let (choices, _, set, _) = launch::plan(&self.cfg, &repo);
@@ -1163,9 +1183,9 @@ impl App {
         }
         let dir = exe.parent().map(Path::to_path_buf).unwrap_or(repo);
         let title = match cmd {
-            "preload" => "Preparando shaders e pipelines (preload)",
-            "shaders" => "Traduzindo os shaders",
-            _ => "Preparando as pipelines (warm)",
+            "preload" => t!("Preparando shaders e pipelines (preload)", "Preparing shaders and pipelines (preload)"),
+            "shaders" => t!("Traduzindo os shaders", "Translating the shaders"),
+            _ => t!("Preparando as pipelines (warm)", "Preparing the pipelines (warm)"),
         };
         self.run_job(jobs::Kind::Prep, title.into(), exe, args, dir, env, true);
     }
@@ -1174,8 +1194,8 @@ impl App {
         let secs = self.job.as_ref().map_or(0, |j| j.started.elapsed().as_secs());
         self.job = None;
         let (ok, text) = match &r {
-            Ok(0) => (true, format!("{}: concluído em {}.", kind.label(), history::duration(secs))),
-            Ok(code) => (false, format!("{}: terminou com código {code} (veja a saída abaixo).", kind.label())),
+            Ok(0) => (true, tf!("{}: concluído em {}.", "{}: done in {}.", kind.label(), history::duration(secs))),
+            Ok(code) => (false, tf!("{}: terminou com código {code} (veja a saída abaixo).", "{}: ended with code {code} (see the output below).", kind.label())),
             Err(e) => (false, format!("{}: {e}.", kind.label())),
         };
         self.set_status(text.clone(), if ok { Level::Ok } else { Level::Warn });
@@ -1194,29 +1214,31 @@ impl App {
             return;
         }
         if self.job.as_ref().is_some_and(|j| matches!(j.kind, jobs::Kind::Build | jobs::Kind::Prep)) {
-            self.info("Tarefa em andamento", "Espere a compilação ou a preparação terminar (ou pare-a) antes de jogar.");
+            self.info(t!("Tarefa em andamento", "Task running"), t!("Espere a compilação ou a preparação terminar (ou pare-a) antes de jogar.", "Wait for the build or the preparation to finish (or stop it) before playing."));
             return;
         }
         if self.hw.is_none() {
-            self.set_status("Lendo o hardware... tente de novo em instantes.", Level::Warn);
+            self.set_status(t!("Lendo o hardware... tente de novo em instantes.", "Reading the hardware... try again in a moment."), Level::Warn);
             return;
         }
         self.refresh_live(true);
         let checks = self.checks();
         if checks::worst(&checks) == Level::Bad {
             let bad: Vec<String> = checks.iter().filter(|c| c.level == Level::Bad).map(|c| format!("• {}: {}", c.title, c.detail)).collect();
-            self.set_status("Corrija os itens em vermelho antes de jogar.", Level::Bad);
+            self.set_status(t!("Corrija os itens em vermelho antes de jogar.", "Fix the items in red before playing."), Level::Bad);
             self.page = Page::Checks;
-            self.info("Não dá para jogar ainda", &bad.join("\n"));
+            self.info(t!("Não dá para jogar ainda", "Cannot play yet"), &bad.join("\n"));
             return;
         }
         let mut asks = Vec::new();
         if let Some(rec) = &self.rec {
             let risky = rules::risky(&rec.settings, &self.cfg.console, &self.cfg.framegen, self.cfg.ray_tracing);
             if !risky.is_empty() {
-                asks.push(format!(
+                let names: Vec<&str> = risky.iter().map(|r| if *r == "framegen" { t!("geração de quadros", "frame generation") } else { r }).collect();
+                asks.push(tf!(
                     "Você ligou: {}. Nos testes deste projeto (RTX 4060 8 GB + 16 GB de RAM) isso esgotou a memória: a VRAM estourou para a memória compartilhada e a GPU travou.",
-                    risky.join(", ")
+                    "You turned on: {}. In this project's tests (RTX 4060 8 GB + 16 GB of RAM) that ran out of memory: VRAM spilled into shared memory and the GPU hung.",
+                    names.join(", ")
                 ));
             }
         }
@@ -1227,14 +1249,14 @@ impl App {
             }
             if hw.ram.free_gb < 6. {
                 let apps: Vec<String> = hw.heavy_apps.iter().filter(|a| a.ram_mb >= 100).map(|a| format!("{} ~{} MB", a.name, a.ram_mb)).collect();
-                let list = if apps.is_empty() { String::new() } else { format!(" Apps pesados abertos: {}.", apps.join(", ")) };
-                asks.push(format!("Só {:.1} GB de RAM livre (menos de 6 GB). O jogo pode fechar por falta de memória.{list}", hw.ram.free_gb));
+                let list = if apps.is_empty() { String::new() } else { tf!(" Apps pesados abertos: {}.", " Heavy apps open: {}.", apps.join(", ")) };
+                asks.push(tf!("Só {:.1} GB de RAM livre (menos de 6 GB). O jogo pode fechar por falta de memória.{list}", "Only {:.1} GB of RAM free (less than 6 GB). The game may close for lack of memory.{list}", hw.ram.free_gb));
             }
         }
         if asks.is_empty() {
             self.launch(ctx);
         } else {
-            self.modal = Some(Modal::Confirm { title: "Jogar mesmo assim?".into(), body: asks.join("\n\n"), yes: "Jogar mesmo assim".into(), no: None, action: Action::PlayAnyway });
+            self.modal = Some(Modal::Confirm { title: t!("Jogar mesmo assim?", "Play anyway?").into(), body: asks.join("\n\n"), yes: t!("Jogar mesmo assim", "Play anyway").into(), no: None, action: Action::PlayAnyway });
         }
     }
 
@@ -1244,9 +1266,9 @@ impl App {
         match launch::start(&self.cfg, &repo, false) {
             Ok(s) => {
                 let setup = launch::describe(&s.choices, &s.framegen);
-                let mut note = format!("Jogo rodando (pid {}): {setup}. Variáveis: {}. Log: {}.", s.pid, s.switch_source, s.log.display());
+                let mut note = tf!("Jogo rodando (pid {}): {setup}. Variáveis: {}. Log: {}.", "Game running (pid {}): {setup}. Variables: {}. Log: {}.", s.pid, s.switch_source, s.log.display());
                 if !s.from_menu.is_empty() {
-                    note += &format!(" Do menu F1: {}.", s.from_menu.join(", "));
+                    note += &tf!(" Do menu F1: {}.", " From the F1 menu: {}.", s.from_menu.join(", "));
                 }
                 self.set_status(note, Level::Ok);
                 self.running = Some(Running {
@@ -1268,7 +1290,7 @@ impl App {
             }
             Err(e) => {
                 self.set_status(e.clone(), Level::Bad);
-                self.info("Falha ao iniciar", &e);
+                self.info(t!("Falha ao iniciar", "Could not start"), &e);
             }
         }
     }
@@ -1282,15 +1304,16 @@ impl App {
             .ok()
             .map(|t| {
                 let v = crate::env::parse_switches(&t);
-                format!(
+                tf!(
                     "{}, DLSS {}, geração de quadros {}",
+                    "{}, DLSS {}, frame generation {}",
                     v.get("VICTORY_MENU_CONSOLE").unwrap_or("?"),
                     v.get("VICTORY_MENU_DLSS").unwrap_or("?"),
                     v.get("VICTORY_MENU_FRAMEGEN").unwrap_or("?")
                 )
             })
             .unwrap_or_default();
-        self.set_status(format!("Acompanhando o jogo aberto (pid {pid})."), Level::Ok);
+        self.set_status(tf!("Acompanhando o jogo aberto (pid {pid}).", "Following the open game (pid {pid})."), Level::Ok);
         self.running = Some(Running { proc: Proc::Pid(w), pid, err_log, base, started: Instant::now(), started_unix: config::now_unix(), started_display: win::local_display(), setup, started_here });
     }
 
@@ -1298,13 +1321,13 @@ impl App {
         if let Some((since, from, old)) = self.restart_watch {
             if since.elapsed() > Duration::from_secs(90) {
                 self.restart_watch = None;
-                self.set_status("Reiniciado pelo menu F1, mas a nova sessão não foi encontrada.", Level::Warn);
+                self.set_status(t!("Reiniciado pelo menu F1, mas a nova sessão não foi encontrada.", "Restarted from the F1 menu, but the new session was not found."), Level::Warn);
             } else if since.elapsed().as_millis() % 1000 < 300 {
                 if let Some(pid) = hw::victory_running().into_iter().find(|p| *p != old) {
                     if let Some(log) = launch::newest_log_since(from) {
                         self.restart_watch = None;
                         self.attach(pid, Some(log), true);
-                        self.set_status(format!("Jogo reiniciado pelo menu F1 (pid {pid})."), Level::Ok);
+                        self.set_status(tf!("Jogo reiniciado pelo menu F1 (pid {pid}).", "Game restarted from the F1 menu (pid {pid})."), Level::Ok);
                     }
                 }
             }
@@ -1333,7 +1356,7 @@ impl App {
             "suspended" => Level::Warn,
             _ => Level::Bad,
         };
-        self.set_status(format!("{}: {}", reason.title, reason.detail), level);
+        self.set_status(format!("{}: {}", exitreason::title(&reason), reason.detail), level);
         if reason.kind == "menu_restart" {
             self.restart_watch = Some((Instant::now(), SystemTime::now() - Duration::from_secs(5), run.pid));
             return;
@@ -1346,7 +1369,7 @@ impl App {
         // The dialog only for a run this launcher started or followed from its own restart, and
         // never over the first-run wizard; any other run just goes to the history.
         if level == Level::Bad && run.started_here && self.page != Page::Wizard {
-            self.info(&reason.title, &reason_body(&reason));
+            self.info(&exitreason::title(&reason), &reason_body(&reason));
         }
         self.refresh_live(true);
     }
@@ -1364,10 +1387,10 @@ impl App {
             let r = match saves::backup(&paths::data_dir(), &dest) {
                 Ok(Some(n)) => {
                     saves::prune(&paths::backups_dir(), saves::KEEP);
-                    Ok(format!("Backup feito: {n} arquivos em {}.", dest.file_name().unwrap_or_default().to_string_lossy()))
+                    Ok(tf!("Backup feito: {n} arquivos em {}.", "Backup done: {n} files in {}.", dest.file_name().unwrap_or_default().to_string_lossy()))
                 }
-                Ok(None) => Ok("Nenhum save para copiar ainda.".to_string()),
-                Err(e) => Err(format!("Falha no backup: {e}")),
+                Ok(None) => Ok(t!("Nenhum save para copiar ainda.", "No saves to copy yet.").to_string()),
+                Err(e) => Err(tf!("Falha no backup: {e}", "Backup failed: {e}")),
             };
             let _ = tx.send(Msg::SavesDone(r));
         });
@@ -1375,14 +1398,14 @@ impl App {
 
     pub fn ask_restore(&mut self, zip: PathBuf) {
         if self.running.is_some() || !hw::victory_running().is_empty() {
-            self.info("Jogo aberto", "Feche o jogo antes de restaurar um backup.");
+            self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de restaurar um backup.", "Close the game before restoring a backup."));
             return;
         }
         let name = zip.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.confirm(
-            "Restaurar backup?",
-            &format!("Os saves atuais (pastas saves e storage de cada título em {}) serão substituídos pelos de {name}.\n\nAntes disso é feita uma cópia de segurança do que está lá agora.", paths::data_dir().display()),
-            "Restaurar",
+            t!("Restaurar backup?", "Restore the backup?"),
+            &tf!("Os saves atuais (pastas saves e storage de cada título em {}) serão substituídos pelos de {name}.\n\nAntes disso é feita uma cópia de segurança do que está lá agora.", "The current saves (each title's saves and storage folders in {}) will be replaced by those of {name}.\n\nBefore that, a safety copy of what is there now is made.", paths::data_dir().display()),
+            t!("Restaurar", "Restore"),
             Action::Restore(zip),
         );
     }
@@ -1395,7 +1418,7 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let safety = paths::backups_dir().join(saves::backup_name(&win::local_stamp(), true));
-            let r = saves::restore(&zip, &paths::data_dir(), &safety).map(|n| format!("Restaurado: {n} arquivos. Cópia do estado anterior: {}.", safety.file_name().unwrap_or_default().to_string_lossy()));
+            let r = saves::restore(&zip, &paths::data_dir(), &safety).map(|n| tf!("Restaurado: {n} arquivos. Cópia do estado anterior: {}.", "Restored: {n} files. Copy of the previous state: {}.", safety.file_name().unwrap_or_default().to_string_lossy()));
             let _ = tx.send(Msg::SavesDone(r));
         });
     }
@@ -1406,7 +1429,7 @@ impl App {
             return;
         }
         self.report_busy = true;
-        self.report_note = "Montando o pacote de logs...".into();
+        self.report_note = t!("Montando o pacote de logs...", "Packing the logs...").into();
         let mut folders: Vec<(String, &'static str)> = vec![(self.cfg.game_dir.clone(), "<jogo>")];
         if let Some(r) = &self.repo {
             folders.push((r.display().to_string(), "<repo>"));
@@ -1489,7 +1512,7 @@ impl App {
                 Msg::Picked(_, None) => {}
                 Msg::AppClosed(name) => {
                     let still = !win::pids_named(&format!("{name}.exe")).is_empty();
-                    self.set_status(if still { format!("{name} ainda está aberto.") } else { format!("{name} fechado.") }, if still { Level::Warn } else { Level::Ok });
+                    self.set_status(if still { tf!("{name} ainda está aberto.", "{name} is still open.") } else { tf!("{name} fechado.", "{name} closed.") }, if still { Level::Warn } else { Level::Ok });
                     self.next_close();
                 }
                 Msg::SavesDone(r) => {
@@ -1503,12 +1526,12 @@ impl App {
                     self.report_busy = false;
                     match r {
                         Ok(p) => {
-                            self.report_note = format!("Pacote salvo: {}", p.display());
+                            self.report_note = tf!("Pacote salvo: {}", "Package saved: {}", p.display());
                             if self.shot.is_none() {
                                 paths::reveal(&p);
                             }
                         }
-                        Err(e) => self.report_note = format!("Falha ao exportar: {e}"),
+                        Err(e) => self.report_note = tf!("Falha ao exportar: {e}", "Export failed: {e}"),
                     }
                 }
                 Msg::SearchFound(p) => {
@@ -1518,8 +1541,8 @@ impl App {
                 }
                 Msg::SearchEnded => self.search = None,
                 Msg::PresetSave(Some(p)) => match std::fs::write(&p, crate::switches::preset_text(&self.cfg.overrides)) {
-                    Ok(()) => self.set_status(format!("{} variável(is) exportada(s) para {}.", self.cfg.overrides.len(), p.display()), Level::Ok),
-                    Err(e) => self.set_status(format!("Falha ao exportar: {e}"), Level::Bad),
+                    Ok(()) => self.set_status(tf!("{} variável(is) exportada(s) para {}.", "{} variable(s) exported to {}.", self.cfg.overrides.len(), p.display()), Level::Ok),
+                    Err(e) => self.set_status(tf!("Falha ao exportar: {e}", "Export failed: {e}"), Level::Bad),
                 },
                 Msg::PresetOpen(Some(p)) => match std::fs::read(&p) {
                     Ok(bytes) => {
@@ -1530,9 +1553,9 @@ impl App {
                         self.adv_edit.clear();
                         *self.adv_base.borrow_mut() = None;
                         self.save();
-                        self.set_status(format!("{n} variável(is) importada(s) de {}.", p.display()), if n > 0 { Level::Ok } else { Level::Warn });
+                        self.set_status(tf!("{n} variável(is) importada(s) de {}.", "{n} variable(s) imported from {}.", p.display()), if n > 0 { Level::Ok } else { Level::Warn });
                     }
-                    Err(e) => self.set_status(format!("Falha ao importar: {e}"), Level::Bad),
+                    Err(e) => self.set_status(tf!("Falha ao importar: {e}", "Import failed: {e}"), Level::Bad),
                 },
                 Msg::PresetSave(None) | Msg::PresetOpen(None) => {}
                 Msg::AiPreview(v) => {
@@ -1548,7 +1571,7 @@ impl App {
                 }
                 Msg::AiKeyTest(r) => {
                     self.ai_note = match r {
-                        Ok(m) => (format!("Chave OK ({m} respondeu)."), Level::Ok),
+                        Ok(m) => (tf!("Chave OK ({m} respondeu).", "Key OK ({m} answered)."), Level::Ok),
                         Err(f) => (f.text(!self.portuguese()), Level::Bad),
                     }
                 }
@@ -1597,10 +1620,10 @@ pub fn reason_body(r: &ExitReason) -> String {
     let mut s = r.detail.clone();
     if let Some(l) = &r.line {
         let l: String = l.chars().take(300).collect();
-        s += &format!("\n\nLinha do log:\n{l}");
+        s += &tf!("\n\nLinha do log:\n{l}", "\n\nLog line:\n{l}");
     }
     if let Some(c) = r.exit_code {
-        s += &format!("\n\nCódigo de saída: {c}");
+        s += &tf!("\n\nCódigo de saída: {c}", "\n\nExit code: {c}");
     }
     s
 }

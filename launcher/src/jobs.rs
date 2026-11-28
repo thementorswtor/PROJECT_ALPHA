@@ -24,10 +24,10 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Prep => "Preparação de shaders",
-            Kind::Build => "Compilação do victory.exe",
-            Kind::Dlss => "Download do DLSS (NVIDIA)",
-            Kind::D3d12 => "Download do D3D12 (Microsoft)",
+            Kind::Prep => t!("Preparação de shaders", "Shader preparation"),
+            Kind::Build => t!("Compilação do victory.exe", "victory.exe build"),
+            Kind::Dlss => t!("Download do DLSS (NVIDIA)", "DLSS download (NVIDIA)"),
+            Kind::D3d12 => t!("Download do D3D12 (Microsoft)", "D3D12 download (Microsoft)"),
         }
     }
 }
@@ -122,7 +122,7 @@ pub fn spawn(kind: Kind, title: String, program: PathBuf, args: Vec<String>, cwd
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let _ = tx.send(Event::Ended(kind, Err(format!("não foi possível iniciar {}: {e}", program.display()))));
+                let _ = tx.send(Event::Ended(kind, Err(tf!("não foi possível iniciar {}: {e}", "could not start {}: {e}", program.display()))));
                 return;
             }
         };

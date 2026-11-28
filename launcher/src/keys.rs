@@ -17,14 +17,19 @@ pub const RUNTIME_SENSITIVITY: f32 = 0.045;
 /// The F1 menu's bounds for the sensitivity.
 pub const SENSITIVITY_RANGE: (f32, f32) = (0.015, 1.5);
 
-/// The groups the page shows: title, then (control index, Portuguese label).
-pub const GROUPS: [(&str, &[(usize, &str)]); 5] = [
-    ("Movimento", &[(0, "Andar para frente"), (1, "Andar para trás"), (2, "Andar para a esquerda"), (3, "Andar para a direita")]),
-    ("Gatilhos e ombros", &[(4, "Atirar"), (5, "Mirar"), (10, "Ombro esquerdo"), (11, "Ombro direito")]),
-    ("Botões", &[(6, "Pular / correr"), (7, "Voltar / cancelar"), (8, "Botão X"), (9, "Botão Y"), (12, "Clique do analógico esquerdo"), (13, "Clique do analógico direito")]),
-    ("Direcional", &[(16, "Direcional para cima"), (17, "Direcional para baixo"), (18, "Direcional para a esquerda"), (19, "Direcional para a direita")]),
-    ("Sistema", &[(14, "Menu / pausa"), (15, "Visualizar (View)")]),
-];
+/// The groups the page shows: title, then (control index, label), in the current language.
+pub fn groups() -> [(&'static str, Vec<(usize, &'static str)>); 5] {
+    [
+        (t!("Movimento", "Movement"), vec![(0, t!("Andar para frente", "Move forward")), (1, t!("Andar para trás", "Move back")), (2, t!("Andar para a esquerda", "Move left")), (3, t!("Andar para a direita", "Move right"))]),
+        (t!("Gatilhos e ombros", "Triggers and shoulders"), vec![(4, t!("Atirar", "Shoot")), (5, t!("Mirar", "Aim")), (10, t!("Ombro esquerdo", "Left shoulder")), (11, t!("Ombro direito", "Right shoulder"))]),
+        (
+            t!("Botões", "Buttons"),
+            vec![(6, t!("Pular / correr", "Jump / sprint")), (7, t!("Voltar / cancelar", "Back / cancel")), (8, t!("Botão X", "X button")), (9, t!("Botão Y", "Y button")), (12, t!("Clique do analógico esquerdo", "Left stick click")), (13, t!("Clique do analógico direito", "Right stick click"))],
+        ),
+        (t!("Direcional", "D-pad"), vec![(16, t!("Direcional para cima", "D-pad up")), (17, t!("Direcional para baixo", "D-pad down")), (18, t!("Direcional para a esquerda", "D-pad left")), (19, t!("Direcional para a direita", "D-pad right"))]),
+        (t!("Sistema", "System"), vec![(14, t!("Menu / pausa", "Menu / pause")), (15, t!("Visualizar (View)", "View"))]),
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bindings {
@@ -79,9 +84,9 @@ pub fn key_name(vk: u8) -> String {
 /// A key as the page shows it (Portuguese, friendlier than the file's code).
 pub fn key_label(vk: u8) -> String {
     let s = match vk {
-        1 => "Mouse esq.",
-        2 => "Mouse dir.",
-        4 => "Mouse meio",
+        1 => t!("Mouse esq.", "Left mouse"),
+        2 => t!("Mouse dir.", "Right mouse"),
+        4 => t!("Mouse meio", "Middle mouse"),
         5 => "Mouse 4",
         6 => "Mouse 5",
         8 => "Backspace",
@@ -92,15 +97,15 @@ pub fn key_label(vk: u8) -> String {
         18 => "Alt",
         20 => "Caps Lock",
         27 => "Esc",
-        32 => "Espaço",
+        32 => t!("Espaço", "Space"),
         33 => "Page Up",
         34 => "Page Down",
         35 => "End",
         36 => "Home",
-        37 => "Seta ←",
-        38 => "Seta ↑",
-        39 => "Seta →",
-        40 => "Seta ↓",
+        37 => t!("Seta ←", "Arrow ←"),
+        38 => t!("Seta ↑", "Arrow ↑"),
+        39 => t!("Seta →", "Arrow →"),
+        40 => t!("Seta ↓", "Arrow ↓"),
         45 => "Insert",
         46 => "Delete",
         0x60..=0x69 => return format!("Num {}", vk - 0x60),
@@ -110,20 +115,20 @@ pub fn key_label(vk: u8) -> String {
         0x6E => "Num ,",
         0x6F => "Num /",
         0x70..=0x87 => return format!("F{}", vk - 0x6F),
-        0xA0 => "Shift esq.",
-        0xA1 => "Shift dir.",
-        0xA2 => "Ctrl esq.",
-        0xA3 => "Ctrl dir.",
-        0xA4 => "Alt esq.",
-        0xA5 => "Alt dir.",
-        0xBA => "Ç",
+        0xA0 => t!("Shift esq.", "Left Shift"),
+        0xA1 => t!("Shift dir.", "Right Shift"),
+        0xA2 => t!("Ctrl esq.", "Left Ctrl"),
+        0xA3 => t!("Ctrl dir.", "Right Ctrl"),
+        0xA4 => t!("Alt esq.", "Left Alt"),
+        0xA5 => t!("Alt dir.", "Right Alt"),
+        0xBA => t!("Ç", "Ç"),
         0xBB => "=",
         0xBC => ",",
         0xBD => "-",
         0xBE => ".",
         0xBF => ";",
         0xC0 => "'",
-        0xDB => "´",
+        0xDB => t!("´", "´"),
         0xDC => "]",
         0xDD => "[",
         0xDE => "~",
@@ -147,7 +152,7 @@ pub fn parse(text: &str) -> Result<Bindings, String> {
         if line.is_empty() {
             continue;
         }
-        let err = || format!("linha {}: \"{}\" não é válida", i + 1, line);
+        let err = || tf!("linha {}: \"{}\" não é válida", "line {}: \"{}\" is not valid", i + 1, line);
         let (out, input) = line.split_once('=').ok_or_else(err)?;
         let out = out.trim();
         if out.eq_ignore_ascii_case("Sensitivity") {
@@ -203,7 +208,7 @@ pub fn conflicts(b: &Bindings) -> Vec<(u8, Vec<usize>)> {
 
 /// The Portuguese label of a control.
 pub fn control_label(c: usize) -> &'static str {
-    GROUPS.iter().flat_map(|(_, l)| l.iter()).find(|(i, _)| *i == c).map_or(CONTROLS[c], |(_, l)| l)
+    groups().into_iter().flat_map(|(_, l)| l).find(|(i, _)| *i == c).map_or(CONTROLS[c], |(_, l)| l)
 }
 
 /// Writes the defaults when there is no file yet.
@@ -234,7 +239,7 @@ pub fn save(path: &Path, b: &Bindings) -> Result<(), String> {
     let text = serialize(b);
     let back = parse(&text)?;
     if back != *b {
-        return Err("o arquivo gerado não lê de volta igual".into());
+        return Err(t!("o arquivo gerado não lê de volta igual", "the file written does not read back the same").into());
     }
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;

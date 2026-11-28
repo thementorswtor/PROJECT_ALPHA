@@ -53,14 +53,14 @@ pub fn start(cfg: &Config, repo: &Path, preload: bool) -> Result<Started, String
     let (choices, from_menu, mut set, switch_source) = plan(cfg, repo);
     let exe = paths::victory_exe(repo, &choices.build);
     if !exe.is_file() {
-        return Err(format!("victory.exe não encontrado: {}", exe.display()));
+        return Err(tf!("victory.exe não encontrado: {}", "victory.exe not found: {}", exe.display()));
     }
     let game_exe = Path::new(&choices.game_dir).join(paths::GAME_EXE);
     if !game_exe.is_file() {
-        return Err(format!("Jogo não encontrado: {}", game_exe.display()));
+        return Err(tf!("Jogo não encontrado: {}", "Game not found: {}", game_exe.display()));
     }
     if choices.dlss != "off" && paths::find_streamline(&choices.streamline_dir, Some(repo)).is_none() {
-        return Err(format!("DLSS ligado, mas a pasta do Streamline não tem sl.interposer.dll: {}", choices.streamline_dir));
+        return Err(tf!("DLSS ligado, mas a pasta do Streamline não tem sl.interposer.dll: {}", "DLSS on, but the Streamline folder has no sl.interposer.dll: {}", choices.streamline_dir));
     }
     if preload {
         set.set("VICTORY_PRELOAD", "1");
@@ -68,16 +68,16 @@ pub fn start(cfg: &Config, repo: &Path, preload: bool) -> Result<Started, String
     if choices.mnk {
         // the defaults the first time, as victory.exe does
         let file = paths::mnk_bindings_path();
-        crate::keys::ensure_file(&file).map_err(|e| format!("Não foi possível criar {}: {e}", file.display()))?;
+        crate::keys::ensure_file(&file).map_err(|e| tf!("Não foi possível criar {}: {e}", "Could not create {}: {e}", file.display()))?;
     }
     let dir = paths::logs_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Não foi possível criar {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| tf!("Não foi possível criar {}: {e}", "Could not create {}: {e}", dir.display()))?;
     let base = format!("play-{}", win::local_stamp());
     let log = dir.join(format!("{base}.log"));
     let err_log = dir.join(format!("{base}.err.log"));
     let switches = dir.join(format!("{base}.switches.txt"));
     let text: String = set.iter().map(|(k, v)| format!("{k}={v}\r\n")).collect();
-    std::fs::write(&switches, text).map_err(|e| format!("Não foi possível escrever {}: {e}", switches.display()))?;
+    std::fs::write(&switches, text).map_err(|e| tf!("Não foi possível escrever {}: {e}", "Could not write {}: {e}", switches.display()))?;
     let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
     let err = std::fs::File::create(&err_log).map_err(|e| e.to_string())?;
 
@@ -101,14 +101,14 @@ pub fn start(cfg: &Config, repo: &Path, preload: bool) -> Result<Started, String
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(win::CREATE_NO_WINDOW | win::CREATE_NEW_PROCESS_GROUP);
     }
-    let child = cmd.spawn().map_err(|e| format!("Falha ao iniciar {}: {e}", exe.display()))?;
+    let child = cmd.spawn().map_err(|e| tf!("Falha ao iniciar {}: {e}", "Could not start {}: {e}", exe.display()))?;
     let framegen = set.get("VICTORY_MENU_FRAMEGEN").unwrap_or("0").to_string();
     Ok(Started { pid: child.id(), child, log, err_log, switches, base, choices, framegen, from_menu, switch_source })
 }
 
 /// `series-s, DLSS performance, FG 2x, release` for the status line and the history.
 pub fn describe(c: &Choices, framegen: &str) -> String {
-    let fg = if framegen != "0" { format!("geração de quadros {framegen}x") } else { "sem geração de quadros".into() };
+    let fg = if framegen != "0" { tf!("geração de quadros {framegen}x", "frame generation {framegen}x") } else { t!("sem geração de quadros", "no frame generation").into() };
     let mut s = format!("{}, DLSS {}, {fg}", c.console, c.dlss);
     if c.ray_tracing {
         s += ", ray tracing";
@@ -117,7 +117,7 @@ pub fn describe(c: &Choices, framegen: &str) -> String {
         s += &format!(", mip drop {}", c.mip_drop);
     }
     if c.mnk {
-        s += ", teclado e mouse";
+        s += t!(", teclado e mouse", ", keyboard and mouse");
     }
     s + &format!(", build {}", c.build)
 }

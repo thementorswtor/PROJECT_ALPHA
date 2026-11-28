@@ -80,6 +80,22 @@ fn unhandled(text: &str) -> Option<(String, String)> {
 }
 
 /// The reason for the end of a run from its err.log text (already without colour codes).
+/// A run's title in the current language, from its kind (the history keeps the text of the
+/// language it ended in; the title follows the language picked now).
+pub fn title(r: &ExitReason) -> String {
+    match r.kind.as_str() {
+        "crash" => t!("O jogo travou (crash)", "The game crashed").into(),
+        "gpu_hung" => t!("A GPU travou (memória de vídeo)", "The GPU hung (video memory)").into(),
+        "out_of_ram" => t!("Faltou memória RAM", "Out of RAM").into(),
+        "gpu_command" => t!("Erro de comando da GPU", "GPU command error").into(),
+        "menu_restart" => t!("Reiniciado pelo menu F1", "Restarted from the F1 menu").into(),
+        "closed" => t!("Fechado normalmente", "Closed normally").into(),
+        "suspended" => t!("O jogo foi suspenso (perdeu o foco)", "The game was suspended (it lost focus)").into(),
+        "unknown" => t!("O jogo saiu", "The game exited").into(),
+        _ => r.title.clone(),
+    }
+}
+
 pub fn classify(text: &str, exit_code: Option<i32>) -> ExitReason {
     let lines: Vec<&str> = text.lines().collect();
     let lower = text.to_ascii_lowercase();
@@ -88,43 +104,43 @@ pub fn classify(text: &str, exit_code: Option<i32>) -> ExitReason {
     let r = |kind: &str, title: &str, detail: String, line: Option<String>| ExitReason { kind: kind.into(), title: title.into(), detail, line, exit_code };
     if let Some((code, module)) = unhandled(text) {
         let what = if module.starts_with("victory-image-") {
-            "código do próprio jogo (imagem do título)".to_string()
+            t!("código do próprio jogo (imagem do título)", "the game's own code (the title's image)").to_string()
         } else if module.starts_with("victory") {
-            "o tradutor (victory)".to_string()
+            t!("o tradutor (victory)", "the translator (victory)").to_string()
         } else {
             module.clone()
         };
-        r("crash", "O jogo travou (crash)", format!("Exceção {code} no módulo {module} ({what})."), pick(&["unhandled exception"]))
+        r("crash", t!("O jogo travou (crash)", "The game crashed"), tf!("Exceção {code} no módulo {module} ({what}).", "Exception {code} in module {module} ({what})."), pick(&["unhandled exception"]))
     } else if has("0x887A0006") {
         r(
             "gpu_hung",
-            "A GPU travou (memória de vídeo)",
-            "DXGI_ERROR_DEVICE_HUNG: normalmente a VRAM estourou para a memória compartilhada. Use Series S, DLSS Desempenho, sem geração de quadros e sem ray tracing.".into(),
+            t!("A GPU travou (memória de vídeo)", "The GPU hung (video memory)"),
+            t!("DXGI_ERROR_DEVICE_HUNG: normalmente a VRAM estourou para a memória compartilhada. Use Series S, DLSS Desempenho, sem geração de quadros e sem ray tracing.", "DXGI_ERROR_DEVICE_HUNG: usually VRAM spilled into shared memory. Use Series S, DLSS Performance, no frame generation and no ray tracing.").into(),
             pick(&["0x887A0006"]),
         )
     } else if has("0x8007000E") || has("memory.load_percent") {
         r(
             "out_of_ram",
-            "Faltou memória RAM",
-            "O Windows ficou sem memória (0x8007000E). Feche Chrome/Discord/etc. e verifique o arquivo de paginação (≥ 16 GB).".into(),
+            t!("Faltou memória RAM", "Out of RAM"),
+            t!("O Windows ficou sem memória (0x8007000E). Feche Chrome/Discord/etc. e verifique o arquivo de paginação (≥ 16 GB).", "Windows ran out of memory (0x8007000E). Close Chrome/Discord/etc. and check the page file (≥ 16 GB).").into(),
             pick(&["0x8007000E", "memory.load_percent"]),
         )
     } else if has("0x887A0001") || has("0x887A0005") {
         r(
             "gpu_command",
-            "Erro de comando da GPU",
-            "O dispositivo da GPU foi removido/suspenso (0x887A0005/0x887A0001). Pode ser falta de VRAM ou um comando inválido; tente configurações mais leves.".into(),
+            t!("Erro de comando da GPU", "GPU command error"),
+            t!("O dispositivo da GPU foi removido/suspenso (0x887A0005/0x887A0001). Pode ser falta de VRAM ou um comando inválido; tente configurações mais leves.", "The GPU device was removed/suspended (0x887A0005/0x887A0001). It can be a lack of VRAM or an invalid command; try lighter settings.").into(),
             pick(&["0x887A0001", "0x887A0005"]),
         )
     } else if has("settings menu: restarting") {
-        r("menu_restart", "Reiniciado pelo menu F1", "SAVE AND RESTART: uma nova sessão foi iniciada pelo launcher (--play).".into(), pick(&["settings menu: restarting"]))
+        r("menu_restart", t!("Reiniciado pelo menu F1", "Restarted from the F1 menu"), t!("SAVE AND RESTART: uma nova sessão foi iniciada pelo launcher (--play).", "SAVE AND RESTART: a new session was started by the launcher (--play).").into(), pick(&["settings menu: restarting"]))
     } else if has("window closed") {
-        r("closed", "Fechado normalmente", "A janela do jogo foi fechada.".into(), pick(&["window closed"]))
+        r("closed", t!("Fechado normalmente", "Closed normally"), t!("A janela do jogo foi fechada.", "The game window was closed.").into(), pick(&["window closed"]))
     } else if has("title suspended") {
-        r("suspended", "O jogo foi suspenso (perdeu o foco)", "O título foi suspenso e encerrou (janela minimizada ou sem foco).".into(), pick(&["title suspended"]))
+        r("suspended", t!("O jogo foi suspenso (perdeu o foco)", "The game was suspended (it lost focus)"), t!("O título foi suspenso e encerrou (janela minimizada ou sem foco).", "The title was suspended and ended (window minimized or out of focus).").into(), pick(&["title suspended"]))
     } else {
         let code = exit_code.map_or("?".to_string(), |c| format!("{c} (0x{:08X})", c as u32));
-        r("unknown", "O jogo saiu", format!("Motivo não identificado no log (código de saída {code})."), last_line_with(&lines, |l| !l.trim().is_empty()))
+        r("unknown", t!("O jogo saiu", "The game exited"), tf!("Motivo não identificado no log (código de saída {code}).", "No reason found in the log (exit code {code})."), last_line_with(&lines, |l| !l.trim().is_empty()))
     }
 }
 

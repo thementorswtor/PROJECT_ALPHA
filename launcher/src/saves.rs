@@ -128,13 +128,13 @@ fn parts_in(names: &[String]) -> Vec<PathBuf> {
 /// then each title part the backup holds is replaced by the backup's. Returns the files written.
 pub fn restore(zip_path: &Path, data: &Path, safety: &Path) -> Result<u64, String> {
     let file = std::fs::File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("backup ilegível: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| tf!("backup ilegível: {e}", "unreadable backup: {e}"))?;
     let names: Vec<String> = (0..zip.len()).filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string())).collect();
     let parts = parts_in(&names);
     if parts.is_empty() {
-        return Err("O arquivo não tem saves do jogo (pastas <título>/saves ou <título>/storage).".into());
+        return Err(t!("O arquivo não tem saves do jogo (pastas <título>/saves ou <título>/storage).", "The file has no game saves (<title>/saves or <title>/storage folders).").into());
     }
-    backup(data, safety).map_err(|e| format!("Não foi possível fazer a cópia de segurança antes de restaurar: {e}"))?;
+    backup(data, safety).map_err(|e| tf!("Não foi possível fazer a cópia de segurança antes de restaurar: {e}", "Could not make the safety copy before restoring: {e}"))?;
     for part in &parts {
         let d = data.join(part);
         if d.exists() {

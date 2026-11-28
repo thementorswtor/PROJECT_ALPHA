@@ -275,9 +275,9 @@ fn gpus() -> Vec<GpuEntry> {
         // The adapter's own video key holds the same HardwareInformation values.
         let vqw = win::reg_u64(&a.key, "HardwareInformation.qwMemorySize").unwrap_or(0);
         let (vram, source) = match reg {
-            Some(r) if r.qw > 0 => (r.qw, format!("registro (qwMemorySize, {})", r.key)),
-            _ if vqw > 0 => (vqw, "registro (qwMemorySize, chave de vídeo)".to_string()),
-            Some(r) if r.dw > 0 => (r.dw, format!("registro (MemorySize, {})", r.key)),
+            Some(r) if r.qw > 0 => (r.qw, tf!("registro (qwMemorySize, {})", "registry (qwMemorySize, {})", r.key)),
+            _ if vqw > 0 => (vqw, t!("registro (qwMemorySize, chave de vídeo)", "registry (qwMemorySize, video key)").to_string()),
+            Some(r) if r.dw > 0 => (r.dw, tf!("registro (MemorySize, {})", "registry (MemorySize, {})", r.key)),
             _ => (0, String::new()),
         };
         let driver_wmi = reg.map(|r| r.driver.clone()).filter(|d| !d.is_empty()).or_else(|| win::reg_text(&a.key, "DriverVersion")).unwrap_or_default();
@@ -286,7 +286,7 @@ fn gpus() -> Vec<GpuEntry> {
     // Laptops: an NVIDIA GPU without outputs of its own may not be listed as a display adapter.
     if !list.iter().any(|g| g.vendor == "NVIDIA") {
         for c in class.iter().filter(|c| c.matching.contains("ven_10de") && c.qw > 0) {
-            list.push(GpuEntry { name: c.desc.clone(), vendor: "NVIDIA".into(), pci: true, vram: c.qw, source: format!("registro (qwMemorySize, {})", c.key), driver_wmi: c.driver.clone() });
+            list.push(GpuEntry { name: c.desc.clone(), vendor: "NVIDIA".into(), pci: true, vram: c.qw, source: tf!("registro (qwMemorySize, {})", "registry (qwMemorySize, {})", c.key), driver_wmi: c.driver.clone() });
         }
     }
     list

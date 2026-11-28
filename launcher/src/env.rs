@@ -145,7 +145,7 @@ pub struct Places {
 pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) -> (Vars, &'static str) {
     let (text, source) = match switches {
         Some(s) => (s, "VILauncher settings.json"),
-        None => (FALLBACK_SWITCHES, "lista embutida (play-vn.ps1)"),
+        None => (FALLBACK_SWITCHES, t!("lista embutida (play-vn.ps1)", "built-in list (play-vn.ps1)")),
     };
     let mut set = parse_switches(text);
     let dlss = c.dlss.as_str();

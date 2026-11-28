@@ -81,9 +81,9 @@ fn get(url: &str) -> Result<serde_json::Value, String> {
 
 pub fn explain(e: &str) -> String {
     if e.contains("403") || e.contains("429") {
-        "limite de consultas do GitHub atingido; tente de novo em uma hora".into()
+        t!("limite de consultas do GitHub atingido; tente de novo em uma hora", "GitHub's request limit reached; try again in an hour").into()
     } else if e.to_ascii_lowercase().contains("dns") || e.contains("Connection Failed") || e.to_ascii_lowercase().contains("timed out") {
-        format!("sem conexão com o GitHub ({e})")
+        tf!("sem conexão com o GitHub ({e})", "no connection to GitHub ({e})")
     } else {
         e.to_string()
     }

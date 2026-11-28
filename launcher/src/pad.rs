@@ -92,6 +92,35 @@ impl Pad {
     }
 }
 
+/// A friendly name for well-known pads (WinMM only gives its localized driver name).
+pub fn known_name(vendor: u16, product: u16) -> Option<&'static str> {
+    Some(match (vendor, product) {
+        (0x054C, 0x0CE6) => "DualSense",
+        (0x054C, 0x0DF2) => "DualSense Edge",
+        (0x054C, 0x05C4) | (0x054C, 0x09CC) => "DualShock 4",
+        (0x054C, _) => "PlayStation",
+        (MICROSOFT, _) => t!("Controle Xbox", "Xbox controller"),
+        (0x057E, 0x2009) => "Nintendo Switch Pro Controller",
+        (0x2DC8, _) => "8BitDo",
+        (0x046D, 0xC216) => "Logitech F310 (D)",
+        (0x046D, 0xC218) => "Logitech F510 (D)",
+        (0x046D, 0xC219) => "Logitech F710 (D)",
+        (0x0079, 0x0006) => "DragonRise",
+        _ => return None,
+    })
+}
+
+/// The name shown: the table above, else the HID product string, else "Controle genérico VVVV:PPPP".
+pub fn friendly_name(vendor: u16, product: u16, hid_product: Option<String>) -> String {
+    if let Some(n) = known_name(vendor, product) {
+        return n.to_string();
+    }
+    match hid_product.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(s) => s,
+        None => tf!("Controle genérico {:04X}:{:04X}", "Generic controller {:04X}:{:04X}", vendor, product),
+    }
+}
+
 /// SDL's GUID for a USB pad (bus 3, version 0), as SDL_GameControllerDB lists DirectInput pads.
 pub fn sdl_guid(vendor: u16, product: u16) -> String {
     let [v0, v1] = vendor.to_le_bytes();
@@ -346,7 +375,7 @@ pub fn parse_file(text: &str) -> Vec<Mapping> {
 pub fn upsert(text: &str, vendor: u16, product: u16, line: &str) -> String {
     let mut out: Vec<String> = text.lines().filter(|l| parse_line(l).is_none_or(|m| (m.vendor, m.product) != (vendor, product))).map(str::to_string).collect();
     if out.is_empty() {
-        out.push("# Project Alpha: controles genéricos (VICTORY_PAD_MAPPINGS). Uma linha por controle.".into());
+        out.push(t!("# Project Alpha: controles genéricos (VICTORY_PAD_MAPPINGS). Uma linha por controle.", "# Project Alpha: generic controllers (VICTORY_PAD_MAPPINGS). One line per controller.").into());
     }
     out.push(line.to_string());
     out.join("\r\n") + "\r\n"
@@ -384,29 +413,36 @@ pub fn by_mapping(m: &Mapping, info: &Info, caps: &Caps) -> State {
 
 // ---------------------------------------------------------------- the wizard
 
-/// The wizard's steps: target and what to ask (Portuguese).
-pub const STEPS: [(&str, &str); 20] = [
-    ("a", "Pressione A (o botão de baixo)"),
-    ("b", "Pressione B (o botão da direita)"),
-    ("x", "Pressione X (o botão da esquerda)"),
-    ("y", "Pressione Y (o botão de cima)"),
-    ("leftshoulder", "Pressione LB (ombro esquerdo)"),
-    ("rightshoulder", "Pressione RB (ombro direito)"),
-    ("lefttrigger", "Aperte LT (gatilho esquerdo)"),
-    ("righttrigger", "Aperte RT (gatilho direito)"),
-    ("leftstick", "Clique o analógico esquerdo (LS)"),
-    ("rightstick", "Clique o analógico direito (RS)"),
-    ("back", "Pressione View / Select / Share"),
-    ("start", "Pressione Menu / Start / Options"),
-    ("dpup", "Direcional para cima"),
-    ("dpdown", "Direcional para baixo"),
-    ("dpleft", "Direcional para a esquerda"),
-    ("dpright", "Direcional para a direita"),
-    ("leftx", "Mova o analógico esquerdo para a DIREITA"),
-    ("lefty", "Mova o analógico esquerdo para BAIXO"),
-    ("rightx", "Mova o analógico direito para a DIREITA"),
-    ("righty", "Mova o analógico direito para BAIXO"),
+/// The wizard's steps, in order (SDL target names).
+pub const STEPS: [&str; 20] = [
+    "a", "b", "x", "y", "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger", "leftstick", "rightstick", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "leftx", "lefty", "rightx", "righty",
 ];
+
+/// What the wizard asks for a target.
+pub fn prompt(target: &str) -> &'static str {
+    match target {
+        "a" => t!("Pressione A (o botão de baixo)", "Press A (the bottom button)"),
+        "b" => t!("Pressione B (o botão da direita)", "Press B (the right button)"),
+        "x" => t!("Pressione X (o botão da esquerda)", "Press X (the left button)"),
+        "y" => t!("Pressione Y (o botão de cima)", "Press Y (the top button)"),
+        "leftshoulder" => t!("Pressione LB (ombro esquerdo)", "Press LB (left shoulder)"),
+        "rightshoulder" => t!("Pressione RB (ombro direito)", "Press RB (right shoulder)"),
+        "lefttrigger" => t!("Aperte LT (gatilho esquerdo)", "Pull LT (left trigger)"),
+        "righttrigger" => t!("Aperte RT (gatilho direito)", "Pull RT (right trigger)"),
+        "leftstick" => t!("Clique o analógico esquerdo (LS)", "Click the left stick (LS)"),
+        "rightstick" => t!("Clique o analógico direito (RS)", "Click the right stick (RS)"),
+        "back" => t!("Pressione View / Select / Share", "Press View / Select / Share"),
+        "start" => t!("Pressione Menu / Start / Options", "Press Menu / Start / Options"),
+        "dpup" => t!("Direcional para cima", "D-pad up"),
+        "dpdown" => t!("Direcional para baixo", "D-pad down"),
+        "dpleft" => t!("Direcional para a esquerda", "D-pad left"),
+        "dpright" => t!("Direcional para a direita", "D-pad right"),
+        "leftx" => t!("Mova o analógico esquerdo para a DIREITA", "Move the left stick RIGHT"),
+        "lefty" => t!("Mova o analógico esquerdo para BAIXO", "Move the left stick DOWN"),
+        "rightx" => t!("Mova o analógico direito para a DIREITA", "Move the right stick RIGHT"),
+        _ => t!("Mova o analógico direito para BAIXO", "Move the right stick DOWN"),
+    }
+}
 
 /// What changed from `rest` (the pad at rest when the step began) to `now`, as the source for
 /// `target`: a new button, a hat direction, or an axis pushed past half. Stick targets take the
@@ -465,8 +501,9 @@ mod host {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
         SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
     };
-    use windows_sys::Win32::Devices::HumanInterfaceDevice::HidD_GetHidGuid;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Devices::HumanInterfaceDevice::{HidD_GetHidGuid, HidD_GetProductString};
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
     use windows_sys::Win32::Media::Multimedia::{joyGetDevCapsW, joyGetNumDevs, joyGetPosEx, JOYCAPSW, JOYINFOEX};
     use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
 
@@ -554,24 +591,47 @@ mod host {
         paths
     }
 
+    /// The product string of the first HID device path for this vendor/product.
+    fn hid_product(paths: &[String], vendor: u16, product: u16) -> Option<String> {
+        let tag = format!("vid_{vendor:04x}&pid_{product:04x}");
+        let path = paths.iter().find(|p| p.to_ascii_lowercase().contains(&tag))?;
+        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: opened without access rights (a query only), closed below.
+        let h = unsafe { CreateFileW(wide.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) };
+        if h == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut buf = [0u16; 128];
+        // SAFETY: the buffer's size in bytes.
+        let ok = unsafe { HidD_GetProductString(h, buf.as_mut_ptr().cast(), (buf.len() * 2) as u32) };
+        unsafe { CloseHandle(h) };
+        if !ok {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    }
+
     /// The pads connected now.
     pub fn scan() -> Vec<Pad> {
         let mut pads = Vec::new();
         for slot in 0..4 {
             if xinput(slot).is_some() {
-                pads.push(Pad { kind: Kind::Xbox, name: format!("Controle Xbox (XInput, posição {})", slot + 1), vendor: MICROSOFT, product: 0, from: Source::XInput(slot), caps: Caps::default() });
+                pads.push(Pad { kind: Kind::Xbox, name: tf!("Controle Xbox (XInput, posição {})", "Xbox controller (XInput, slot {})", slot + 1), vendor: MICROSOFT, product: 0, from: Source::XInput(slot), caps: Caps::default() });
             }
         }
-        let xi = xinput_ids(&hid_paths());
+        let paths = hid_paths();
+        let xi = xinput_ids(&paths);
         // SAFETY: plain query.
         let n = unsafe { joyGetNumDevs() }.min(16);
         for joy in 0..n {
             if info(joy).is_none() {
                 continue;
             }
-            let Some((caps, name)) = caps(joy) else { continue };
+            let Some((caps, _driver_name)) = caps(joy) else { continue };
             if let Some(kind) = classify(caps.vendor, caps.product, &xi) {
-                pads.push(Pad { kind, name: if name.is_empty() { "Controle".into() } else { name }, vendor: caps.vendor, product: caps.product, from: Source::WinMM(joy), caps });
+                let name = friendly_name(caps.vendor, caps.product, hid_product(&paths, caps.vendor, caps.product));
+                pads.push(Pad { kind, name, vendor: caps.vendor, product: caps.product, from: Source::WinMM(joy), caps });
             }
         }
         pads
@@ -645,6 +705,9 @@ mod tests {
         assert_eq!(classify(0x054C, 0x0CE6, &xi), Some(Kind::PlayStation));
         assert_eq!(classify(0x0079, 0x0006, &xi), Some(Kind::Generic));
         assert_eq!(sdl_guid(0x0079, 0x0006), "03000000790000000600000000000000");
+        assert_eq!(friendly_name(0x054C, 0x0CE6, Some("Wireless Controller".into())), "DualSense");
+        assert_eq!(friendly_name(0x1234, 0x5678, Some(" USB Gamepad ".into())), "USB Gamepad");
+        assert_eq!(friendly_name(0x1234, 0x5678, None), "Controle genérico 1234:5678");
     }
 
     #[test]
