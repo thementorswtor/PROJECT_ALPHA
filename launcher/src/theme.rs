@@ -213,6 +213,9 @@ pub enum Icon {
     News,
     Keyboard,
     Link,
+    Search,
+    Gamepad,
+    Sparkle,
 }
 pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
     let s = size / 18.;
@@ -324,6 +327,30 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
                 p.circle_filled(v(x, y), 1.1 * s, color);
             }
             p.line_segment([v(-4., 2.2), v(4., 2.2)], st);
+        }
+        Icon::Search => {
+            p.circle_stroke(v(-1.5, -1.5), 5.5 * s, st);
+            p.line_segment([v(2.6, 2.6), v(7., 7.)], Stroke::new(2.2 * s, color));
+        }
+        Icon::Gamepad => {
+            let body = vec![v(-8.5, -1.), v(-6., -5.), v(6., -5.), v(8.5, -1.), v(8., 5.), v(5., 6.), v(3., 3.), v(-3., 3.), v(-5., 6.), v(-8., 5.)];
+            p.add(Shape::closed_line(body, st));
+            p.line_segment([v(-5.5, -1.), v(-2.5, -1.)], st);
+            p.line_segment([v(-4., -2.5), v(-4., 0.5)], st);
+            p.circle_filled(v(3.5, -2.), 1.1 * s, color);
+            p.circle_filled(v(5.5, 0.), 1.1 * s, color);
+        }
+        Icon::Sparkle => {
+            let star = |cx: f32, cy: f32, r: f32| {
+                let pts: Vec<Pos2> = (0..8).map(|i| {
+                    let a = std::f32::consts::PI * i as f32 / 4.;
+                    let k = if i % 2 == 0 { r } else { r * 0.32 };
+                    v(cx + k * a.sin(), cy - k * a.cos())
+                }).collect();
+                Shape::convex_polygon(pts, color, Stroke::NONE)
+            };
+            p.add(star(-1.5, 1., 7.));
+            p.add(star(5.5, -5., 3.2));
         }
         Icon::Link => {
             p.add(Shape::line(vec![v(-1., -6.), v(6., -6.), v(6., 1.)], st));

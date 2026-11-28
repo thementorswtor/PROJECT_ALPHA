@@ -1,0 +1,3557 @@
+[
+  {
+    "name": "VICTORY_FIDELITYFX_DIR",
+    "description": "The folder with AMD's FSR 3 files: the one `VICTORY_FIDELITYFX_DIR` names, where `get-fsr` puts them, or beside this program (a `fidelityfx` folder, a repository's `amd-sdk`, or the files themselves).",
+    "at": "apps/victory/src/play.rs:272",
+    "group": "victory / play",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MFG_UNLOCKER_DLL",
+    "description": "Loads MFG Unlocker (`VICTORY_MFG_UNLOCKER_DLL`, set by [`prepare`] with the option on) into this process, before the layer makes its device or loads Streamline: it wraps NVIDIA's frame generation from there, as it would loaded by Windows in place of `winmm.dll`. It writes its own logs and settings (`RTXMFG-...`) beside the program; Backspace opens its menu.",
+    "at": "apps/victory/src/play.rs:662",
+    "group": "victory / play",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STREAMLINE_DIR",
+    "description": "The folder with NVIDIA's files: the one `VICTORY_STREAMLINE_DIR` names, where `get-dlss` puts them, or beside this program (a repository's `nvidia-sdk`, or the files themselves).",
+    "at": "apps/victory/src/play.rs:253",
+    "group": "victory / play",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HOST_RDNA",
+    "description": "(`VICTORY_HOST_WAVE=32`: as for a host of 32-lane waves; `VICTORY_HOST_RDNA=0`: not AMD's.)",
+    "at": "apps/victory/src/replay.rs:471",
+    "group": "victory / replay",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HOST_WAVE",
+    "description": "(`VICTORY_HOST_WAVE=32`: as for a host of 32-lane waves; `VICTORY_HOST_RDNA=0`: not AMD's.)",
+    "at": "apps/victory/src/replay.rs:469",
+    "group": "victory / replay",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CRASH_SAVE",
+    "description": "Debugging aid: `VICTORY_CRASH_SAVE=<rva>:<len>,...` (hex) writes those title ranges to `crash-<rva>.bin` in the cache dir on a crash.",
+    "at": "apps/victory/src/run.rs:421",
+    "group": "victory / run",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_FSR_PATH",
+    "description": "`VICTORY_FSR_PATH=1`: the title's FidelityFX path at VICTORY_DLSS_MODE's scale with its own FidelityFX upscaling (no Streamline): DLSS's comparison, and on Series X what that path alone looks like.",
+    "at": "apps/victory/src/run.rs:133",
+    "group": "victory / run",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_NATIVE_1440P",
+    "description": "A 1440p output instead of the Series X's 4K one (`native_1440p`): the patched image goes to a folder of its own, beside the stock one.",
+    "at": "apps/victory/src/run.rs:167",
+    "group": "victory / run",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POKE",
+    "description": "Debugging aid: `VICTORY_POKE=<rva>:<byte>,...` (hex) writes the byte at each title+rva twice a second. A title that ends itself when its main loop has not ticked for a while (the game: 30 s) runs on through slower frames with its tick flag poked. The address must be writable title data.",
+    "at": "apps/victory/src/run.rs:512",
+    "group": "victory / run",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_RENDER_1080P",
+    "description": "A 1440p output instead of the Series X's 4K one (`native_1440p`): the patched image goes to a folder of its own, beside the stock one.",
+    "at": "apps/victory/src/run.rs:166",
+    "group": "victory / run",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TIMER_LOG",
+    "description": "Debugging aid: `VICTORY_TIMER_LOG=1` logs the title's timers once a second (`victory_loader::frame_rate`): its frame time and limiter flag, and each timer's two times, step in seconds and in milliseconds. Whether game time keeps to the wall clock at any frame rate is read from these.",
+    "at": "apps/victory/src/run.rs:472",
+    "group": "victory / run",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_TITLE_FPS",
+    "description": "The frame rate (VICTORY_FRAME_INTERVAL_MS, off without it): our frame clock ticks at that interval (victory-gpu), and the title is given the matching rate in place of its setting's 30 (VICTORY_TITLE_FPS overrides it; `off` leaves the title alone).",
+    "at": "apps/victory/src/run.rs:363",
+    "group": "victory / run",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WATCH",
+    "description": "Debugging aid: `VICTORY_WATCH=<rva>,...` (hex) logs the u32 at each title+rva whenever it changes, polled every 5 ms (an engine's state, say).",
+    "at": "apps/victory/src/run.rs:441",
+    "group": "victory / run",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_PRELOAD",
+    "description": "(Read before `prepare` clears the `VICTORY_...` variables: the menu's restart sets it.)",
+    "at": "apps/victory/src/main.rs:423",
+    "group": "victory / src",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PRELOAD_JOBS",
+    "description": "The launcher and the F1 menu's restart pass it as a switch.",
+    "at": "apps/victory/src/main.rs:488",
+    "group": "victory / src",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VIEW_LIMIT",
+    "description": "`VICTORY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped",
+    "at": "apps/victory/src/main.rs:469",
+    "group": "victory / src",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WINDOWS_BUILD",
+    "description": "Windows' build number (19045 is Windows 10 22H2, 22000 and up Windows 11), from `RtlGetVersion`, which no compatibility shim changes. `VICTORY_WINDOWS_BUILD` stands in for it (to try Windows 10's path).",
+    "at": "apps/victory/src/main.rs:119",
+    "group": "victory / src",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DUMP_MATCH",
+    "description": "`VICTORY_DUMP_MATCH=<dir>;<text>|<text>...`: the containers whose line holds one of the texts (a name, `#hash`), as the title has them.",
+    "at": "apps/victory/src/translate.rs:526",
+    "group": "victory / translate",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_EMIT_DUMP",
+    "description": "`VICTORY_EMIT_DUMP` with `--list`: every emitted shader as a file.",
+    "at": "apps/victory/src/translate.rs:722",
+    "group": "victory / translate",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAIL_DUMP",
+    "description": "`VICTORY_FAIL_DUMP=<dir>`: the first 3 containers of each failure reason, as the title has them (`.cdxil`), to work on a translator gap offline",
+    "at": "apps/victory/src/translate.rs:555",
+    "group": "victory / translate",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HOST_MAX_WAVE",
+    "description": "`VICTORY_HOST_MAX_WAVE=32`: translate as for a host whose waves have at most 32 lanes (as the runtime does on such a card).",
+    "at": "apps/victory/src/translate.rs:250",
+    "group": "victory / translate",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PAIRS",
+    "description": "",
+    "at": "apps/victory/src/translate.rs:267",
+    "group": "victory / translate",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SHADER_CENSUS",
+    "description": "`VICTORY_SHADER_CENSUS=<file>`: one line per emitted program, appended: its label, the console program's instructions by encoding class (a static count of the whole program, not of one thread's path), and the host module's instructions by kind (`emit::census::KINDS`).",
+    "at": "apps/victory/src/translate.rs:668",
+    "group": "victory / translate",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TRANSLATE_ONLY",
+    "description": "Diagnostics: `VICTORY_TRANSLATE_ONLY=<hash prefix>,...` translates those containers alone.",
+    "at": "apps/victory/src/translate.rs:501",
+    "group": "victory / translate",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_WARM_SECONDS",
+    "description": "`VICTORY_WARM_SECONDS=<n>`: stop taking new shaders after n seconds (what is done stays in the cache; the next warm-up goes on from there).",
+    "at": "apps/victory/src/translate.rs:176",
+    "group": "victory / translate",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CACHE_DIR",
+    "description": "",
+    "at": "crates/victory-core/src/config.rs:88",
+    "group": "victory-core / config",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CONFIG",
+    "description": "The config file explicitly named by the environment, if any. An empty `VICTORY_CONFIG` means unset, like the other path variables.",
+    "at": "crates/victory-core/src/config.rs:133",
+    "group": "victory-core / config",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DATA_DIR",
+    "description": "",
+    "at": "crates/victory-core/src/config.rs:91",
+    "group": "victory-core / config",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_GAME_DIR",
+    "description": "",
+    "at": "crates/victory-core/src/config.rs:103",
+    "group": "victory-core / config",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HOME",
+    "description": "The folder for everything of ours (settings, logs, caches, saves, downloads) when `VICTORY_HOME` names one: for a full C: drive, e.g. `setx VICTORY_HOME D:\\victory`. Else `%LOCALAPPDATA%\\victory`.",
+    "at": "crates/victory-core/src/config.rs:149",
+    "group": "victory-core / config",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEST_TITLES",
+    "description": "",
+    "at": "crates/victory-core/src/config.rs:82",
+    "group": "victory-core / config",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LOG",
+    "description": "",
+    "at": "crates/victory-core/src/logging.rs:24",
+    "group": "victory-core / logging",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LOG_FILE",
+    "description": "",
+    "at": "crates/victory-core/src/logging.rs:47",
+    "group": "victory-core / logging",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SAVE_SLOT",
+    "description": "The slot named by `VICTORY_SAVE_SLOT`, validated; `None` when unset or empty.",
+    "at": "crates/victory-core/src/saves.rs:15",
+    "group": "victory-core / saves",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_AB",
+    "description": "",
+    "at": "crates/victory-gpu/src/ab.rs:26",
+    "group": "victory-gpu / ab",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BUFFERS_AHEAD",
+    "description": "Taken from the store: buffers the CPU maps, buffers on the card.",
+    "at": "crates/victory-gpu/src/ahead.rs:50",
+    "group": "victory-gpu / ahead",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_UPLOAD_AHEAD",
+    "description": "Whether it is on (`VICTORY_UPLOAD_AHEAD`; off).",
+    "at": "crates/victory-gpu/src/texture/ahead.rs:46",
+    "group": "victory-gpu / ahead",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_AMBIENT",
+    "description": "",
+    "at": "crates/victory-gpu/src/ambient.rs:132",
+    "group": "victory-gpu / ambient",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_AMBIENT_AIR",
+    "description": "The most the air scatters, as a multiple of the light around (`VICTORY_AMBIENT_AIR=<multiple>`; unset or 0: what the title has).",
+    "at": "crates/victory-gpu/src/ambient.rs:189",
+    "group": "victory-gpu / ambient",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_AMBIENT_ONCE",
+    "description": "`VICTORY_AMBIENT_ONCE=1`: the estimate is one bounce of the light the title's own lighting put there, not of the stand-in's too. The light the visible surfaces send out (the estimate's source) is that of the frame before, which the stand-in had raised: its own light comes back to it, reflected. With a share `level` of what surfaces send out, and surfaces sending out a share `a` of the light they…",
+    "at": "crates/victory-gpu/src/ambient.rs:181",
+    "group": "victory-gpu / ambient",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_AMBIENT_SHADE",
+    "description": "Strength and radius of the creases' shade.",
+    "at": "crates/victory-gpu/src/ambient.rs:199",
+    "group": "victory-gpu / ambient",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_AMBIENT_SPECULAR",
+    "description": "",
+    "at": "crates/victory-gpu/src/ambient.rs:161",
+    "group": "victory-gpu / ambient",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HEAP_PASS_ASIDE",
+    "description": "",
+    "at": "crates/victory-gpu/src/host/aside.rs:47",
+    "group": "victory-gpu / aside",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_AWAKE",
+    "description": "",
+    "at": "crates/victory-gpu/src/host/awake.rs:66",
+    "group": "victory-gpu / awake",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SUBMIT_DEPTH",
+    "description": "How many submissions may be in the line when a submit call returns (`VICTORY_SUBMIT_DEPTH`; 64: about two frames of the title's).",
+    "at": "crates/victory-gpu/src/queue/behind.rs:734",
+    "group": "victory-gpu / behind",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SUBMIT_FRAMES",
+    "description": "How many presents may be in the line when a present call returns (`VICTORY_SUBMIT_FRAMES`; 1: the frame before is sent, this one may not be; 0: both are).",
+    "at": "crates/victory-gpu/src/queue/behind.rs:742",
+    "group": "victory-gpu / behind",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BOOK",
+    "description": "",
+    "at": "crates/victory-gpu/src/book.rs:77",
+    "group": "victory-gpu / book",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SLOT_CHECK",
+    "description": "`VICTORY_SLOT_CHECK=1`.",
+    "at": "crates/victory-gpu/src/book.rs:86",
+    "group": "victory-gpu / book",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RESIDENCY_PRIORITY",
+    "description": "Whether host memory is given residency priorities by its use (`VICTORY_RESIDENCY_PRIORITY`, on by default; `=0`: all at the system's normal, and no texture block evicted): render targets, depth textures and the staging blocks high (not the shader-visible descriptor heaps: a priority on one removed the device in the tests on an RTX 4060); texture blocks normal, low when no texture in them was used…",
+    "at": "crates/victory-gpu/src/budget.rs:293",
+    "group": "victory-gpu / budget",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_DROP_MIPS",
+    "description": "`VICTORY_TEXTURE_MIP_DROP` (or `VICTORY_TEXTURE_DROP_MIPS`) as read once.",
+    "at": "crates/victory-gpu/src/budget.rs:260",
+    "group": "victory-gpu / budget",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_MIP_DROP",
+    "description": "`VICTORY_TEXTURE_MIP_DROP` (or `VICTORY_TEXTURE_DROP_MIPS`) as read once.",
+    "at": "crates/victory-gpu/src/budget.rs:259",
+    "group": "victory-gpu / budget",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VRAM_BUDGET",
+    "description": "Whether the budget is kept (`VICTORY_VRAM_BUDGET=0`: not).",
+    "at": "crates/victory-gpu/src/budget.rs:54",
+    "group": "victory-gpu / budget",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VRAM_BUDGET_MARGIN_PCT",
+    "description": "The share of the budget kept free of textures, in percent (2 to 30).",
+    "at": "crates/victory-gpu/src/budget.rs:69",
+    "group": "victory-gpu / budget",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VRAM_SHARED_PCT",
+    "description": "The share of the shared group's budget above which the card counts as overflowing, in percent (50 to 98).",
+    "at": "crates/victory-gpu/src/budget.rs:81",
+    "group": "victory-gpu / budget",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CAPTURE",
+    "description": "The folder frames go to, if capturing.",
+    "at": "crates/victory-gpu/src/capture.rs:21",
+    "group": "victory-gpu / capture",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CAPTURE_FRAMES",
+    "description": "Frames listed in `VICTORY_CAPTURE_FRAMES` (comma-separated): saved too, and their draws traced at debug level.",
+    "at": "crates/victory-gpu/src/capture.rs:31",
+    "group": "victory-gpu / capture",
+    "kind": "number",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_CAPTURE_LOG",
+    "description": "Whether `VICTORY_CAPTURE_LOG=1` is set, with a capture folder.",
+    "at": "crates/victory-gpu/src/capture.rs:892",
+    "group": "victory-gpu / capture",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CAPTURE_WORLD",
+    "description": "Whether `VICTORY_CAPTURE_WORLD` is set.",
+    "at": "crates/victory-gpu/src/capture.rs:126",
+    "group": "victory-gpu / capture",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CAPTURE_WORLD_ALSO",
+    "description": "`VICTORY_CAPTURE_WORLD`: also the 2nd and the 6th frame after the first one that ran 500 draws or more (a title's first 3D frames: their numbers depend on how long the menus were shown), and the 30th and the 80th (the title opens with a cutscene made in the engine: later shots of it, in case the first is dark by design). `VICTORY_CAPTURE_WORLD_ALSO` (comma-separated): more frames counted from…",
+    "at": "crates/victory-gpu/src/capture.rs:49",
+    "group": "victory-gpu / capture",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CAPTURE_WORLD_EVERY",
+    "description": "Every how many frames in the world a picture is saved with `VICTORY_CAPTURE_WORLD` (`VICTORY_CAPTURE_WORLD_EVERY`, 8 by default): at 8 the saving takes a fifth of the frame rate, at 150 a timeline of about twenty pictures a run costs next to nothing.",
+    "at": "crates/victory-gpu/src/capture.rs:159",
+    "group": "victory-gpu / capture",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DUMP_TARGETS",
+    "description": "With `VICTORY_DUMP_TARGETS` set: title textures the frames listed in `VICTORY_CAPTURE_FRAMES` render to or write, in first-use order, saved at that frame's present as `frame-<n>-<i>-<resource>-<w>x<h>-f<format>.png` (what each holds at the end of the frame; formats normalized to show structure: floats scaled by their largest value, depth by its range). The host copies are held: the title may…",
+    "at": "crates/victory-gpu/src/capture.rs:385",
+    "group": "victory-gpu / capture",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_STEPS",
+    "description": "The stage (`VICTORY_CARD_STEPS`; off by default): `1` constant buffers of descriptor tables (`Step::Fill` with a slot of its own), `2` the title's buffer copies (`Step::Copy`) too, with the steps of the same submission that depend on them. Only with the relay's second stage (`relay_exact`). Why: eleven dispatches a frame (the skinning passes, in two early submissions) write through a view of the…",
+    "at": "crates/victory-gpu/src/host/card_steps.rs:79",
+    "group": "victory-gpu / card_steps",
+    "kind": "text",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PLACED_ORDER",
+    "description": "Whether a copy at its place in a list ([`place`]) is only in the way of what is done on the card in front of the lists if that stands behind it in them (`VICTORY_PLACED_ORDER=1`; off: wherever it stands), and a submission where it does is cut behind the copy's list ([`cut_for`]). Off: the case did not come up once in runs submit-1 to submit-3, so it has only its tests behind it. The fills of…",
+    "at": "crates/victory-gpu/src/host/card_steps.rs:103",
+    "group": "victory-gpu / card_steps",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PLACED_READS",
+    "description": "Whether a fill behind a copy at its place in a list that reads only bytes the copy writes is done on the card out of the bytes the copy reads (`VICTORY_PLACED_READS=1`; off: the submission is refused for it, [`BEHIND_PLACED`], and waits until the flights have landed). In the boat cutscene of the opening this was the one reason submissions were refused for: 0.2 to 0.5 of them a frame, each a wait…",
+    "at": "crates/victory-gpu/src/host/card_steps.rs:116",
+    "group": "victory-gpu / card_steps",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BARRIER_TEST",
+    "description": "Whether an experiment on barriers is on (`VICTORY_BARRIER_TEST`): bit 0 for `groups` (the title's barrier groups record no wait for earlier shader writes), bit 1 for `indirect` (the pass that bounds an indirect command runs without its two such waits; its state changes stay), both bits for `both`. For timing only: without the waits a shader may read what another has not finished writing.",
+    "at": "crates/victory-gpu/src/copystat.rs:275",
+    "group": "victory-gpu / copystat",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_COPY_MODE",
+    "description": "How copies run: 0 guarded (as always), 1 plain, 2 not at all.",
+    "at": "crates/victory-gpu/src/copystat.rs:179",
+    "group": "victory-gpu / copystat",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAST_CORES",
+    "description": "`VICTORY_FAST_CORES`: 0: no thread asks; 1: the threads a frame waits for one by one; 2 (the default): the threads they share their work with too; 3: those that work beside the rest as well (lists translated, descriptors made): more threads by then than the fast cores run at a time, while the slow ones stood idle.",
+    "at": "crates/victory-gpu/src/cores.rs:48",
+    "group": "victory-gpu / cores",
+    "kind": "number",
+    "default": "2",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HELPER_PRIORITY",
+    "description": "The priority our own threads that a frame waits for, and those they share their work with, run at (`VICTORY_HELPER_PRIORITY=<n>`, a thread priority from -2 to 2; not given: as made, normal, the submitting thread above normal). A frame's timeline in the first gameplay area (run timeline, 2026-11-26) had such threads woken and not running yet for 4-11 ms of its chain: the listing threads up to 5.4…",
+    "at": "crates/victory-gpu/src/cores.rs:82",
+    "group": "victory-gpu / cores",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HEAP_SYNC_ASIDE",
+    "description": "Whether a submission's [`sync_heaps`] is done by a thread of its own beside the rest of the preparing (`VICTORY_HEAP_SYNC_ASIDE=0`: in front of it, as before). It took 13 ms a frame of the submitting thread (session play-1125-0203: 230 changed heap pages and 470,000 slots in 30 submissions). What it makes are the host heap's descriptors, which the card reads: it has to be done before the lists go…",
+    "at": "crates/victory-gpu/src/descriptor.rs:238",
+    "group": "victory-gpu / descriptor",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HEAP_SYNC_EARLY",
+    "description": "How long that thread waits for a submission before it makes a round of its own (`VICTORY_HEAP_SYNC_EARLY=<ms>`, 4 if not given; `0`: none). The title copies its records while it records, and the first submission of a frame found all of them: 8 ms waited for (run cpu-2). A round made meanwhile leaves it those written since.",
+    "at": "crates/victory-gpu/src/descriptor.rs:250",
+    "group": "victory-gpu / descriptor",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LENT_HEAP",
+    "description": "The title's view heap that shaders of a list without one get their views from (`draw.rs`, `bind`): the title's structure builder binds root views only, and the host shows those, and memory by address, through heap slots. The biggest there is. `VICTORY_LENT_HEAP=0`: none, such a dispatch is dropped, as before.",
+    "at": "crates/victory-gpu/src/descriptor.rs:827",
+    "group": "victory-gpu / descriptor",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_OWNERLESS_VIEWS",
+    "description": "How many table entries of views without a resource are kept ([`Views::ownerless`]). Once the shapes of placed views are full (the title makes far more of them than it has kinds of textures: 4,194,304 after half an hour of play), every placed view it writes becomes such an entry, some 15,000 a second: kept for the run they took 16.7 GB after 70 minutes and the frame rate fell by half. A descriptor…",
+    "at": "crates/victory-gpu/src/descriptor.rs:1122",
+    "group": "victory-gpu / descriptor",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PLACED_FOLD",
+    "description": "A placed view as the title gives it carries bytes no view reads: the padding of the resource description (words 1 and 13), of a shader resource view's description (word 3), and the union's words past the member of the view's dimension. The title leaves them as its stack held them, so nearly every view of placed memory was a shape of its own: run leak1 filled the 4,194,304 shapes the records can…",
+    "at": "crates/victory-gpu/src/descriptor.rs:1799",
+    "group": "victory-gpu / descriptor",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PLACED_NORMAL",
+    "description": "",
+    "at": "crates/victory-gpu/src/descriptor.rs:1804",
+    "group": "victory-gpu / descriptor",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SYNC_FINE",
+    "description": "Pages and records [`sync_heaps`] gives a thread at a time (`VICTORY_SYNC_FINE=1`: [`SYNC_PAGES_FINE`] and [`SYNC_AT_A_TIME_FINE`]; off by default: [`SYNC_PAGES`] and [`SYNC_AT_A_TIME`], as before). Ported from Belobug/VIctory-Belobug-AMD a284ca7: a round for a submission finds a dozen pages or so; by eight a job that was two jobs, on two of the six threads, while the submission waited for the…",
+    "at": "crates/victory-gpu/src/descriptor.rs:717",
+    "group": "victory-gpu / descriptor",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SYNC_IN_PLACE",
+    "description": "Whether [`sync_heaps`] reads a changed page's records where they are, each once, and compares each with the one last seen as it reads it, 32 bytes at a time (`VICTORY_SYNC_IN_PLACE=1`; off by default: into a copy of the page first, through the kernel, then compared, as before). Ported from Belobug/VIctory-Belobug-AMD 15ab94e (measured there: the copy and the compare were each a pass over all of…",
+    "at": "crates/victory-gpu/src/descriptor.rs:662",
+    "group": "victory-gpu / descriptor",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VIEW_INLINE",
+    "description": "Whether constant buffer views and views of placed memory are named whole in their records ([`Views`]). On by default; `VICTORY_VIEW_INLINE=0` makes every view a table entry, as before.",
+    "at": "crates/victory-gpu/src/descriptor.rs:1158",
+    "group": "victory-gpu / descriptor",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_REPLAY_PEEK",
+    "description": "",
+    "at": "crates/victory-gpu/src/replay/play/diverge.rs:973",
+    "group": "victory-gpu / diverge",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BAKE_EXACT",
+    "description": "Whether a draw of the title's bake finds the textures it picks by index as title memory has them at that moment (`VICTORY_BAKE_EXACT=0`: as the pass leaves them, as before). The pass looks at a slot whose memory was written or mapped a frame or two later, by when the rest of it has landed, and at one uploaded whole a few frames later again, for a title that fills memory unnoticed: a bake in…",
+    "at": "crates/victory-gpu/src/draw.rs:198",
+    "group": "victory-gpu / draw",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BAKE_TEXTURES_MS",
+    "description": "The milliseconds of every frame the pass that uploads textures picked by index takes before a shader that picks by index has asked for it (`VICTORY_EARLY_TEXTURES_MS`, 12; 0: never, as before), and the milliseconds it may take just before a draw of the title's decoration bake (`VICTORY_BAKE_TEXTURES_MS`, 1500; 0: nothing special). The pass ran only from the first world frame on, where it met some…",
+    "at": "crates/victory-gpu/src/draw.rs:182",
+    "group": "victory-gpu / draw",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_EARLY_TEXTURES_MS",
+    "description": "The milliseconds of every frame the pass that uploads textures picked by index takes before a shader that picks by index has asked for it (`VICTORY_EARLY_TEXTURES_MS`, 12; 0: never, as before), and the milliseconds it may take just before a draw of the title's decoration bake (`VICTORY_BAKE_TEXTURES_MS`, 1500; 0: nothing special). The pass ran only from the first world frame on, where it met some…",
+    "at": "crates/victory-gpu/src/draw.rs:182",
+    "group": "victory-gpu / draw",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HEAP_SPREAD",
+    "description": "Whether the slots looked at again for no write are a part of them at every pass, each slot at every sixteenth (`VICTORY_HEAP_SPREAD=0`: all of them at every sixteenth pass, as before). All at once was some 115 ms on a thread that records the frame, every sixteenth frame (72,000 slots; run record-1: 11 ms a pass in the lines without such a pass, 22 in those of ten frames with one). A slot is…",
+    "at": "crates/victory-gpu/src/draw.rs:714",
+    "group": "victory-gpu / draw",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INDIRECT_BATCH",
+    "description": "Whether indirect executions of one record are clamped in batches (`crate::indirect::batch`; `VICTORY_INDIRECT_BATCH=0`: each on its own, or in windows ([`windows`])). A frame of gameplay has 4,809 indirect executions (a capture: 3,523 mesh draws, 948 dispatches, 338 draws), and with the windows still 2,355 clamps: each a dispatch between two full waits, with the scratch buffer moved twice. The…",
+    "at": "crates/victory-gpu/src/draw.rs:457",
+    "group": "victory-gpu / draw",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INDIRECT_WINDOW",
+    "description": "Whether indirect draws that read record after record of one argument buffer are clamped a window at a time (`VICTORY_INDIRECT_WINDOW=1`; off by default). The title issues its mesh draws one record per call, each from the next slot of the same argument buffer: 3,460 a frame in gameplay, and before each our clamp ran as a compute dispatch of its own between two waits, so the card went from drawing…",
+    "at": "crates/victory-gpu/src/draw.rs:425",
+    "group": "victory-gpu / draw",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MESH_TEST",
+    "description": "An experiment on mesh draws (`VICTORY_MESH_TEST`): 1 for `skip` (none is issued), 2 for `scissor` (each runs its shaders but rasterises one pixel), 0 otherwise. It tells a card hung by a mesh shader from one hung by what the shader's triangles cover.",
+    "at": "crates/victory-gpu/src/draw.rs:619",
+    "group": "victory-gpu / draw",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RECHECK_SOON",
+    "description": "Whether a texture found changed with nothing to tell of it is looked at again in the next frame (`VICTORY_RECHECK_SOON=0`: after four, as before).",
+    "at": "crates/victory-gpu/src/draw.rs:206",
+    "group": "victory-gpu / draw",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SCISSOR_TEST",
+    "description": "An experiment on the title's scissor rectangles (`VICTORY_SCISSOR_TEST=full`): they are all widened to the whole target. The title's room at the start of the prologue lost its walls in five runs of seven, and in those runs the player's body and the world outside were cut by one rectangle around the window (run 85, frame 2046): one run with this on says whether the walls are drawn and cut away by…",
+    "at": "crates/victory-gpu/src/draw.rs:610",
+    "group": "victory-gpu / draw",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WRITE_SKIP",
+    "description": "Whether a buffer range a shader names through an unordered access view is given to shaders as written (snapshot before the submission, compare and write back after) only if that shader's code can store to buffers. The title binds buffers its shaders only read through such views, and every range declared costs a snapshot and a compare of its bytes: 3.97 GB a frame in 31 submissions, 0.49 s of…",
+    "at": "crates/victory-gpu/src/draw.rs:358",
+    "group": "victory-gpu / draw",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DISPLAY_MODE",
+    "description": "The size of the display the console reports: `VICTORY_DISPLAY_MODE=WxH` if set (as a console reports the television it is plugged into: a Series X on a 1080p set lists a 1080p mode), else 3840x2160. shortcut: not yet the host display's own size by default; make it so once a title is seen to render for the mode it is given.",
+    "at": "crates/victory-gpu/src/dxgi.rs:238",
+    "group": "victory-gpu / dxgi",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DISPLAY_REFRESH",
+    "description": "The refresh rates the mode list offers: 60 Hz, and with `VICTORY_DISPLAY_REFRESH=<hz>` (61..=240, e.g. 120) that rate too, as a console on a television with a faster mode lists it. The title looks for a 120 Hz mode to allow 120 Hz frame intervals.",
+    "at": "crates/victory-gpu/src/dxgi.rs:259",
+    "group": "victory-gpu / dxgi",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAST_BOOT",
+    "description": "Fast boot was asked for.",
+    "at": "crates/victory-gpu/src/fastboot.rs:64",
+    "group": "victory-gpu / fastboot",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAST_BOOT_ESC",
+    "description": "START (Esc) is pressed while booting, as well as A: on unless `VICTORY_FAST_BOOT_ESC=0`.",
+    "at": "crates/victory-gpu/src/fastboot.rs:101",
+    "group": "victory-gpu / fastboot",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAST_BOOT_GAP",
+    "description": "",
+    "at": "crates/victory-gpu/src/fastboot.rs:182",
+    "group": "victory-gpu / fastboot",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAST_BOOT_MAX_FRAMES",
+    "description": "",
+    "at": "crates/victory-gpu/src/fastboot.rs:192",
+    "group": "victory-gpu / fastboot",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAST_BOOT_MAX_S",
+    "description": "",
+    "at": "crates/victory-gpu/src/fastboot.rs:195",
+    "group": "victory-gpu / fastboot",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAST_BOOT_SUSTAIN",
+    "description": "",
+    "at": "crates/victory-gpu/src/fastboot.rs:198",
+    "group": "victory-gpu / fastboot",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LOAD_UNPACED",
+    "description": "`VICTORY_LOAD_UNPACED=1` (off by default): while the title draws loading screens, logos and menus (frames that bind fewer than [`THRESHOLD`] render targets), its frame waits end at once, so those frames are not held to the title's 30 fps interval. World frames are paced as before.",
+    "at": "crates/victory-gpu/src/fastboot.rs:124",
+    "group": "victory-gpu / fastboot",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SKIP_CUTSCENES",
+    "description": "`VICTORY_SKIP_CUTSCENES=1` and the world was detected less than [`SKIP_SECONDS`] ago: A is still pressed so the intro cutscene skips.",
+    "at": "crates/victory-gpu/src/fastboot.rs:81",
+    "group": "victory-gpu / fastboot",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAULT_BOOK",
+    "description": "A frame ended.",
+    "at": "crates/victory-gpu/src/faultbook.rs:91",
+    "group": "victory-gpu / faultbook",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAULT_BOOK_AT",
+    "description": "",
+    "at": "crates/victory-gpu/src/faultbook.rs:92",
+    "group": "victory-gpu / faultbook",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FRAME_INTERVAL_US",
+    "description": "`VICTORY_FRAME_INTERVAL_US=<n>`: frames begin every `n` microseconds whatever interval the title sets (16667: 60 a second, 8333: 120, 1000: as fast as frames are made). The title sets 33,333 us (30 a second) against the 60 Hz mode it is offered; it times its own frames with the performance counter, so a shorter interval is a higher frame rate, not a faster game. Values outside 1,000..=1,000,000…",
+    "at": "crates/victory-gpu/src/frame.rs:79",
+    "group": "victory-gpu / frame",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LATE_WAITS",
+    "description": "A blocking wait for an event that has happened since the last wait for it ended (a frame took longer than a tick) ends at once, on the tick that passed: sleeping on to the next one cost 17 ms of every 730 ms frame (run 58: \"2.0 frame waits sleeping 16.8 ms\"). Polls (a time-out shorter than a tick) answer as before. `VICTORY_LATE_WAITS=1` sleeps to the next tick, as before.",
+    "at": "crates/victory-gpu/src/frame.rs:212",
+    "group": "victory-gpu / frame",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FRAMEGEN_HUDLESS",
+    "description": "The colour without the interface is copied in front of the title's interface composite, as for DLSS Frame Generation (`VICTORY_FRAMEGEN_HUDLESS=0`: not).",
+    "at": "crates/victory-gpu/src/streamline/fsr.rs:443",
+    "group": "victory-gpu / fsr",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FSR_FRAMEGEN",
+    "description": "`VICTORY_FSR_FRAMEGEN=1`.",
+    "at": "crates/victory-gpu/src/streamline/fsr.rs:303",
+    "group": "victory-gpu / fsr",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FSR_FRAMEGEN_DEBUG",
+    "description": "`VICTORY_FSR_FRAMEGEN_DEBUG=1`: tear and pacing lines drawn.",
+    "at": "crates/victory-gpu/src/streamline/fsr.rs:761",
+    "group": "victory-gpu / fsr",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_HEAP_SYNC_AT_SUBMIT",
+    "description": "Whether the switch is on.",
+    "at": "crates/victory-gpu/src/heap_marks.rs:35",
+    "group": "victory-gpu / heap_marks",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BURY_LAG",
+    "description": "How many submissions later than it could (the last one that may use it has finished) an object let go is dropped, and a host list that has run is reset, about two frames: the device losses of the night of 2026-11-25 were page faults in memory nothing of ours named any more, at no command in particular. Objects let go while nothing runs wait as well: lists recorded and not yet sent may name them.…",
+    "at": "crates/victory-gpu/src/host.rs:518",
+    "group": "victory-gpu / host",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_D3D12_BACKGROUND",
+    "description": "`VICTORY_D3D12_BACKGROUND=0`: the runtime's background work (the driver compiling shaders again on the \"D3D Background Thread\"s, for minutes after pipelines were made or loaded) is switched off. An experiment: while those threads ran, the same shot took 1,000-1,200 ms a frame, and 830-950 ms from the moment they stopped (run 54, 08:32:01 to 08:32:06). Left as it is by default: whether the card is…",
+    "at": "crates/victory-gpu/src/host.rs:1020",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_D3D12_DEBUG",
+    "description": "The debug layer only in builds with diagnostics.",
+    "at": "crates/victory-gpu/src/host.rs:927",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_D3D12_GBV",
+    "description": "GPU-based validation (`VICTORY_D3D12_GBV`): out-of-range descriptor heap indices and the like become messages naming the command instead of page faults. Without state tracking (directly indexed textures are not transitioned).",
+    "at": "crates/victory-gpu/src/host.rs:938",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_D3D12_WARP",
+    "description": "Diagnostics: the software adapter, on which a shader's wild access is an access violation in this process (a crash report with the address and instruction) instead of a GPU fault and driver reset.",
+    "at": "crates/victory-gpu/src/host.rs:976",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_DYNAMIC_SLOTS",
+    "description": "[`DYNAMIC`] for a heap of `count` title slots whose null slot is `null` (0: none): up to four times as many where the host heap has the room (a host that takes more than [`PORTABLE_VIEWS`]; `VICTORY_DYNAMIC_SLOTS` sets the most). 2^18 ran out in the title's bigger places (session play-1125-0127: 27,000 to 35,000 tables a frame, up to 3,285 of them refused, with 2,639 indirect draws and…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:1970",
+    "group": "victory-gpu / host",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HEAP_SYNC",
+    "description": "Whether new records of draws' tables are left to the draws (`VICTORY_HEAP_SYNC=all`: every new record is mirrored at once, as it first was). The title builds each draw's tables in its heap by copying records there as bytes: 60,000 to 210,000 a frame in its world (session play-1125-0127), 0.9 microseconds each on the submitting thread and 1.4 more in the buffer pass they were all handed to, 120 to…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:3934",
+    "group": "victory-gpu / host",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_KEEP_FREED",
+    "description": "Whether memory the card was given stays with it while there is room (on by default; `VICTORY_KEEP_FREED=0`: it is given back as before). A shader that reads past a view (a raw load through a typed, structured or constant buffer view has no end on AMD: `indirect::tests::raw_loads_past_views`) or through a slot that shows wrong data reads whatever lies there, and nothing happens; where memory was…",
+    "at": "crates/victory-gpu/src/host.rs:379",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_KEEP_SHOWN",
+    "description": "Whether a slot that is written with a view of another texture goes on showing the one it shows until the new one is made and its upload has run (`VICTORY_KEEP_SHOWN`): 0: never, it reads as zeros, then as the neutral texture; 1: one of the same kind in another place or size; 2: any of the same dimension.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:5286",
+    "group": "victory-gpu / host",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_KEEP_VIEWS",
+    "description": "Whether a slot written with another view of the placed texture it shows keeps showing the old one until the new is made; `VICTORY_KEEP_VIEWS=0` makes it null at once, as before.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:5210",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_QUEUE_HOST_TEXTURES",
+    "description": "Whether a slot's record of a texture object the host renders to or writes (a target, depth or unordered access texture: not `resource::title_fills`) is queued for the pass over textures picked by index, as any texture (`VICTORY_QUEUE_HOST_TEXTURES=0`: it is not; the slot leaves the queue as a buffer view's would). The pass takes such a slot and finds nothing to bring up to date: it neither makes…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:1172",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_QUEUE_MARKS",
+    "description": "Whether the queue's marks ([`QueueMarks`]) spare its lock (`VICTORY_QUEUE_MARKS=0`: not).",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:1129",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_QUICK_MIRROR",
+    "description": "Whether a slot already made from its record is told so without the lock (`VICTORY_QUICK_MIRROR=0`: with it, as before).",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:5371",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RAW_VIEWS",
+    "description": "Whether view heaps keep a raw twin of every buffer view of the title's slots, which shaders read that pick buffers by an index they compute (`victory_shader::emit::raw_views` says why; `VICTORY_RAW_VIEWS=0`: they read the title's slots themselves, as before). Needs a host that takes heaps of 2^22 views.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:1894",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RAW_VIEW_CLAMP",
+    "description": "Bound dynamic raw views to their host buffer. Set VICTORY_RAW_VIEW_CLAMP=0 to use the requested range without querying the host width. From fxceless/victory-fork pull request 1266 by lichenlang89 (dd5e8c9e), as carried in CuteBooty/victory-8gb.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:23",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ROOT_SRV_DIRECT",
+    "description": "Whether the title's root SRVs are bound as one-view tables of the buffer's host copy, whose reads past its end return zeros, rather than as root descriptors, which have no size: a mesh shader's vertex fetch has no record limit, and a read past the copy reaches whatever the host placed after it (memory it has freed: the device is removed, upstream PR #493). `VICTORY_ROOT_SRV_DIRECT=1` goes back to…",
+    "at": "crates/victory-gpu/src/pipeline/host.rs:355",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SHOW_AFTER",
+    "description": "Whether a title slot shows a texture that is new to it only once the submission with its upload has finished (`VICTORY_SHOW_AFTER=1`; off). Shown at once, the lists already on the card read it by index while it is made: all three losses whose report had the address book (n08, n11, n15) were page faults in a texture made and shown in the last tenth of a second.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:339",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SHOW_NEW_LATER",
+    "description": "Whether a title slot that would show a texture made while submissions begun before it may still run shows it only once those have finished (`VICTORY_SHOW_NEW_LATER=1`; off: at once, as before). Also an A/B switch in diag builds (`VICTORY_AB`). Ported from Belobug/VIctory-Belobug-AMD 4cd2d13 and 91018a5, where it is on by default: [`show_after`] leaves out slots made \"at once\" from a draw's table,…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:363",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SLOT_HOLDS",
+    "description": "Makes slot `index` (a dynamic one) a constant buffer view of host memory, `size` bytes at `gpu` of `buffer`, which the slot holds. The list holds it too, until it is reset; the slot shows it until it is made again, and a shader that picks the slot by an index it computes from wrong data reads it through there. The list's scratch chunks go back to the pool and are freed past its limit: session n02…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:3818",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SPANS_QUICK",
+    "description": "Whether a slot's write of no placed texture view leaves `placed` alone when the slot is not in it ([`HostHeap::spanned`]; `VICTORY_SPANS_QUICK=1`; off by default: its lock is taken for every write, as before). Ported from Belobug/VIctory-Belobug-AMD a284ca7 (on by default there). Every record the pass over records copied as bytes mirrors went by that one lock of the heap, from six threads, with…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:261",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STALE_TEXTURES",
+    "description": "When a view the title writes makes older views of other memory stale ([`Rule`]): where it starts in the block of their smallest levels, by default; `VICTORY_STALE_TEXTURES=0`: never, as before; `VICTORY_STALE_TEXTURES=overlap`: wherever their spans overlap, the rule until run 188.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:930",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SWEEP",
+    "description": "The in-place probe and census, if asked for (`VICTORY_INPLACE_PROBE`).",
+    "at": "crates/victory-gpu/src/host.rs:440",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TABLED_REREAD",
+    "description": "Whether a table read of a slot the queue holds leaves it out also when the slot was read through a table before in the same frame (`VICTORY_TABLED_REREAD=1`; off: once a frame, as before). A slot leaves the queue at its first table read of a frame only. The title rewrites tables' slots while it records (a table per draw), so a slot written after that read waits in the queue `TABLED_GRACE` frames…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:1060",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TABLED_TEXTURES",
+    "description": "Whether slots draws read through tables leave the queue of textures picked by index; `VICTORY_TABLED_TEXTURES=1` keeps them in it as before.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:1038",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_AWAY_MS",
+    "description": "The memory of the texture title slot `index` views is not mapped (any more): a host slot made from it becomes null again, so that the host copy can be let go (`crate::resource::let_go_idle`; a slot keeps what it views). True if the slot was made. Not at the first look: a title that moves a texture in its streaming memory unmaps it before it maps it again, and what was shown went black for the…",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:2791",
+    "group": "victory-gpu / host",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_KEEP",
+    "description": "Effective idle timeout (in milliseconds) for VRAM-backed host textures, scaled down under VRAM pressure. Never returns less than 1,000 ms so handles not yet recorded into a list or slot remain protected. With room on the card nothing has to go: in session play-1125-0127 88,000 of them (31 GB) went after 5 s with 7 GB of the card free, and 24,700 (12 GB) had to be made and uploaded again.…",
+    "at": "crates/victory-gpu/src/host.rs:191",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TRAIL",
+    "description": "The entries kept.",
+    "at": "crates/victory-gpu/src/host.rs:597",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VIEW_BYTES",
+    "description": "Whether views off their copy's elements get a copy of their own bytes. On by default; `VICTORY_VIEW_BYTES=0` leaves them null, as before.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:1730",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VIEW_COPY",
+    "description": "",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:4247",
+    "group": "victory-gpu / host",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VIEW_EXTENT",
+    "description": "Whether a buffer view is brought up to date in the host copy its slot shows ([`buffer_copy`]). On by default; `VICTORY_VIEW_EXTENT=0` looks the copy up by the view's range alone, as before.",
+    "at": "crates/victory-gpu/src/descriptor/host.rs:4398",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VRAM_BUDGET_MB",
+    "description": "The host GPU, created on first use; `None` without one (a run then behaves as before: nothing executes). The most of the card's memory taken as this process's budget, in bytes, whatever the system gives (`VICTORY_VRAM_BUDGET_MB=<n>`, 2048 at least; not given: the system's budget). The texture queue's line, the card copies of title buffers and what is kept for render targets are all sized from the…",
+    "at": "crates/victory-gpu/src/host.rs:900",
+    "group": "victory-gpu / host",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAIT_RESIDENT",
+    "description": "Whether new memory is made resident, and waited for, before anything can name it (on by default; `VICTORY_WAIT_RESIDENT=0`: as before). A heap or resource of the default kind is resident once it is made, but its mapping into the card's address space is work of the system's that runs later: only lists sent after it wait for it. Lists sent before run on, and read our descriptor heaps as they are: a…",
+    "at": "crates/victory-gpu/src/host.rs:232",
+    "group": "victory-gpu / host",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BENCH_CS",
+    "description": "What the passes over copies in the card's memory cost on the card (ignored: a measurement): rounds of a few passes of some pieces and a wait, as a frame has them. `VICTORY_BENCH_CS=<file>` times another source of the shader.",
+    "at": "crates/victory-gpu/src/indirect.rs:973",
+    "group": "victory-gpu / indirect",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BENCH_N",
+    "description": "Whether lists on the card may read a texture of a block made after they were sent, through a slot they read by index (ignored: a measurement that loses the device, so each way runs in a process of its own; `VICTORY_BENCH_S` seconds a way, 30; `VICTORY_BENCH_N` runs of each, 3). Threads (`VICTORY_BENCH_THREADS`, 4) make blocks of 64 MiB, a texture in each and its view, and copies the view into a…",
+    "at": "crates/victory-gpu/src/indirect.rs:1775",
+    "group": "victory-gpu / indirect",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BENCH_S",
+    "description": "Whether the card can read a texture's descriptor half written (ignored: a measurement of the card, `VICTORY_BENCH_S` seconds a way, 5). Two slots change between a texture of 64x64 and one of 2048x2048 as fast as a thread can write them, while groups that each load the descriptor anew ask its size and read its last texel: size and texel of two textures are one descriptor half written. (Both lie in…",
+    "at": "crates/victory-gpu/src/indirect.rs:1198",
+    "group": "victory-gpu / indirect",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BENCH_THREADS",
+    "description": "Blocks; microseconds making a block, the longest; waiting, the longest.",
+    "at": "crates/victory-gpu/src/indirect.rs:1909",
+    "group": "victory-gpu / indirect",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BENCH_WARP",
+    "description": "Whether the card can read a texture's descriptor half written (ignored: a measurement of the card, `VICTORY_BENCH_S` seconds a way, 5). Two slots change between a texture of 64x64 and one of 2048x2048 as fast as a thread can write them, while groups that each load the descriptor anew ask its size and read its last texel: size and texel of two textures are one descriptor half written. (Both lie in…",
+    "at": "crates/victory-gpu/src/indirect.rs:1195",
+    "group": "victory-gpu / indirect",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BLOCK_WAY",
+    "description": "Whether lists on the card may read a texture of a block made after they were sent, through a slot they read by index (ignored: a measurement that loses the device, so each way runs in a process of its own; `VICTORY_BENCH_S` seconds a way, 30; `VICTORY_BENCH_N` runs of each, 3). Threads (`VICTORY_BENCH_THREADS`, 4) make blocks of 64 MiB, a texture in each and its view, and copies the view into a…",
+    "at": "crates/victory-gpu/src/indirect.rs:1772",
+    "group": "victory-gpu / indirect",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INDIRECT_REST",
+    "description": "Whether a record that does not fit in what is left of its list's budget takes the rest, so that every record after it runs empty too (`VICTORY_INDIRECT_REST=1`; off by default so one oversized record takes nothing and later valid draws still run).",
+    "at": "crates/victory-gpu/src/indirect.rs:302",
+    "group": "victory-gpu / indirect",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INDIRECT_WIDE",
+    "description": "The most groups in x that an indirect dispatch runs as the title asks: 65,535 is the most D3D12 names for a dispatch, 2^20 ([`SOURCE`]'s GROUPS) what is bounded here anyway (`VICTORY_INDIRECT_WIDE=0`: 65,535; a record that asks for more still runs 65,535). The title's tile lists are dispatches of one group per tile, and two of them are classes of the picture's 8x4 tiles, 115,200 in all at…",
+    "at": "crates/victory-gpu/src/indirect.rs:281",
+    "group": "victory-gpu / indirect",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INPLACE",
+    "description": "`VICTORY_INPLACE`: 0 (unset) off. 1: a window of title memory outside buffers that lies in private memory committed whole is not copied: a part of the title's allocation is opened as a host heap and the window is a buffer placed over it ([`place_for`]). 2: title buffers too, except the big ones in the card's memory. What stage 1 covers is private memory (`XMemVirtualAlloc`'s). View memory (the…",
+    "at": "crates/victory-gpu/src/inplace.rs:89",
+    "group": "victory-gpu / inplace",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INPLACE_MB",
+    "description": "The most title memory in place at once, in bytes (`VICTORY_INPLACE_MB`, 4096): opening locks the pages into the PC's memory, also those the title never touched.",
+    "at": "crates/victory-gpu/src/inplace.rs:97",
+    "group": "victory-gpu / inplace",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INPLACE_PROBE",
+    "description": "`VICTORY_INPLACE_PROBE`: 0 (unset) nothing; 1 the probe on memory of its own at the first sweep, and the census 30 and 150 seconds later; 2 also opens one part of the title's own memory for a moment at the first census.",
+    "at": "crates/victory-gpu/src/inplace.rs:62",
+    "group": "victory-gpu / inplace",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INPLACE_PROBE_MB",
+    "description": "",
+    "at": "crates/victory-gpu/src/inplace.rs:1280",
+    "group": "victory-gpu / inplace",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PIPELINE_BOOK",
+    "description": "`VICTORY_PIPELINE_BOOK=1`: the pipelines the title creates are kept.",
+    "at": "crates/victory-gpu/src/pipeline/known.rs:43",
+    "group": "victory-gpu / known",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAND",
+    "description": "See the file.",
+    "at": "crates/victory-gpu/src/land.rs:46",
+    "group": "victory-gpu / land",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAND_ANYTIME",
+    "description": "Whether a piece is put through a view of ours while the runtime changes a mapping too (`VICTORY_LAND_ANYTIME=0`: through the title's address, as before). While the world streams a change is under way nearly all the time (pages are mapped in groups, eight threads side by side: 28 of 1,620 pieces a frame went through a view of ours in run textures-4, 630 in run n03). Put through the title's address…",
+    "at": "crates/victory-gpu/src/land.rs:478",
+    "group": "victory-gpu / land",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAND_BESIDE",
+    "description": "Whether views of the title's pages are written through one of ours.",
+    "at": "crates/victory-gpu/src/land.rs:62",
+    "group": "victory-gpu / land",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAND_SKIP",
+    "description": "Whether pieces an earlier fetch holds as they are now are left out ([`Had`]; `VICTORY_LAND_SKIP=1`, off by default: counted either way).",
+    "at": "crates/victory-gpu/src/land.rs:69",
+    "group": "victory-gpu / land",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAND_TAKEN",
+    "description": "Whether a copy a landing went through is noted as up to date with it (`VICTORY_LAND_TAKEN=0`: it is not, and the next refresh copies the 64 KiB again and sends them up to the card, as before). What a landing puts into title memory the copy holds already: the card wrote it there, and a copy in the card's memory was given it on the CPU's side by the same merge. But the block counted as written, for…",
+    "at": "crates/victory-gpu/src/land.rs:514",
+    "group": "victory-gpu / land",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAND_THREADS",
+    "description": "How many threads land, the relay's own counted (`VICTORY_LAND_THREADS`).",
+    "at": "crates/victory-gpu/src/land.rs:54",
+    "group": "victory-gpu / land",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_UNDER_THREADS",
+    "description": "[`Pool::each`] on threads kept for the title's bytes under flights' writes (`VICTORY_UNDER_THREADS`, 6 with this one).",
+    "at": "crates/victory-gpu/src/land.rs:339",
+    "group": "victory-gpu / land",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VIEW_THREADS",
+    "description": "Calls `f` with every number below `count`, on this thread and on threads kept for making descriptors (`VICTORY_VIEW_THREADS`, 4 with this one, 6 for records; 1: on this one alone). Those for `records`, the heaps' records copied as bytes, are others than those for the views picked by index: submissions wait for the first, lists for the second, and each kept the other waiting.",
+    "at": "crates/victory-gpu/src/land.rs:354",
+    "group": "victory-gpu / land",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_EARLY_ALL",
+    "description": "Whether the title pipeline with `key` was requested in this or an earlier run. `VICTORY_EARLY_ALL=1`: every title pipeline is started at creation, requested before or not, so that the driver's own cache holds it for later runs.",
+    "at": "crates/victory-gpu/src/pipeline/library.rs:1003",
+    "group": "victory-gpu / library",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIBRARY_HANDLE",
+    "description": "Whether the mapped library file's handle is kept open while it is mapped (see the module's notes: without it a save in the same run turns the mapping's pages into zeros as they leave memory). On by default; `VICTORY_LIBRARY_HANDLE=0` closes it after mapping, as before.",
+    "at": "crates/victory-gpu/src/pipeline/library.rs:106",
+    "group": "victory-gpu / library",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIBRARY_LOCK",
+    "description": "With `VICTORY_LIBRARY_LOCK=1`: held by every library call, as before.",
+    "at": "crates/victory-gpu/src/pipeline/library.rs:494",
+    "group": "victory-gpu / library",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIBRARY_MAP",
+    "description": "Whether the library's file is mapped ([`Blob`]) and saved through a mapping. On by default; `VICTORY_LIBRARY_MAP=0` uses buffers, as before.",
+    "at": "crates/victory-gpu/src/pipeline/library.rs:97",
+    "group": "victory-gpu / library",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIBRARY_OWN",
+    "description": "The library's file in the cache folder ([`library_file_for`]; the module's notes). `VICTORY_LIBRARY_OWN=0`: [`SHARED_FILE`].",
+    "at": "crates/victory-gpu/src/pipeline/library.rs:555",
+    "group": "victory-gpu / library",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIBRARY_STATIC_SAMPLERS",
+    "description": "`VICTORY_LIBRARY_STATIC_SAMPLERS=1`: pipelines with static samplers are loaded from and stored in the library too, as before.",
+    "at": "crates/victory-gpu/src/pipeline/library.rs:318",
+    "group": "victory-gpu / library",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIBRARY_TRIM",
+    "description": "Lets the mapped library file's pages go from the process's memory once no pipeline has been loaded for ten seconds. The host reads nearly the whole file while the early pipelines load (run 65: all 1,490 MB of it were in the process's memory a minute in, and 1,300 MB still at the end, on a PC with 2 GB free); after that it reads the file again only when a new pipeline loads. Pages let go stay in…",
+    "at": "crates/victory-gpu/src/pipeline/library.rs:437",
+    "group": "victory-gpu / library",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_COPY_OVER_TITLE",
+    "description": "The first copy into a texture of the title's: what it does not write is zeros, as in a texture that was an allocation of its own (`VICTORY_COPY_OVER_TITLE=title`: what title memory holds, which may be another texture's: specks on the waitress's forehead were left in run n04). (The host copy is cut from a block and held whatever lay there, and no upload is made once a copy wrote it: the atlas the…",
+    "at": "crates/victory-gpu/src/list.rs:1405",
+    "group": "victory-gpu / list",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CUT_WRITES",
+    "description": "",
+    "at": "crates/victory-gpu/src/list.rs:2504",
+    "group": "victory-gpu / list",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIST_POOL",
+    "description": "Whether host lists that have run are used again (on by default; `VICTORY_LIST_POOL=0`: each is made new and thrown away, as before).",
+    "at": "crates/victory-gpu/src/list.rs:507",
+    "group": "victory-gpu / list",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIST_POOL_AGE",
+    "description": "Once a second (`crate::host`'s sweep): lets go of idle host lists that rested long ([`idle_to_drop`]): for [`idle_trim`]'s time when that is set, else for `crate::host::ram_idle_ms` (2 to 10 s by free memory; five minutes with 12 GiB free on large PCs). A command allocator keeps the memory of the largest list ever recorded in it over every reset, so up to [`IDLE_MOST`] lists kept at their…",
+    "at": "crates/victory-gpu/src/list.rs:479",
+    "group": "victory-gpu / list",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIST_POOL_IDLE_S",
+    "description": "After how many seconds an idle list nobody took is destroyed, with its command allocators: `VICTORY_LIST_POOL_IDLE_S=<seconds>`, or with `VICTORY_ALLOCATOR_TRIM=1` its time (`crate::host::allocator_trim`); neither: never, as before. The pool is last in, first out, so the oldest entries are the surplus of a spike.",
+    "at": "crates/victory-gpu/src/list.rs:331",
+    "group": "victory-gpu / list",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_READ_BACK",
+    "description": "",
+    "at": "crates/victory-gpu/src/list.rs:1498",
+    "group": "victory-gpu / list",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAIT_ASK",
+    "description": "",
+    "at": "crates/victory-gpu/src/list.rs:2301",
+    "group": "victory-gpu / list",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ACTIVATE_RAYS",
+    "description": "The screen probes' ray activation runs without the structure builder too: left out, the probes kept stale values and surfaces lit mostly by them took a magenta or violet cast (papers on a wall, irises), at no frame-rate gain (bisected and measured by a tester, issue #2 of the public repository, 2026-11-27). `VICTORY_ACTIVATE_RAYS=0`: left out, as before.",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:126",
+    "group": "victory-gpu / make",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_LEAVE_OUT",
+    "description": "Shader hashes whose pipelines are left out in every build (`VICTORY_LEAVE_OUT=<16 hex digits>[,..]`; `VICTORY_SKIP_PIPELINES` does the same in diagnostics builds only). The decal heap's `CS_DefragHeap_ComputeRelocations` (02384a60fda6f2d0), translatable for 32-lane hosts through host waves that meet by spinning, took 11.85 ms of the card a frame in the first gameplay area (timing run, 2026-11-26).",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:69",
+    "group": "victory-gpu / make",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_PIPELINE_LOWEST",
+    "description": "Below the title's own threads (loading, recording), and the streaming one, which is below normal itself (`VICTORY_PIPELINE_LOWEST=0`: level with it, as before).",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:600",
+    "group": "victory-gpu / make",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PIPELINE_RAM_GATE",
+    "description": "Whether host pipelines are made one at a time while memory is short ([`ram_gate`]; on by default, `VICTORY_PIPELINE_RAM_GATE=0`: as many at once as there are workers, as before).",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:637",
+    "group": "victory-gpu / make",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PIPELINE_SLOW",
+    "description": "How many workers may make pipelines at once that are known to take long and that no draw has asked for: a quarter of them. On a fresh cache (a change of the translator or the driver) the early list begins with programs that take tens of seconds each: all 16 workers were in them through the whole of the title's loading, 97 pipelines made in 20 s, and the first minute and a half of the world ran at…",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:447",
+    "group": "victory-gpu / make",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PIPELINE_WAIT_MS",
+    "description": "Waiting allowed per title frame, over all threads.",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:271",
+    "group": "victory-gpu / make",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PIPELINE_WAIT_SHARED",
+    "description": "Whether the frame's budget is one for all threads together: a thread that waits takes what is left of it and gives back what it did not use. Counted only when a wait had ended, the budget was one per thread: each of the title's five recording threads began its first wait of a frame with nothing counted yet and waited the whole half second, 2.5 s of waiting in every frame in which pipelines were…",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:364",
+    "group": "victory-gpu / make",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PIPELINE_WORKERS",
+    "description": "Starts the workers ([`worker_count`]) on first use.",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:584",
+    "group": "victory-gpu / make",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RT_RESOLVE",
+    "description": "Without BVH, ~1,000 CS_RaytracingResolve shaders shade no hits while clogging the cold compiler queue; skip unless VICTORY_RT_RESOLVE=1.",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:113",
+    "group": "victory-gpu / make",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RT_SKIN",
+    "description": "The title's `bvh_skinning` programs pose every animated mesh once more only for the ray-tracing structures; with every ray a miss (`victory_shader::emit::rt_miss`, which needs the builder off) nothing reads what they write. From the 8 GB RTX 3070 fork (victory-scarlett-3070-scarlett-fox, after PR #619). `VICTORY_RT_SKIN=1`: made all the same.",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:138",
+    "group": "victory-gpu / make",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SCREEN_WAIT_MS",
+    "description": "As [`wait_budget`], for passes over the screen (`VICTORY_SCREEN_WAIT_MS`, 10 s; 0: like the others). Below the title's 30 s watchdog.",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:285",
+    "group": "victory-gpu / make",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WATER_LIGHT",
+    "description": "The light in the water's volume, in tiles (`water_shading:CS_TransmissionVolumetrics_Tiled` and `_Tiled_LocalLights`, GTA VI 1.0.2.1): programs of one 64-lane wave a group, which a host of 32-lane waves gets in the wave-wide form only (`victory_shader::emit`, 4 and 7 branches taken wave-wide). In that form they leave whole tiles of open water dark, around boats, along shores and under bridges,…",
+    "at": "crates/victory-gpu/src/pipeline/make.rs:93",
+    "group": "victory-gpu / make",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BVH_SIZES_WAIT",
+    "description": "Whether a submission that asks for the sizes of structures is waited for, and landed, before the title goes on (`VICTORY_BVH_SIZES_WAIT=1`; off). Off: it does not help. In run light-15, with it, 33 of 154 copies had the slot's old size still (all of them recorded one frame after the size was asked for) against 53 of 230 in light-11, 48 of 275 dynamic structures were good, and the title asks in…",
+    "at": "crates/victory-gpu/src/memory.rs:854",
+    "group": "victory-gpu / memory",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BVH_TRACE",
+    "description": "By structure, what its size was when last seen to change.",
+    "at": "crates/victory-gpu/src/memory.rs:1126",
+    "group": "victory-gpu / memory",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MEMORY_DUMP",
+    "description": "",
+    "at": "crates/victory-gpu/src/memory.rs:1232",
+    "group": "victory-gpu / memory",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FPS_LINE",
+    "description": "Whether the frame-rate line is shown at the top while the menu is closed (`VICTORY_FPS_LINE=0`: not; the menu changes it).",
+    "at": "crates/victory-gpu/src/host/menu.rs:320",
+    "group": "victory-gpu / menu",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MENU_FILE",
+    "description": "",
+    "at": "crates/victory-gpu/src/host/menu.rs:754",
+    "group": "victory-gpu / menu",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MENU_OPEN",
+    "description": "`VICTORY_MENU_OPEN=1`: shown from the start (to look at it in a run nobody presses keys in).",
+    "at": "crates/victory-gpu/src/host/menu.rs:506",
+    "group": "victory-gpu / menu",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MENU_PLAY",
+    "description": "Starts the launcher again in a new console, a few seconds on, and ends this run. `preload`: the launcher makes every shader first (`VICTORY_PRELOAD=1`, for that start alone).",
+    "at": "crates/victory-gpu/src/host/menu.rs:775",
+    "group": "victory-gpu / menu",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MNK_BINDINGS",
+    "description": "The file the game was started with (VICTORY_MNK_BINDINGS), if any.",
+    "at": "crates/victory-gpu/src/host/menu.rs:1163",
+    "group": "victory-gpu / menu",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_INDIRECT_MERGE",
+    "description": "Whether executions are joined (`VICTORY_INDIRECT_MERGE=1`).",
+    "at": "crates/victory-gpu/src/indirect/merge.rs:52",
+    "group": "victory-gpu / merge",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PANEL",
+    "description": "The texts are put into one of these in turn: the card reads the others, at most half a second old.",
+    "at": "crates/victory-gpu/src/host/panel.rs:42",
+    "group": "victory-gpu / panel",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PICKED_MB",
+    "description": "Bytes looked at in turn per frame (`VICTORY_PICKED_MB`).",
+    "at": "crates/victory-gpu/src/picked.rs:76",
+    "group": "victory-gpu / picked",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PICKED_WRITES",
+    "description": "`VICTORY_PICKED_WRITES`: 0 (off), 1 (what is found is declared, so that no refresh sends title memory over it while a flight may write it, and not landed), 2 (landed too).",
+    "at": "crates/victory-gpu/src/picked.rs:60",
+    "group": "victory-gpu / picked",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BVH_QUARANTINE",
+    "description": "`VICTORY_BVH_QUARANTINE=1`: what the structure builder's stages store stays in the host's copies and is not copied back into title memory. A check for a first run of the whole builder: a stage that stores where it should not can then not reach the title's own objects (run 98), and the programs that walk the structures read the host's copies anyway. shortcut: not a way to run: the title also reads…",
+    "at": "crates/victory-gpu/src/pipeline.rs:307",
+    "group": "victory-gpu / pipeline",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SHADER_SAVE",
+    "description": "`VICTORY_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as translated (`.dxil`), by the hash crash reports name it with",
+    "at": "crates/victory-gpu/src/pipeline.rs:154",
+    "group": "victory-gpu / pipeline",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SKIP_PIPELINES",
+    "description": "",
+    "at": "crates/victory-gpu/src/pipeline.rs:505",
+    "group": "victory-gpu / pipeline",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_COPIES_IN_PLACE",
+    "description": "The title's buffer copies, done on the card at their place in the list (`VICTORY_COPIES_IN_PLACE`, on by default; `0`: all at submission, on the CPU, as before). A buffer copy was done in title memory when its list was submitted, before any draw of the submission ran, and the host copies refreshed after it. That is another order than the list's: draws ahead of the copy read what it put; of two…",
+    "at": "crates/victory-gpu/src/host/place.rs:43",
+    "group": "victory-gpu / place",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_REPLAY_GBV",
+    "description": "Every shader access checked on the card: very slow.",
+    "at": "crates/victory-gpu/src/replay/play.rs:3534",
+    "group": "victory-gpu / play",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_REPLAY_KEEP",
+    "description": "`VICTORY_REPLAY_KEEP=<file>`: contents only of the resources whose numbers the file lists (what a few commands read, from `--flow`): the others stay as made.",
+    "at": "crates/victory-gpu/src/replay/play.rs:1535",
+    "group": "victory-gpu / play",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_REPLAY_LEAN",
+    "description": "`VICTORY_REPLAY_KEEP=<file>` with `VICTORY_REPLAY_LEAN=1`: only the resources the file lists are made at all (a few commands on another vendor's card).",
+    "at": "crates/victory-gpu/src/replay/play.rs:797",
+    "group": "victory-gpu / play",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_REPLAY_STEPS",
+    "description": "`VICTORY_REPLAY_STEPS=<n>`: the state changes in lists of n, each waited for and counted in the log (to find the one another vendor's card stops at).",
+    "at": "crates/victory-gpu/src/replay/play.rs:1550",
+    "group": "victory-gpu / play",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_REPLAY_VENDOR",
+    "description": "`VICTORY_REPLAY_VENDOR=<hex>`: the first adapter of that vendor instead of the one recorded on (1002: AMD, whose waves can be the console's 64 lanes).",
+    "at": "crates/victory-gpu/src/replay/play.rs:3560",
+    "group": "victory-gpu / play",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POOL_DRAIN",
+    "description": "(`VICTORY_POOL_DRAIN`, on by default; `=0`: off, as before) Texture blocks follow what is in them. Once a second the blocks that hold something past what their bytes need at `VICTORY_POOL_DRAIN_PCT` (90) % are marked, the sparsest ones; a new piece goes into them only when no other block that holds something can take it (counted), and always before an empty block or a new one. Their textures go…",
+    "at": "crates/victory-gpu/src/pool.rs:557",
+    "group": "victory-gpu / pool",
+    "kind": "text",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POOL_DRAIN_PCT",
+    "description": "(`VICTORY_POOL_DRAIN`, on by default; `=0`: off, as before) Texture blocks follow what is in them. Once a second the blocks that hold something past what their bytes need at `VICTORY_POOL_DRAIN_PCT` (90) % are marked, the sparsest ones; a new piece goes into them only when no other block that holds something can take it (counted), and always before an empty block or a new one. Their textures go…",
+    "at": "crates/victory-gpu/src/pool.rs:560",
+    "group": "victory-gpu / pool",
+    "kind": "number",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POOL_SMALL",
+    "description": "Whether textures of 64 KiB and less are placed at multiples of 4 KiB in their block, where the host allows it (as before; `VICTORY_POOL_SMALL=0`: at multiples of 64 KiB, as every other texture). Ported from Belobug/VIctory-Belobug-AMD c278f0d, where 64 KiB multiples are the default: the two device losses of the night of 2026-11-25 with the pool in that fork's report (runs steps-ab2 and start-3)…",
+    "at": "crates/victory-gpu/src/pool.rs:958",
+    "group": "victory-gpu / pool",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POOL_STATS",
+    "description": "Whether the texture blocks are counted in the log every five seconds (`VICTORY_POOL_STATS=1`; off by default): how full the blocks are, how their free bytes lie, the textures by the size of their pieces, and what the small ones would hold at multiples of 4 KiB ([`small_placement`]), which costs one more question of the host for each texture made. What it showed on an RTX 4070 Laptop (8 GiB),…",
+    "at": "crates/victory-gpu/src/pool.rs:759",
+    "group": "victory-gpu / pool",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RIPE_BLOCKS",
+    "description": "How many blocks of textures are made ahead, so that one has been there for a while when its first piece is taken (`VICTORY_RIPE_BLOCKS`, 12; 0: none, and new blocks are used at once, as before). A page fault of lists already on the card, in a texture made the same tenth of a second as the first piece of a block made for it, lost the device in runs n08 and n11 (2026-11-25): the title gives a slot…",
+    "at": "crates/victory-gpu/src/pool.rs:149",
+    "group": "victory-gpu / pool",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_POOL",
+    "description": "",
+    "at": "crates/victory-gpu/src/pool.rs:132",
+    "group": "victory-gpu / pool",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POP_ALL",
+    "description": "",
+    "at": "crates/victory-gpu/src/popwatch.rs:314",
+    "group": "victory-gpu / popwatch",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POP_FOLDER",
+    "description": "",
+    "at": "crates/victory-gpu/src/popwatch.rs:295",
+    "group": "victory-gpu / popwatch",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_POP_WATCH",
+    "description": "",
+    "at": "crates/victory-gpu/src/popwatch.rs:46",
+    "group": "victory-gpu / popwatch",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CUT_WAITS",
+    "description": "Whether a list is cut into host lists at its waits for memory values (`crate::list::cut`), and a queue runs a submission part by part: it stands at each wait until the value is in memory, with everything recorded before the wait run and its bottom-of-pipe writes done, as on the console. Held list by list ([`split`]) a wait still held its whole list: the title's lists are chains of jobs, each…",
+    "at": "crates/victory-gpu/src/queue.rs:113",
+    "group": "victory-gpu / queue",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_GPU_LOAD_MS",
+    "description": "What the title's GPU time is made to look like, in ticks (`VICTORY_GPU_LOAD_MS`; unset: as it is). The title asks for four GPU timestamps a frame, in pairs of 16 bytes, the start in the second eight and the end in the first. All of them are written when the frame's last submissions land, within microseconds, so every pair says the card did nothing.",
+    "at": "crates/victory-gpu/src/queue.rs:887",
+    "group": "victory-gpu / queue",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_QUEUE_WAIT",
+    "description": "Whether queues wait for fences. `VICTORY_QUEUE_WAIT=0`: they do not, and every submission runs when it is made (as before).",
+    "at": "crates/victory-gpu/src/queue.rs:75",
+    "group": "victory-gpu / queue",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SPLIT_WAITS",
+    "description": "Whether a submission is held list by list: the lists before the first one whose wait for a memory value is not met run at once, and each list that waits is held with the lists after it, behind its own waits. Holding a submission whole made the title's queues wait for each other: a graphics submission was held for a value a compute list writes, and that compute list for a value an earlier list of…",
+    "at": "crates/victory-gpu/src/queue.rs:94",
+    "group": "victory-gpu / queue",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAIT_FORCE",
+    "description": "Whether a present runs what queues still hold (on by default: a wait is not kept across frames). `VICTORY_WAIT_FORCE=0` keeps it held: for finding out whether the title's waits reach across its presents; a wait nothing ever meets then stops the title for good.",
+    "at": "crates/victory-gpu/src/queue.rs:123",
+    "group": "victory-gpu / queue",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RECORD",
+    "description": "From `VICTORY_RECORD`, `VICTORY_RECORD_AT` (seconds, or `f<frame>`), `VICTORY_RECORD_FRAMES` and `VICTORY_RECORD_ALWAYS=1`.",
+    "at": "crates/victory-gpu/src/replay/record.rs:61",
+    "group": "victory-gpu / record",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RECORD_ALWAYS",
+    "description": "From `VICTORY_RECORD`, `VICTORY_RECORD_AT` (seconds, or `f<frame>`), `VICTORY_RECORD_FRAMES` and `VICTORY_RECORD_ALWAYS=1`.",
+    "at": "crates/victory-gpu/src/replay/record.rs:67",
+    "group": "victory-gpu / record",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RECORD_AT",
+    "description": "From `VICTORY_RECORD`, `VICTORY_RECORD_AT` (seconds, or `f<frame>`), `VICTORY_RECORD_FRAMES` and `VICTORY_RECORD_ALWAYS=1`.",
+    "at": "crates/victory-gpu/src/replay/record.rs:62",
+    "group": "victory-gpu / record",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RECORD_FRAMES",
+    "description": "From `VICTORY_RECORD`, `VICTORY_RECORD_AT` (seconds, or `f<frame>`), `VICTORY_RECORD_FRAMES` and `VICTORY_RECORD_ALWAYS=1`.",
+    "at": "crates/victory-gpu/src/replay/record.rs:63",
+    "group": "victory-gpu / record",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TIMELINE",
+    "description": "The variables, read once (before the title runs: its imports are bound by them).",
+    "at": "crates/victory-gpu/src/timeline/record.rs:480",
+    "group": "victory-gpu / record",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TIMELINE_AT",
+    "description": "",
+    "at": "crates/victory-gpu/src/timeline/record.rs:486",
+    "group": "victory-gpu / record",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TIMELINE_FRAMES",
+    "description": "",
+    "at": "crates/victory-gpu/src/timeline/record.rs:487",
+    "group": "victory-gpu / record",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SHARED_PRESSURE",
+    "description": "The card's share of the PC's memory: its budget and what is in use, if the system says and `VICTORY_SHARED_PRESSURE` is not 0.",
+    "at": "crates/victory-gpu/src/residency.rs:116",
+    "group": "victory-gpu / residency",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ALIAS_COPY",
+    "description": "The lookup behind [`alias_of`]: `found` runs on the texture while the table's lock is still held.",
+    "at": "crates/victory-gpu/src/resource.rs:1675",
+    "group": "victory-gpu / resource",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_ROOM_FOR_TARGETS_MB",
+    "description": "Series S: half (foxhound 7c53527, run pre5-seriess, 2026-11-28, 6 GB budget: its targets level off at 1,325 MB, under half of 3,072, so the reserve was never given up: 1,745 MB kept for targets that never came, the queue at \"no room\" for the whole run, 37,000 textures without a host copy and black objects in the cutscenes; the profile cards under 12 GB use).",
+    "at": "crates/victory-gpu/src/resource.rs:2113",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS",
+    "description": "",
+    "at": "crates/victory-gpu/src/resource.rs:2120",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DEPTH_TWINS",
+    "description": "The twin of the depth plane of a format with a stencil plane: R16 typeless (53) for the console's 16-bit depth-stencil formats (118 to 120), whose shaders write 16-bit steps, R32 typeless (39) otherwise.",
+    "at": "crates/victory-gpu/src/resource.rs:553",
+    "group": "victory-gpu / resource",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HELD_LEVELS",
+    "description": "Whether a texture the title places in memory is read, kept and uploaded from the first level its views show on (`VICTORY_HELD_LEVELS=0`: whole, as before). Such a title describes every level of a texture and views it from the first one it holds; the memory of the larger ones is the next texture's, or nothing. Of two recorded world frames the levels some slot shows are 1.2 and 1.6 GB of the 6.3…",
+    "at": "crates/victory-gpu/src/resource.rs:1338",
+    "group": "victory-gpu / resource",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAZY_TEXTURES",
+    "description": "Whether host copies are made on first use. On by default; `VICTORY_LAZY_TEXTURES=0` makes each when the title creates its texture, as before.",
+    "at": "crates/victory-gpu/src/resource.rs:1791",
+    "group": "victory-gpu / resource",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PLACED_FILLER",
+    "description": "Only the diagnostics-only filler-twins tracking below reads `raw`; the functional cache key is `key` alone.",
+    "at": "crates/victory-gpu/src/resource.rs:3808",
+    "group": "victory-gpu / resource",
+    "kind": "onoff",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_SLOT_EVICT",
+    "description": "`VICTORY_SLOT_EVICT=1` (off by default): under pressure, idle host copies of textures the title fills are let go although title slots a draw reads through a table show them. Two lines: eviction starts above `VICTORY_SLOT_EVICT_PERCENT` of the card's budget (85, 50 to 97) and goes on, at most `VICTORY_SLOT_EVICT_MB` (256, 16 to 2048) a sweep, until the card is under…",
+    "at": "crates/victory-gpu/src/resource.rs:2681",
+    "group": "victory-gpu / resource",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SLOT_EVICT_LOW_PERCENT",
+    "description": "`VICTORY_SLOT_EVICT=1` (off by default): under pressure, idle host copies of textures the title fills are let go although title slots a draw reads through a table show them. Two lines: eviction starts above `VICTORY_SLOT_EVICT_PERCENT` of the card's budget (85, 50 to 97) and goes on, at most `VICTORY_SLOT_EVICT_MB` (256, 16 to 2048) a sweep, until the card is under…",
+    "at": "crates/victory-gpu/src/resource.rs:2683",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SLOT_EVICT_MB",
+    "description": "`VICTORY_SLOT_EVICT=1` (off by default): under pressure, idle host copies of textures the title fills are let go although title slots a draw reads through a table show them. Two lines: eviction starts above `VICTORY_SLOT_EVICT_PERCENT` of the card's budget (85, 50 to 97) and goes on, at most `VICTORY_SLOT_EVICT_MB` (256, 16 to 2048) a sweep, until the card is under…",
+    "at": "crates/victory-gpu/src/resource.rs:2684",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SLOT_EVICT_PERCENT",
+    "description": "`VICTORY_SLOT_EVICT=1` (off by default): under pressure, idle host copies of textures the title fills are let go although title slots a draw reads through a table show them. Two lines: eviction starts above `VICTORY_SLOT_EVICT_PERCENT` of the card's budget (85, 50 to 97) and goes on, at most `VICTORY_SLOT_EVICT_MB` (256, 16 to 2048) a sweep, until the card is under…",
+    "at": "crates/victory-gpu/src/resource.rs:2682",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_BUDGET_MB",
+    "description": "Whether more host copies of textures the title fills may be made for shaders that pick textures by index (`draw.rs` `heap_textures`): always up to [`texture_floor_bytes`] bytes of them, beyond that while the card's memory in use by this process is under nine tenths of the budget the system gives it ([`room_percent`] says another share; `VICTORY_TEXTURE_BUDGET_MB` sets a limit on those copies'…",
+    "at": "crates/victory-gpu/src/resource.rs:2016",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_MIP_DROP_MIN_SIZE",
+    "description": "The smallest width and height of a texture whose host copy the mip drop leaves top levels out of (`VICTORY_TEXTURE_MIP_DROP_MIN_SIZE`, 1024).",
+    "at": "crates/victory-gpu/src/resource.rs:1400",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_ROOM_PERCENT",
+    "description": "The share of the card's budget, in percent, up to which host copies of textures picked by index are made ([`room`]): 90 unless `VICTORY_TEXTURE_ROOM_PERCENT` says another (50 to 97). At 90 about a tenth of the budget, 1,020 MB of 10,200, stays unused while thousands of textures wait (runs 170-174); the card copies of title buffers from 1 MiB up take 449 MB more of the card than before (941…",
+    "at": "crates/victory-gpu/src/resource.rs:2229",
+    "group": "victory-gpu / resource",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_SWEEP",
+    "description": "Lets go of the host copies of textures the title fills that nothing names any more: placed textures were never released (one host texture per address and description ever viewed: 18,639 of them, 2.5 GB, after nine minutes of run 24), nor those of texture objects before the title released them. A host copy goes when - the title fills the texture ([`fills`]) and the host never copied into it: its…",
+    "at": "crates/victory-gpu/src/resource.rs:2506",
+    "group": "victory-gpu / resource",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SAFE_COPY",
+    "description": "Whether copies are made here and not by the kernel.",
+    "at": "crates/victory-gpu/src/safecopy.rs:383",
+    "group": "victory-gpu / safecopy",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SAMPLER_ORDER",
+    "description": "SAFETY: D3D12 objects are free-threaded; these are only held.",
+    "at": "crates/victory-gpu/src/pipeline/samplers.rs:69",
+    "group": "victory-gpu / samplers",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SAVE_DATA",
+    "description": "`<data>\\<title id>`: where the running title's saves are (`VICTORY_SAVE_DATA`, set by [`start`]).",
+    "at": "crates/victory-gpu/src/save_share.rs:73",
+    "group": "victory-gpu / save_share",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SAVE_SHARE",
+    "description": "`Saves` beside the game's executable (`VICTORY_SAVE_SHARE`, set by [`start`]).",
+    "at": "crates/victory-gpu/src/save_share.rs:78",
+    "group": "victory-gpu / save_share",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SEND_BAR",
+    "description": "Whether the memory lies in the card's memory, written by the CPU through the bus (`VICTORY_SEND_BAR=1`): the copies on the card's drawing queue, which nothing overlaps, then cross no bus. In a captured frame they took 5.4 ms of the card's 30 (342 copies), and take 0.4 this way; but filling it takes the submitting thread 8-9 ms a frame instead of 3 (73-93 MB, run card-3 against card-1), so it is a…",
+    "at": "crates/victory-gpu/src/host/send.rs:135",
+    "group": "victory-gpu / send",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SEND_OWN",
+    "description": "What goes up to copies in the card's memory goes up as it was when its submission was prepared (`VICTORY_SEND_OWN`, on by default; `0`: as before). The sends were copies out of the copies' CPU sides, which the card makes when it comes to the submission. By then later submissions are prepared (two frames of them with `VICTORY_RELAY`), and their refreshes have written the same CPU sides: the…",
+    "at": "crates/victory-gpu/src/host/send.rs:27",
+    "group": "victory-gpu / send",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_UNDER_WORDS",
+    "description": "Whether the title's bytes that go in under flights' writes (`Shadow::merge_under_writes`) go in by whole words (`VICTORY_UNDER_WORDS=0`: by the bytes that changed, as before). By bytes nearly every run (a float's three low bytes) was a copy command of its own, and a submission with more than 4,096 of them stood until the flights had landed: 4 to 14 ms of a steady frame (session play-1125-0203:…",
+    "at": "crates/victory-gpu/src/host/send.rs:60",
+    "group": "victory-gpu / send",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_ALL",
+    "description": "Whether every title buffer's copy has two sides, however small (`VICTORY_CARD_ALL=1`; off by default). A copy with one side, in the PC's memory, is what the card reads while our refreshes write it: a submission that is prepared changes it under the ones in the air ahead of it. The title's CPU does not write what they still read, but its own buffer copies are done by us at preparing…",
+    "at": "crates/victory-gpu/src/shadow.rs:412",
+    "group": "victory-gpu / shadow",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_BUFFERS",
+    "description": "Whether the host copies of big title buffers are in the card's own memory (on by default since run 75 showed it holds: the BVH skinning list went from 50.5 to 4.5 ms on the card; `VICTORY_CARD_BUFFERS=0` keeps every copy in the PC's memory, as before. Read when a copy is made, so it takes a fresh start). Every host copy was a buffer in the PC's memory that the card reads and writes over the bus,…",
+    "at": "crates/victory-gpu/src/shadow.rs:172",
+    "group": "victory-gpu / shadow",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_BUFFERS_MB",
+    "description": "The smallest title buffer whose copy goes to the card's memory, and the most bytes of such copies (their \"before\" twins not counted: a copy shaders write takes its size twice), both in bytes: `VICTORY_CARD_BUFFERS_MIN_MB` and `VICTORY_CARD_BUFFERS_MB`. Defaults scale with the adapter's local VRAM budget (16 MiB / 512 MiB on `<= 12 GiB` budgets, 4 MiB / 2048 MiB on 16 GB cards, 1 MiB / up to 8192…",
+    "at": "crates/victory-gpu/src/shadow.rs:239",
+    "group": "victory-gpu / shadow",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_BUFFERS_MIN_KB",
+    "description": "`VICTORY_CARD_BUFFERS_MIN_KB` (after fxceless c36971b2) says the least size in KiB, so that it can go under 1 MiB: 64 is every title buffer. Copies under 1 MiB are nearly all there are and few bytes; in the PC's memory every load, store and atomic a shader does on them crosses the bus.",
+    "at": "crates/victory-gpu/src/shadow.rs:246",
+    "group": "victory-gpu / shadow",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_BUFFERS_MIN_MB",
+    "description": "The smallest title buffer whose copy goes to the card's memory, and the most bytes of such copies (their \"before\" twins not counted: a copy shaders write takes its size twice), both in bytes: `VICTORY_CARD_BUFFERS_MIN_MB` and `VICTORY_CARD_BUFFERS_MB`. Defaults scale with the adapter's local VRAM budget (16 MiB / 512 MiB on `<= 12 GiB` budgets, 4 MiB / 2048 MiB on 16 GB cards, 1 MiB / up to 8192…",
+    "at": "crates/victory-gpu/src/shadow.rs:238",
+    "group": "victory-gpu / shadow",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_ROOM_FOR_BUFFERS",
+    "description": "Whether the texture queue leaves room on the card for the card copies of title buffers that are not made yet (`VICTORY_CARD_ROOM_FOR_BUFFERS=1`; off by default). The copies are made in one burst when the world loads (run 189: 94 of its 95 within two seconds, right before the first world frame), and [`card_for`] makes one only while the card is under eight tenths of its budget. That held as long…",
+    "at": "crates/victory-gpu/src/shadow.rs:298",
+    "group": "victory-gpu / shadow",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_WINDOWS_MB",
+    "description": "The most bytes of windows outside buffers whose copies go to the card's memory (`VICTORY_CARD_WINDOWS_MB`; 0, the default, none). Windows are two thirds of the PC memory the card shares (run 104: 861 windows, 3,552 MB of 5,400), and every draw that takes vertices, indices or constants from the title's own allocator reads them over the bus. Shaders write none of them (run 91: \"0.0 MB compared in 0…",
+    "at": "crates/victory-gpu/src/shadow.rs:499",
+    "group": "victory-gpu / shadow",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WINDOWS_BAR_MB",
+    "description": "The most bytes of windows outside buffers that lie in the card's memory and are filled by the CPU through the bus (`VICTORY_WINDOWS_BAR_MB`; by default as below, 0: none): one buffer (`D3D12_HEAP_TYPE_GPU_UPLOAD`), no CPU's side, no copy to send and no list of changes, unlike [`window_card_most`]. The CPU only writes them, as no shader is declared to write a window; if one were, its snapshot and…",
+    "at": "crates/victory-gpu/src/shadow.rs:564",
+    "group": "victory-gpu / shadow",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CARD_SPANS",
+    "description": "",
+    "at": "crates/victory-gpu/src/host/spans.rs:92",
+    "group": "victory-gpu / spans",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ASYNC_SUBMIT",
+    "description": "Whether the switches turn the line of submissions on (frame generation presents from its thread, in order with the submissions).",
+    "at": "crates/victory-gpu/src/streamline.rs:640",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CHECK_TEARDOWN",
+    "description": "The end of [`check`] with a device: frame generation off, our swap chain let go, Streamline shut down (`slShutdown`), before the process ends. Streamline's guide asks for the shutdown before the devices go. Without it the process failed fast at its exit after `--present` (exit code 0xC0000409, which some shells show as 9), with frame generation on and its swap chain still up; with it the exit…",
+    "at": "crates/victory-gpu/src/streamline.rs:2059",
+    "group": "victory-gpu / streamline",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DLSS",
+    "description": "",
+    "at": "crates/victory-gpu/src/streamline.rs:115",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DLSS_JITTER",
+    "description": "",
+    "at": "crates/victory-gpu/src/streamline.rs:120",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DLSS_MODE",
+    "description": "The switches; an unknown mode or preset name is an error.",
+    "at": "crates/victory-gpu/src/streamline.rs:101",
+    "group": "victory-gpu / streamline",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DLSS_MV",
+    "description": "",
+    "at": "crates/victory-gpu/src/streamline.rs:121",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DLSS_PRESET",
+    "description": "Frame generation alone keeps the scene at the output's size.",
+    "at": "crates/victory-gpu/src/streamline.rs:109",
+    "group": "victory-gpu / streamline",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DLSS_REACTIVE",
+    "description": "",
+    "at": "crates/victory-gpu/src/streamline.rs:122",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FRAMEGEN",
+    "description": "The switches; an unknown mode or preset name is an error.",
+    "at": "crates/victory-gpu/src/streamline.rs:99",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FRAMEGEN_CYCLE",
+    "description": "What is asked right now (the F1 menu changes it while the title runs): off, or the frames shown for each one rendered. The swap chain stays Streamline's proxy either way. `VICTORY_FRAMEGEN_CYCLE=<presents>` (a check with nobody at the keys): the amount is asked anew every that many presents, in turn 2, 4, off and 6, as the settings menu would.",
+    "at": "crates/victory-gpu/src/streamline.rs:1801",
+    "group": "victory-gpu / streamline",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FRAMEGEN_X",
+    "description": "Frames shown for each one rendered with frame generation on, as asked at the start: `VICTORY_FRAMEGEN_X=2..6` (2 unless set); 0: ready but off until the settings menu asks.",
+    "at": "crates/victory-gpu/src/streamline.rs:1925",
+    "group": "victory-gpu / streamline",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MENU_CONSOLE",
+    "description": "",
+    "at": "crates/victory-gpu/src/streamline.rs:128",
+    "group": "victory-gpu / streamline",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STREAMLINE_LOG",
+    "description": "",
+    "at": "crates/victory-gpu/src/streamline.rs:123",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STREAMLINE_PRESENT",
+    "description": "",
+    "at": "crates/victory-gpu/src/streamline.rs:125",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_THIN",
+    "description": "Whether the switches turn the line of submissions on (frame generation presents from its thread, in order with the submissions).",
+    "at": "crates/victory-gpu/src/streamline.rs:640",
+    "group": "victory-gpu / streamline",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_BACK",
+    "description": "The kinds copied back: (width, height, format).",
+    "at": "crates/victory-gpu/src/texback.rs:34",
+    "group": "victory-gpu / texback",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_COMMITTED_QUERY",
+    "description": "Whether the two questions above and below are put to `VirtualQuery`, as they were (`VICTORY_COMMITTED_QUERY=1`). `VirtualQuery` answers with the length of the run of pages in the same state, which it finds by walking the page tables to the run's end: 8.8 ms for one question in the title's 1.1 GB block (round 6). The pass over the heap's views asks three or more of them for every texture slot that…",
+    "at": "crates/victory-gpu/src/texture.rs:1981",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_EXACT_NO_WAIT",
+    "description": "Whether an exact refresh (the uploads before a bake, `BAKING`) that finds the runtime remapping title memory first reads the texture whole through the kernel, and waits for the remapping to end only if a page of it is not there (`VICTORY_EXACT_NO_WAIT=0`: it always waits, as before). A read through the kernel that succeeds got every byte as title memory holds it at that moment, which is what…",
+    "at": "crates/victory-gpu/src/texture.rs:422",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MAPPED_BY_PAGE",
+    "description": "",
+    "at": "crates/victory-gpu/src/texture.rs:2075",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MAPPED_BY_VIEWS",
+    "description": "Whether how much of title memory is mapped is asked of the runtime's views of physical pages first (`VICTORY_MAPPED_BY_VIEWS=0`: of Windows).",
+    "at": "crates/victory-gpu/src/texture.rs:1929",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PRELUDE_UPLOADS",
+    "description": "Whether title textures that lists sample are uploaded on each list's prelude at submission, when the check that refreshes the staging buffer has run, if it changed or was never uploaded (`VICTORY_PRELUDE_UPLOADS=1`; off: the list records the upload when it samples the texture, if the staging buffer was changed then, as before; bakes and movie planes keep that either way). Ported from…",
+    "at": "crates/victory-gpu/src/texture.rs:960",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STAGED_ASK_ALL",
+    "description": "The bytes of a title texture's memory, and whether all of it is mapped, if the texture has been staged for upload. (Whether it is mapped is asked only if `ask`; else it counts as mapped.) Only of a texture at an address the title mapped ([`crate::resource::at_title_address`]): the memory of any other is all there while it lives. The pass over textures picked by index asked it of every texture…",
+    "at": "crates/victory-gpu/src/texture.rs:1907",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_COPY",
+    "description": "Whether a texture all of whose memory is mapped is read through the kernel's copy instead of in place (`VICTORY_TEXTURE_COPY=1`; off by default). Round 3 of the memory work read every such texture that way to be safe from pages taken away under the read; it cost 0.6 ms per MB against 0.3 in place (90-105 ms a frame while the world streams in, runs 72 and 73, against 20-40), and both runs with it…",
+    "at": "crates/victory-gpu/src/texture.rs:479",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_FILL",
+    "description": "Whether a refresh that does not wait ([`no_wait`]) and finds a page missing fills a staging buffer that was never filled from the pages that are there (`VICTORY_TEXTURE_FILL=0`: it was left as it was made). Left for the next refresh, it was uploaded as it was: the upload is recorded before the refresh, and a texture picked by index has no next refresh (its staging buffer goes with the upload). A…",
+    "at": "crates/victory-gpu/src/texture.rs:394",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_GUARD",
+    "description": "The guard saw no write: a change the hash finds came another way.",
+    "at": "crates/victory-gpu/src/texture.rs:1481",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_HOT",
+    "description": "Whether a guarded texture whose memory the hash found changed although the guard saw no write is hashed at every check for a while ([`HOT_FRAMES`]), not every eighth frame. A title that writes such a texture through another view of its pages (the guard sees none of it) every frame, a video's frames in a ring of three, showed each one up to eight frames late and in turns: the boot logo video and…",
+    "at": "crates/victory-gpu/src/texture.rs:133",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_NO_WAIT",
+    "description": "Whether a texture refresh that finds the runtime remapping title memory goes on without waiting for it (`VICTORY_TEXTURE_NO_WAIT=1`; off by default). A texture whose memory is all mapped is read in place, under a lock the runtime takes alone while it changes a mapping (`crate::watch::title_memory_reading`), so that no page goes away under the read. While the world streams in the runtime remaps…",
+    "at": "crates/victory-gpu/src/texture.rs:376",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_ONCE",
+    "description": "Whether a staging buffer made for one upload of a texture picked by index is filled without asking the write watch and the guards (`VICTORY_TEXTURE_ONCE=0`: with, as before). What they say is for the next refresh, and there is none: the buffer goes with the upload. Asking guards the texture's blocks (a change of protection, under the lock every other refresh wants), and the title's next write…",
+    "at": "crates/victory-gpu/src/texture.rs:698",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TEXTURE_SAME",
+    "description": "Whether the levels from `first` on of `resource`'s host copy were filled from the bytes title memory holds now: an upload would bring nothing new. (Of 787 repeated uploads of a frame that streams 398 were equal in every byte, and a texture uploaded again costs a staging buffer, a detiling and a copy more than this look.) `VICTORY_TEXTURE_SAME=0`: not asked.",
+    "at": "crates/victory-gpu/src/texture.rs:1842",
+    "group": "victory-gpu / texture",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_THIN_THREADS",
+    "description": "",
+    "at": "crates/victory-gpu/src/list/thin.rs:303",
+    "group": "victory-gpu / thin",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LEVELS_MIN_KB",
+    "description": "The bytes from which a texture is made this way: a megabyte, or `VICTORY_LEVELS_MIN_KB`. (The accounting of run 189: the levels not held are 1.9 MB a copy on some 1,600 copies; a 512x512 texture has six tiles at most, and most of the calls for nothing.)",
+    "at": "crates/victory-gpu/src/tiles.rs:120",
+    "group": "victory-gpu / tiles",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LEVELS_ON_DEMAND",
+    "description": "Whether textures are made this way: the switch (`VICTORY_LEVELS_ON_DEMAND=1`; off by default), and a card that reads zeros from, and drops writes to, levels without memory (tiled resources tier 2).",
+    "at": "crates/victory-gpu/src/tiles.rs:81",
+    "group": "victory-gpu / tiles",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TILES_TAIL_ALWAYS",
+    "description": "Of `named`, the levels of the packed tail, which get their tiles even without room ([`Tiled::uploaded_on`]); none with `VICTORY_TILES_TAIL_ALWAYS=0`.",
+    "at": "crates/victory-gpu/src/tiles.rs:443",
+    "group": "victory-gpu / tiles",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_COPY_BESIDE",
+    "description": "",
+    "at": "crates/victory-gpu/src/titlewrite.rs:48",
+    "group": "victory-gpu / titlewrite",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SAME_RECORDS",
+    "description": "SAFETY: by the caller.",
+    "at": "crates/victory-gpu/src/titlewrite.rs:163",
+    "group": "victory-gpu / titlewrite",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STORE_BESIDE",
+    "description": "",
+    "at": "crates/victory-gpu/src/titlewrite.rs:56",
+    "group": "victory-gpu / titlewrite",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FETCH_CHECK",
+    "description": "`VICTORY_FETCH_CHECK=1`; off by default until a run has shown how often a piece is caught (the frame-rate line says so) and what the hashes cost (3-4 ms for 96 MB beside the merge, spread over the threads that land).",
+    "at": "crates/victory-gpu/src/host/torn.rs:35",
+    "group": "victory-gpu / torn",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ASYNC_QUEUE",
+    "description": "Whether submissions are planned for two queues (`VICTORY_ASYNC_QUEUE=plan`; off by default). The gameplay frame is about 45 ms, and the card is busy for most of it running about 11,000 small commands at 130-140 W of its 220: it waits on itself more than it works. A frame timeline (tl.190) had the submission the title waited for stand 7.2 ms sent and not begun, behind other work on the one queue.…",
+    "at": "crates/victory-gpu/src/host/two_queues.rs:264",
+    "group": "victory-gpu / two_queues",
+    "kind": "text",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_UPCOPY_CHECK",
+    "description": "",
+    "at": "crates/victory-gpu/src/host/upcheck.rs:33",
+    "group": "victory-gpu / upcheck",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LOW_EARLY_MB",
+    "description": "Reserves [`EARLY`]; once, as early as the host is made.",
+    "at": "crates/victory-gpu/src/upload.rs:108",
+    "group": "victory-gpu / upload",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_UPLOAD_LOW",
+    "description": "",
+    "at": "crates/victory-gpu/src/upload.rs:42",
+    "group": "victory-gpu / upload",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ASK_EARLY",
+    "description": "Whether a thread asks, between a submission's askings, about the memory they found written (`VICTORY_ASK_EARLY=<ms>` between its rounds; off unless given: in run cpu-2 the submissions' own askings were none the cheaper for its 650 a frame, 12 to 18 ms where 9 were). An asking's cost is the pages it finds written and resets, some 1.4 microseconds each, and the title writes 7,000 a frame: the first…",
+    "at": "crates/victory-gpu/src/watch.rs:416",
+    "group": "victory-gpu / watch",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ASK_ONCE",
+    "description": "On by default since run 81 (with card buffers: 375-450 ms a frame against 573-647, the picture unchanged over four minutes); `VICTORY_ASK_ONCE=0` asks per range, as before.",
+    "at": "crates/victory-gpu/src/watch.rs:537",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FAULT_UNLOCKED",
+    "description": "Whether a write fault opens a guarded block without the guards' lock (`VICTORY_FAULT_UNLOCKED=1`; off unless asked for, or flipped while the title runs by `VICTORY_AB`). Under the lock the title's threads waited for it more than they did anything else in a fault: of 281 ms in the handler in 14 frames of play (2,729 faults), 252 ms were waits for the guards' lock, up to 5 ms at a time, most of…",
+    "at": "crates/victory-gpu/src/watch.rs:1093",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_GUARD_ASK",
+    "description": "A range whose first block the guards hold already (read-only by our hand, or noted absent) is a view: no question to Windows. The question walks the page tables to the end of the pages that share the first one's state, and a guarded view is one long run of read-only pages: 0.6 ms for the title's 174 MB heap, 16 times a frame, and most of the 68 ms a frame of \"guards\" (run 58).…",
+    "at": "crates/victory-gpu/src/watch.rs:1979",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_GUARD_HOLES",
+    "description": "Whether `[start, end)` is view memory. The title's views lie in placeholders, mapped and unmapped block by block as it streams, so a range can begin in a block that is not mapped right now: the first pages of the range that are there decide. A range with nothing there counts as a view (its blocks are noted absent, and looked at again when the runtime maps them). Looking at the first address only…",
+    "at": "crates/victory-gpu/src/watch.rs:2104",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_GUARD_HOT",
+    "description": "",
+    "at": "crates/victory-gpu/src/watch.rs:1648",
+    "group": "victory-gpu / watch",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_GUARD_REST",
+    "description": "How long a block the title has just opened by a write is left open by those that take it (`VICTORY_GUARD_REST=<microseconds>`, 3,000 unless given; `0`: not at all, as before). 220 of a frame's 586 faults came within 3 ms after a refresh had taken the block and made it read-only, while the title was still writing it, and what a refresh takes is asked about again by the next within a millisecond…",
+    "at": "crates/victory-gpu/src/watch.rs:1608",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_KNOWN_HOLES",
+    "description": "Whether placeholders are known for what they are (`VICTORY_KNOWN_HOLES=0`: every hole is looked at at every asking, as before). Most ranges asked about have holes, reservations the title maps its pages into as it streams (231,000 regions, 1,125 of a frame's 1,530 asked view ranges, run next1-1). Such a range was never known whole: each asking put a question to Windows for each of its holes, under…",
+    "at": "crates/victory-gpu/src/watch.rs:1330",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LIGHT_REFRESH",
+    "description": "Whether the refreshes of host copies go the light way (`VICTORY_LIGHT_REFRESH=0`: as before): view memory nothing wrote since it was last asked about is known by its bits ([`PUBLISHED`]), a copy nothing of whose range changed is told so before any thread is woken for it (`crate::host`, `Shadow::nothing_new`), and the ends of a range, pages the range holds in part, are not copied again at every…",
+    "at": "crates/victory-gpu/src/watch.rs:845",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_OPEN_ONE_VIEW",
+    "description": "Whether a write fault opens the view that was written and leaves the page's other views read-only, not clean any more (`VICTORY_OPEN_ONE_VIEW=0`: opens them all, as before). The others were opened (a change of protection each, under the guards' lock, with other faults waiting) and made read-only again when the page was next taken, though the title writes through one of them: 586 faults a frame…",
+    "at": "crates/victory-gpu/src/watch.rs:1586",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PAGE_PARTS",
+    "description": "Whether the parts of a page that the kernel names are kept, and a refresh copies those (`VICTORY_PAGE_PARTS=0`: the 64 KiB page, as before). The kernel says which 4 KiB pages were written, and a copy took the 64 KiB around each: 29 MB a frame written so were most of 114 MB copied, and as much sent up and hashed again on the card (session play-1125-0203, run cpu-2). What is checked is as before, a…",
+    "at": "crates/victory-gpu/src/watch.rs:54",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PAGE_WRITES",
+    "description": "What `VICTORY_PAGE_WRITES` asks to be done with a write the guards do not see once its bytes are there ([`title_memory_written`]), as bits: 1, the guarded blocks under it are opened and count as written (host copies of buffers and textures read through tables take them again); 2, the placed textures picked by index that lie under it are due again; 4, both also for reads to plain addresses when…",
+    "at": "crates/victory-gpu/src/watch.rs:2494",
+    "group": "victory-gpu / watch",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TAKE_PARTS",
+    "description": "Of a page taken before, the parts written since, where they are known (`VICTORY_TAKE_PARTS=0`: the page).",
+    "at": "crates/victory-gpu/src/watch.rs:806",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_VIEW_GUARD",
+    "description": "Whether all the views of a guarded page are guarded together (`VICTORY_VIEW_GUARD`).",
+    "at": "crates/victory-gpu/src/watch.rs:2151",
+    "group": "victory-gpu / watch",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_XMA_DUMP",
+    "description": "`VICTORY_XMA_DUMP=<dir>`: saves the context words (`<n>-<index>.ctx`) and input buffer 0 (`.xma`) of the first 32 voices enabled, to test the decoder on a title's streams outside the title.",
+    "at": "crates/victory-hle/src/modules/audio.rs:667",
+    "group": "victory-hle / audio",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SKIP_BINK",
+    "description": "The address an import of `dll!name` found at `address` is bound to: a wrapper when movies are skipped and it is a wrapped Bink export.",
+    "at": "crates/victory-hle/src/modules/bink.rs:121",
+    "group": "victory-hle / bink",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_AUDIO_CAPTURE",
+    "description": "In the recorder (a child started by [`start`]): records until the target exits and returns true; false in any other process.",
+    "at": "crates/victory-hle/src/modules/audio/capture.rs:85",
+    "group": "victory-hle / capture",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSP_CONVOLVE",
+    "description": "Whether mono convolutions are computed (`VICTORY_DSP_CONVOLVE=0`: not).",
+    "at": "crates/victory-hle/src/modules/dsp.rs:33",
+    "group": "victory-hle / dsp",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSP_GAIN",
+    "description": "What the computed convolutions are scaled by: `VICTORY_DSP_GAIN`, else 2. The hardware's own scaling is not known. With the textbook 1/2048 of the inverse FFT, TVs and phone calls sounded quiet next to the rest of the mix; twice that sounded right by ear.",
+    "at": "crates/victory-hle/src/modules/dsp.rs:45",
+    "group": "victory-hle / dsp",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_HALF",
+    "description": "Whether a queue submits itself once half of it is enqueued (`VICTORY_DSTORAGE_HALF=1`), as DirectStorage for the PC does and as ours did. The title's batches (up to 4,095 requests, in queues of 4,159) hold more than half now and then, and it maps the pages they go to and fills in their page lists in its own submit, after it has enqueued them all (image +0xe88f0: the batch's mapping list first, at…",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:1327",
+    "group": "victory-hle / dstorage",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_IO",
+    "description": "",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:301",
+    "group": "victory-hle / dstorage",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_LOG",
+    "description": "",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:737",
+    "group": "victory-hle / dstorage",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_PRIORITY",
+    "description": "As many workers as processors (`VICTORY_DSTORAGE_WORKERS=<n>`: that many), below normal priority (`VICTORY_DSTORAGE_PRIORITY=<-2..2>`, 0: normal, as before 2026-11-27). While a scene streams in, all of them unpack at once: in a crowded cutscene (timeline tl5, 176 s into a new game, 62 ms a frame) 16 workers ran 10 ms a frame each beside 8 listing threads of 20 ms, and the threads a frame waits…",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:646",
+    "group": "victory-hle / dstorage",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_RETRIES",
+    "description": "A page the title has just made, or a view the host refuses for a moment (commit or address space short while a load maps many at once), can come right a little later: tried again before the request fails (`VICTORY_DSTORAGE_RETRIES`, default 12, about 1.5 s in all).",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:1689",
+    "group": "victory-hle / dstorage",
+    "kind": "number",
+    "default": "12",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_STAGING_MB",
+    "description": "The title asks for 32 MiB and stops if this fails. Give PC worker threads enough staging headroom (default 256 MiB) so multi-MB RPF chunks don't starve the remaining cores.",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:236",
+    "group": "victory-hle / dstorage",
+    "kind": "number",
+    "default": "256",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_TRACE",
+    "description": "The streaming trace (`VICTORY_DSTORAGE_TRACE`): 0 or unset: off; 1: a line for every batch, and for every request whose page list, or whose pages' mapping, changed when it should not have, or whose bytes another running request writes too; 2: a line for every request.",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:1079",
+    "group": "victory-hle / dstorage",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DSTORAGE_WORKERS",
+    "description": "As many workers as processors (`VICTORY_DSTORAGE_WORKERS=<n>`: that many), below normal priority (`VICTORY_DSTORAGE_PRIORITY=<-2..2>`, 0: normal, as before 2026-11-27). While a scene streams in, all of them unpack at once: in a crowded cutscene (timeline tl5, 176 s into a new game, 62 ms a frame) 16 workers ran 10 ms a frame each beside 8 listing threads of 20 ms, and the threads a frame waits…",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:642",
+    "group": "victory-hle / dstorage",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WALLS_TRACE",
+    "description": "The walls trace (`VICTORY_WALLS_TRACE`): 0 or unset: off; 1: a line for every read request that fails, with its file; 2: for every request (the list of a launch's reads, by file and offset, is what a launch with the first room's walls and one without are compared by).",
+    "at": "crates/victory-hle/src/modules/dstorage.rs:681",
+    "group": "victory-hle / dstorage",
+    "kind": "number",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_KEYS",
+    "description": "Debugging aid: `VICTORY_KEYS=<seconds>:<key>,...` holds each key for 0.2 s that long after input starts (`<from>-<to>:<key>`: all that time), with or without focus. Keys as [`key_code`] names them (the stand-in pad's table maps them to buttons). Also the keys of [`live`] (`VICTORY_KEYS_FILE`) and of `VICTORY_PRESS_FILE`. With `VICTORY_KEYS_FROM_WORLD=1` the times count from when fast boot reached…",
+    "at": "crates/victory-hle/src/modules/gameinput.rs:1591",
+    "group": "victory-hle / gameinput",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_KEYS_FILE",
+    "description": "Debugging aid for a driver outside the process: `VICTORY_KEYS_FILE=<file>`, a text file the driver appends lines to while the title runs, each `<key> [<hold seconds> [<after seconds>]]` (keys as [`key_code`] names them), e.g. `Enter`, `W 3` (walk ahead for three seconds) or `Enter 0.2 5`. A thread of ours reads what was appended every 50 ms; lines in the file before the run are skipped. With or…",
+    "at": "crates/victory-hle/src/modules/gameinput.rs:1661",
+    "group": "victory-hle / gameinput",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_KEYS_FROM_WORLD",
+    "description": "",
+    "at": "crates/victory-hle/src/modules/gameinput.rs:1605",
+    "group": "victory-hle / gameinput",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ONE_PAD",
+    "description": "Whether the title sees one pad that is always there, fed by the keyboard and by every host pad (on by default; `VICTORY_ONE_PAD=0` shows each host pad as a device of its own, and the stand-in only while there is none). The title keeps to the pad it started with: with the stand-in taken away when a pad was switched on, it showed its controller-disconnected screen until the pad was off again. It…",
+    "at": "crates/victory-hle/src/modules/gameinput.rs:270",
+    "group": "victory-hle / gameinput",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PRESS_FILE",
+    "description": "`VICTORY_PRESS_FILE=<path>`: buttons written to that file (\"A\", \"DOWN DOWN A\", \"LS_UP RS_RIGHT\") are held one after another, then the file is emptied. Buttons are held 150 ms, stick tokens (LS_*, RS_*) 1.5 s. (From ScarlettPort, for unattended benchmark runs; `VICTORY_KEYS_FILE` is this fork's line-by-line driver.) Letters get the scan code of their place on a US layout, which the stand-in pad…",
+    "at": "crates/victory-hle/src/modules/gameinput.rs:672",
+    "group": "victory-hle / gameinput",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DINPUT_PAD",
+    "description": "",
+    "at": "crates/victory-hle/src/modules/gameinput/generic.rs:508",
+    "group": "victory-hle / generic",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PAD_DEADZONE",
+    "description": "The reader: reads the open pads every tick and, every [`SCAN`], looks at the empty and skipped joystick ids again.",
+    "at": "crates/victory-hle/src/modules/gameinput/generic.rs:672",
+    "group": "victory-hle / generic",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PAD_GENERIC",
+    "description": "",
+    "at": "crates/victory-hle/src/modules/gameinput/generic.rs:508",
+    "group": "victory-hle / generic",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PAD_MAPPINGS",
+    "description": "`VICTORY_PAD_MAPPINGS`, read once.",
+    "at": "crates/victory-hle/src/modules/gameinput/generic.rs:649",
+    "group": "victory-hle / generic",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_IMAGE_WATCH",
+    "description": "Starts watching the image at `base`, if asked for.",
+    "at": "crates/victory-hle/src/image_watch.rs:51",
+    "group": "victory-hle / image_watch",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_TITLE_PRIORITIES",
+    "description": "[`title_priority`].",
+    "at": "crates/victory-hle/src/modules/kernel.rs:435",
+    "group": "victory-hle / kernel",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FULLSCREEN_RES",
+    "description": "SAFETY: this thread owns the newly created top-level window.",
+    "at": "crates/victory-hle/src/modules/lifecycle.rs:114",
+    "group": "victory-hle / lifecycle",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MOUSE_WARP",
+    "description": "SAFETY: sampling and warping serialize with capture/focus messages.",
+    "at": "crates/victory-hle/src/modules/lifecycle.rs:197",
+    "group": "victory-hle / lifecycle",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WINDOW_MAX",
+    "description": "",
+    "at": "crates/victory-hle/src/modules/lifecycle.rs:294",
+    "group": "victory-hle / lifecycle",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DUALSENSE",
+    "description": "`VICTORY_DUALSENSE`, named before the DualShock 4 was read and kept for both: 0 reads no PlayStation pad, 1 reads them beside XInput's pads, and anything else only while XInput lists none.",
+    "at": "crates/victory-hle/src/modules/gameinput/playstation.rs:271",
+    "group": "victory-hle / playstation",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_EFFICIENCY_MODE",
+    "description": "Also: the system does not run this process at reduced speed (its \"efficiency mode\": lower clock, the slow cores of a hybrid processor) when its window is not the one in front, as while its owner works in another window or streams. The console has eight cores alike and no such mode. `VICTORY_EFFICIENCY_MODE=1` leaves the system its choice.",
+    "at": "crates/victory-hle/src/runtime.rs:251",
+    "group": "victory-hle / runtime",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PROCESS_PRIORITY",
+    "description": "The title's streaming thread runs below normal priority (on the console nobody else wants its core) and does all of the title's loading: a program that keeps the processors busy at normal priority (a build, a virus scan) starved it, loading took 40 to 60 s instead of 28 to 33, and the opening ran without the models that were to be there (runs cpu-1, play-1125-0203). The process runs above normal,…",
+    "at": "crates/victory-hle/src/runtime.rs:284",
+    "group": "victory-hle / runtime",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LAZY_VIEWS",
+    "description": "Whether the title's own mapping calls (`XMemMapPhysicalPages`) map lazily (`VICTORY_LAZY_VIEWS=1`; off by default): the view is noted, and told to the GPU side, as mapped, and its addresses are made a placeholder of their own (a split, cheap), but the host maps the view only when something touches it: a fault in it, the title's or ours (the GPU side's fault handler asks [`materialize`] first:…",
+    "at": "crates/victory-hle/src/modules/xmem.rs:2230",
+    "group": "victory-hle / xmem",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MAP_LEAN",
+    "description": "Whether a mapping change asks the host only for what it needs: no split of a placeholder that is already the view's own, no commit of section pages that are committed (`VICTORY_MAP_LEAN=0`: both every time, as before). All of the title's streaming goes through one thread, which maps the pages of a batch and then submits it. Each call waits for the process's one address-space lock, behind the…",
+    "at": "crates/victory-hle/src/modules/xmem.rs:1167",
+    "group": "victory-hle / xmem",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MAP_RUNS",
+    "description": "Whether a page-mapping copy ([`map_alias`]) shows a run of consecutive section pages through one view rather than a view a page (`VICTORY_MAP_RUNS=1`; off by default: one view a page, as before). Each view is a system call to map and one to unmap again (unmapping is the dearest: 110 us a view in a cutscene, 330,000 of them in 4 minutes of run x1440-streamlog), so a run of n pages in one view…",
+    "at": "crates/victory-hle/src/modules/xmem.rs:1575",
+    "group": "victory-hle / xmem",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MAP_THREADS",
+    "description": "`VICTORY_MAP_THREADS` as a number; `None`: by how much there is to map.",
+    "at": "crates/victory-hle/src/modules/xmem.rs:1703",
+    "group": "victory-hle / xmem",
+    "kind": "number",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PORT_CONSTANTS",
+    "description": "Renderer port 1 (`VICTORY_PORT_CONSTANTS=1`; the GPU side's half is `victory_gpu`'s `port`): read here for xmem's part, [`arrange`].",
+    "at": "crates/victory-hle/src/modules/xmem.rs:1197",
+    "group": "victory-hle / xmem",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SECTION_WINDOW",
+    "description": "Where bytes of `n` pages from page `index` on can be written, whether or not the pages are mapped anywhere, committed. Every DirectStorage write mapped a view of its pages, committed it, faulted each of its 4 KiB pages in and unmapped it again, all of it under the process's one address-space lock, with 24 workers, the title's own mapping calls (about 100,000 views of one page) and our guards…",
+    "at": "crates/victory-hle/src/modules/xmem.rs:428",
+    "group": "victory-hle / xmem",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SOFT_VIEWS",
+    "description": "Which of the title's views are kept in our books alone, with no view of the host's until the title's CPU touches them (`VICTORY_SOFT_VIEWS`; off unless asked for). `1`: those of the title's own mapping calls (`XMemMapPhysicalPages`, into its pool) and those of the GPU's page-mapping copies (`CopyPageMappingsBatchX`, into its tiled heap); `pool`: the first alone; `copies`: the second alone. Why:…",
+    "at": "crates/victory-hle/src/modules/xmem.rs:2302",
+    "group": "victory-hle / xmem",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STREAM_NOTICE",
+    "description": "See [`pages_written`].",
+    "at": "crates/victory-hle/src/modules/xmem.rs:659",
+    "group": "victory-hle / xmem",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STREAM_PRIORITY",
+    "description": "The title's streaming thread runs below normal priority, as do sixteen workers of ours when pipelines are made; on the console nothing else wants its core. Called where that thread maps and submits: lifts a thread that is below normal to above it (`VICTORY_STREAM_PRIORITY=0`: left as the title set it).",
+    "at": "crates/victory-hle/src/modules/xmem.rs:1181",
+    "group": "victory-hle / xmem",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CLZERO_ASK",
+    "description": "Whether what Windows said about memory is remembered per thread (the regions it found writable, the code bytes it found readable) and not asked again at every emulated instruction. A query walks the pages of the region it answers for: asked from outside, it took 2-9 ms in the title's heaps of 0.6-2.2 GB and 89 ms in its 6.2 GB page pool (run 30), and the title zeroes blocks of them with `clzero`…",
+    "at": "crates/victory-loader/src/console_insn.rs:28",
+    "group": "victory-loader / console_insn",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PATCH_CLZERO",
+    "description": "Whether a `clzero` loop ([`ConsoleOnly::ClzeroLoop`]) is replaced the first time it faults by a jump to the same loop with plain stores ([`clzero_stub`]). Run cpu-5 (the dorm): 25,000 exceptions a second, 2,100 a frame, at five such loops of one function of the title, for some kilobytes each; ten times what the wait instructions raised. On by default; `VICTORY_PATCH_CLZERO=0` emulates each time,…",
+    "at": "crates/victory-loader/src/console_insn.rs:76",
+    "group": "victory-loader / console_insn",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PATCH_WAITS",
+    "description": "Whether `monitorx` and `mwaitx` are replaced in the title's code the first time they fault (`monitorx` by a 3-byte no-op, `mwaitx` by `pause` and a no-op), so that they never fault again. Emulated, each pass of such a wait loop is two trips into Windows and back, through every vectored handler, and no lighter a wait for it: the emulation does no more than `pause` either, and the loop looks at its…",
+    "at": "crates/victory-loader/src/console_insn.rs:57",
+    "group": "victory-loader / console_insn",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FRAME_INTERVAL_MS",
+    "description": "The switch: the interval in milliseconds our frame clock ticks at (`victory-gpu`'s `frame`), 0 for no wait at all. `None` if unset or malformed (said why).",
+    "at": "crates/victory-loader/src/frame_rate.rs:49",
+    "group": "victory-loader / frame_rate",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PROFILE",
+    "description": "Reads `VICTORY_PROFILE` and, if set, starts the thread that samples. `phase` is asked at each round.",
+    "at": "crates/victory-loader/src/profile.rs:64",
+    "group": "victory-loader / profile",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STACKS",
+    "description": "Reads `VICTORY_STACKS` and, if set, starts a thread that prints every thread's stack at each listed time (seconds from now).",
+    "at": "crates/victory-loader/src/stacks.rs:27",
+    "group": "victory-loader / stacks",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WRITE_SITES",
+    "description": "[`apply`] with the file `VICTORY_WRITE_SITES` names. # Safety As [`apply`].",
+    "at": "crates/victory-loader/src/write_sites.rs:288",
+    "group": "victory-loader / write_sites",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_CONSOLE_DXC",
+    "description": "`CONSOLE` marks the console compile (cases spell console-only intrinsics there).",
+    "at": "crates/victory-shader/src/emit/diff_tests.rs:682",
+    "group": "victory-shader / diff_tests",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DIFF_ONLY",
+    "description": "",
+    "at": "crates/victory-shader/src/emit/diff_tests.rs:778",
+    "group": "victory-shader / diff_tests",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PC_DXC",
+    "description": "",
+    "at": "crates/victory-shader/src/emit/diff_tests.rs:656",
+    "group": "victory-shader / diff_tests",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WARP",
+    "description": "WARP runs no fixed wave size of 64.",
+    "at": "crates/victory-shader/src/emit/diff_tests.rs:1220",
+    "group": "victory-shader / diff_tests",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BVH_BOUNDS",
+    "description": "Whether the structure builder's accesses through its root views stay near them, and a size in a structure's header that cannot be one counts as none (`VICTORY_BVH_BOUNDS=0`: neither). Part of the translation: the shader cache keys on it.",
+    "at": "crates/victory-shader/src/emit/mod.rs:283",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BVH_BUILDER",
+    "description": "Whether the ray-tracing node test answers \"nothing hit\" for every node: a box node's four children are none and a triangle node is a miss, so every traversal ends at its root. Only while the structure builder is off (`VICTORY_BVH_BUILDER` not 1): then the structures are never built, and traversal walks memory that holds no structure, which gave speckled surfaces and dark lamps. On by default in…",
+    "at": "crates/victory-shader/src/emit/mod.rs:302",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_BVH_FENCES",
+    "description": "Whether buffer atomics of the ray-tracing structure builder stand between two fences (`VICTORY_BVH_FENCES=0`: they do not). Part of the translation: the shader cache keys on it.",
+    "at": "crates/victory-shader/src/emit/mod.rs:274",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_EARLY_DEPTH",
+    "description": "`VICTORY_EARLY_DEPTH=1`: a pixel program whose console code tests depth and stencil before it runs ([`DEPTH_BEFORE_SHADER`]) gets D3D12's early depth-stencil test too (DXIL shader flag ForceEarlyDepthStencil). Without it the host tests after the program wherever the program writes to unordered views or discards, and its writes to unordered views land for pixels the depth test then rejects. The…",
+    "at": "crates/victory-shader/src/emit/mod.rs:196",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_GROUP_SYNC",
+    "description": "Which of a translated program's group barriers wait for the whole group (`GroupMemoryBarrierWithGroupSync`); the others keep their memory fence and lose the wait. A wait that some thread of the group never reaches is undefined on the host, and NVIDIA's wait is for every thread: the group stands until Windows resets the card. (The console's barrier is the wave's, whatever lanes are live, and a…",
+    "at": "crates/victory-shader/src/emit/mod.rs:262",
+    "group": "victory-shader / emit",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_HELPER_OWN",
+    "description": "Whether a pixel shader's helper lane reads its own value where the console reads the first lane's (`lower.rs` `first_lane`); on unless `VICTORY_HELPER_OWN=0`. Part of the translation: the shader cache keys on it.",
+    "at": "crates/victory-shader/src/emit/mod.rs:159",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LOOPS_WAVE",
+    "description": "The translated program, and the wave size it requires of the host. Which programs get the branches that close or leave their loops taken by each host wave together where cross-lane code depends on the wave ([`emit_program`]): - unset or `1`: console wave64 compute programs on a host of 32-lane waves; - `2`: every compute program; - `0`: none, as before.",
+    "at": "crates/victory-shader/src/emit/mod.rs:979",
+    "group": "victory-shader / emit",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RDNA_FLOAT",
+    "description": "On a host whose shaders run on the console's own kind of hardware (AMD RDNA, [`set_host_rdna`]): which of the console's float instructions are written as the one host operation the driver makes the same instruction of, instead of spelled out in operations every host agrees on. `VICTORY_RDNA_FLOAT`: a set of [`rdna`]'s bits (decimal or `0x` hex); all of them when it is unset, `0` none. Nothing on…",
+    "at": "crates/victory-shader/src/emit/mod.rs:359",
+    "group": "victory-shader / emit",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_RT_MISS",
+    "description": "Whether the ray-tracing node test answers \"nothing hit\" for every node: a box node's four children are none and a triangle node is a miss, so every traversal ends at its root. Only while the structure builder is off (`VICTORY_BVH_BUILDER` not 1): then the structures are never built, and traversal walks memory that holds no structure, which gave speckled surfaces and dark lamps. On by default in…",
+    "at": "crates/victory-shader/src/emit/mod.rs:301",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_SHADER_LOOP_LIMIT",
+    "description": "The iteration count after which a translated loop is left, per lane and per entry into the loop: [`DEFAULT_LOOP_LIMIT`]. With the `diagnostics` feature, `VICTORY_SHADER_LOOP_LIMIT` (decimal or `0x` hex, at least 1) sets it instead. A loop that hits the limit in every lane of a full-screen pass still runs for seconds (2^20 times a 4K screen is about 10^13 iterations); a much lower limit shows…",
+    "at": "crates/victory-shader/src/emit/mod.rs:147",
+    "group": "victory-shader / emit",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_SHADER_OPT",
+    "description": "The clean-up passes that run over a translated program before it is written (`bitcode::opt`): a set of that module's pass bits. Every pass is exact, so the switch is for telling a translator fault from a clean-up fault, and for measuring what the clean-up is worth. `VICTORY_SHADER_OPT`: - unset: every pass but the last one below (63). - `0`: none (the module as the lowering made it). - a number…",
+    "at": "crates/victory-shader/src/emit/mod.rs:339",
+    "group": "victory-shader / emit",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAVE_DEEP_SKIPS",
+    "description": "Before anything approximate, the exact forms that cost group barriers. Every skip left out that the code after it cannot see ([`ir::without_skips`], `deep`): most of the body is then code every lane runs, where the two host waves can exchange. (`VICTORY_WAVE_DEEP_SKIPS=0` and `VICTORY_WAVE_WIDE=0` turn the two off.)",
+    "at": "crates/victory-shader/src/emit/mod.rs:737",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAVE_LOCAL",
+    "description": "Where the wave operations are the allocation idiom ([`lower::wave_local`]) that is exact. Other programs are taken the same way last of all, each half-wave giving its own results (approximate: a tile-wide result becomes two half-tile ones); `VICTORY_WAVE_LOCAL=idiom` refuses those instead.",
+    "at": "crates/victory-shader/src/emit/mod.rs:628",
+    "group": "victory-shader / emit",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAVE_WIDE",
+    "description": "Off unless asked for (`VICTORY_WAVE_WIDE=1`), for a console wave run as two host waves: this form puts group barriers inside branches and loops, and runs 121-124 lost the card in a submission of two programs that had just moved to it (`ptfx_CS_lightAtlas_Sprite` and `_Trail`). The 32-lane programs' form below, which has no barrier, stays on.",
+    "at": "crates/victory-shader/src/emit/mod.rs:694",
+    "group": "victory-shader / emit",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_ADAPTER",
+    "description": "",
+    "at": "crates/victory-shader/src/emit/host.rs:93",
+    "group": "victory-shader / host",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAVE_WHY",
+    "description": "Other ways into the join than the branch and the region (an inner branch that ends together with an outer one) change nothing in that: the lanes that would have skipped arrive from the region instead, with the same scalars.",
+    "at": "crates/victory-shader/src/ir.rs:1045",
+    "group": "victory-shader / ir",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_DESC_WHY",
+    "description": "",
+    "at": "crates/victory-shader/src/emit/lower.rs:7286",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_F16_NEAREST",
+    "description": "`VICTORY_F16_NEAREST=1`: the results of 16-bit float operations (`v_add_f16`, `v_mul_f16`, `v_cvt_f16_f32` ...) are rounded to nearest as the console rounds them ([`Lower::f16_nearest`]) instead of as the host's `f32tof16` does (toward zero on NVIDIA: the last place of a result that is not exact is then one lower than the console's). Off by default: it is exact but untried in a game run, and adds…",
+    "at": "crates/victory-shader/src/emit/lower.rs:1385",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FILTER_3D",
+    "description": "`VICTORY_FILTER_3D=1`: a level-0 sample of a 3D texture with an immediate sampler that filters linearly and clamps (`image_sample_lz`: the colour grading's 33^3 and 64^3 tables in PS_CompositeNMB) is done in the shader: the eight texels around the point are read as they are (`textureLoad`) and weighted by distance, instead of the card's filtered sample. Off by default: an experiment. In some runs…",
+    "at": "crates/victory-shader/src/emit/lower.rs:1414",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FIRSTLANE_OWN",
+    "description": "shortcut: `VICTORY_FIRSTLANE_OWN=1` takes the host wave's own first lane, exact when the value is the same in every lane of the console wave (the ray-tracing builder's scans read a sum of scalars this way, inside a loop whose exit is per console wave).",
+    "at": "crates/victory-shader/src/emit/lower.rs:9661",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_FIRST_HALF",
+    "description": "A first half whose result is also read as data (an f16 second half keeps the other half of its dst, PS_DeferredTextured): evaluated as the pair it starts. Approximate for those other bits (P0 + i P10 on the console); a first half only the second half reads is gone before lowering. Only in the second translation of a program the first one refused for it ([`with_first_half_pairs`]).",
+    "at": "crates/victory-shader/src/emit/lower.rs:2039",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LDS_BOUNDS",
+    "description": "Whether accesses outside a program's own shared memory are done as the console does them (reads give 0, writes are dropped; `VICTORY_LDS_BOUNDS=0`: taken as inside, as before).",
+    "at": "crates/victory-shader/src/emit/lower.rs:614",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LDS_FIRST_INIT",
+    "description": "An LDS write (instruction `i` of block `b`) that is the thread group's set-up of its shared memory: constants to a constant address, under `v_cmpx_eq_u32 exec, 0, <the thread's place in its group>`, so by the group's first thread alone. Gives that thread's test and (byte address, constant) per dword written. The console runs it only if the first thread's lane still runs there: a group whose first…",
+    "at": "crates/victory-shader/src/emit/lower.rs:5548",
+    "group": "victory-shader / lower",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_LDS_LOOP_ATOMICS",
+    "description": "Whether LDS atomics in loops go without a meeting of the host waves ([`LdsOrder::looped`]; `VICTORY_LDS_LOOP_ATOMICS=0`: they meet, as before 2026-11-27).",
+    "at": "crates/victory-shader/src/emit/lower.rs:1432",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_MESH_OUTPUT_STRICT",
+    "description": "shortcut: outputs past the cap even at the lane count are still emitted with the lower maxima (drivers take them); refuse them here if one hangs. Experiment (`VICTORY_MESH_OUTPUT_STRICT=1`): they are refused.",
+    "at": "crates/victory-shader/src/emit/lower.rs:5264",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "0",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_STRICT_JOINS",
+    "description": "A join that only another join reads is read wherever that one is. Left unmarked, a value without a DXIL form coming into it became zero without a word (the looked-up tint of the material resolve programs, whose size computation had no value, was zero in every lane that way). shortcut: only with `VICTORY_STRICT_JOINS` set (the offline pack listing sets it to count them): 40 programs that translate…",
+    "at": "crates/victory-shader/src/emit/lower.rs:13525",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": null,
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_THREAD_TICKET",
+    "description": "Whether programs with console lanes in groups of several host waves take their console threads from a group counter (`ticket`). `VICTORY_THREAD_TICKET=0`: as before.",
+    "at": "crates/victory-shader/src/emit/lower.rs:1495",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_WAVE_OWN_BITS",
+    "description": "`VICTORY_WAVE_OWN_BITS=0`: a wave OR where not every lane runs is refused as before ([`super::own_bits`]).",
+    "at": "crates/victory-shader/src/emit/lower.rs:1439",
+    "group": "victory-shader / lower",
+    "kind": "onoff",
+    "default": "1",
+    "experimental": false
+  },
+  {
+    "name": "VICTORY_PROBE",
+    "description": "Not a test of the translator: what the host's compiler makes of DXIL. `VICTORY_PROBE=<folder>` and `--ignored probe`: each `.dxil` there (a compute program with a constant buffer `b0` of four dwords and a raw buffer, slot 0 of the view heap) is run on the card. `sem*` programs are given the bits of 0.0, infinity, -0.0 and a NaN and what they store is printed; of the others the time is (several…",
+    "at": "crates/victory-shader/src/emit/probe_tests.rs:15",
+    "group": "victory-shader / probe_tests",
+    "kind": "text",
+    "default": null,
+    "experimental": true
+  },
+  {
+    "name": "VICTORY_DXIL",
+    "description": "Where `dxil.dll` is looked for.",
+    "at": "crates/victory-shader/src/emit/validator.rs:122",
+    "group": "victory-shader / validator",
+    "kind": "text",
+    "default": null,
+    "experimental": false
+  }
+]

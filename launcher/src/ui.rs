@@ -139,6 +139,7 @@ impl App {
                 Page::Logs => "Logs e histórico",
                 Page::Settings => "Configurações",
                 Page::Keys => "Teclado e mouse",
+                Page::Advanced => "Avançado",
                 Page::About => "Sobre",
                 Page::Wizard => "Bem-vindo ao Project Alpha",
             };
@@ -155,6 +156,7 @@ impl App {
                 Page::Logs => scrolled(self, ui, area, "logs", |me, ui, w| me.logs_page(ui, w)),
                 Page::Settings => scrolled(self, ui, area, "settings", |me, ui, w| me.settings_page(ui, w)),
                 Page::Keys => scrolled(self, ui, area, "keys", |me, ui, w| me.keys_page(ui, w)),
+                Page::Advanced => scrolled(self, ui, area, "advanced", |me, ui, w| me.advanced_page(ui, w)),
                 Page::About => scrolled(self, ui, area, "about", |me, ui, w| me.about_page(ui, w)),
                 Page::Wizard => self.wizard_page(ui, area),
             }
@@ -215,7 +217,6 @@ impl App {
             p.text(pos2(head.x + 58., head.y + 14.), Align2::LEFT_CENTER, "Project Alpha", font(16., "bold"), TEXT);
             p.text(pos2(head.x + 58., head.y + 33.), Align2::LEFT_CENTER, format!("Launcher {}", app::VERSION), font(12., "regular"), TEXT_FAINT);
         }
-        let item = |k: f32| Rect::from_min_size(pos2(side.min.x + 10., side.min.y + 86. + 48. * k), vec2(side.width() - 20., 42.));
         let bad = self.hw.is_some() && crate::checks::worst(&self.checks()) == Level::Bad;
         let mut entries = vec![(Page::Play, Icon::Play, "Jogar", false), (Page::Pc, Icon::Server, "Seu PC", false), (Page::Checks, Icon::Shield, "Verificação", bad)];
         if !self.prep_commands().is_empty() {
@@ -224,14 +225,22 @@ impl App {
         entries.push((Page::Keys, Icon::Keyboard, "Teclado e mouse", false));
         entries.push((Page::Saves, Icon::History, "Saves", false));
         entries.push((Page::Logs, Icon::News, "Logs e histórico", false));
+        let bottom = [(Page::Advanced, Icon::Mods, "Avançado"), (Page::Settings, Icon::Gear, "Configurações"), (Page::About, Icon::Info, "Sobre")];
+        // the items share the height there is (a short window packs them closer)
+        let top = side.min.y + 86.;
+        let room = side.height() - 86. - 14.;
+        let step = (room / (entries.len() + bottom.len()) as f32 - 0.5).clamp(36., 48.);
+        let ih = step - 6.;
+        let item = |k: f32| Rect::from_min_size(pos2(side.min.x + 10., top + step * k), vec2(side.width() - 20., ih));
         for (k, (page, icon, label, warn)) in entries.into_iter().enumerate() {
             let selected = self.page == page;
             if nav_item(ui, item(k as f32), ("nav", k), icon, label, compact, selected, warn && !selected) {
                 self.page = page;
             }
         }
-        for (k, (page, icon, label)) in [(Page::Settings, Icon::Gear, "Configurações"), (Page::About, Icon::Info, "Sobre")].into_iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(side.min.x + 10., side.max.y - 14. - 42. - 48. * (1 - k) as f32), vec2(side.width() - 20., 42.));
+        let n = bottom.len();
+        for (k, (page, icon, label)) in bottom.into_iter().enumerate() {
+            let rect = Rect::from_min_size(pos2(side.min.x + 10., side.max.y - 14. - ih - step * (n - 1 - k) as f32), vec2(side.width() - 20., ih));
             if nav_item(ui, rect, ("nav-b", k), icon, label, compact, self.page == page, false) {
                 self.page = page;
             }
@@ -1086,6 +1095,223 @@ impl App {
                 x += bw + 10.;
             }
         });
+    }
+
+    // ------------------------------------------------------------------ advanced
+
+    fn advanced_page(&mut self, ui: &mut Ui, w: f32) {
+        let w = w.min(1040.);
+        glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(WARNING), |ui, iw| {
+            let r = take(ui, iw, 24.);
+            icon(ui.painter(), Icon::Warning, pos2(r.min.x + 9., r.center().y), 17., WARNING);
+            ui.painter().text(pos2(r.min.x + 28., r.center().y), Align2::LEFT_CENTER, "Para quem sabe o que está mudando", font(15., "semibold"), WARNING);
+            ui.add_space(-4.);
+            para(ui, iw, "Toda variável VICTORY_* que o runtime lê, com a descrição tirada do código. Os valores daqui valem por último, por cima das regras do launcher, do VILauncher e do menu F1. Mudanças sem saber o efeito podem quebrar o jogo ou esgotar a memória: em dúvida, \"Restaurar tudo\".", 13., TEXT_MUTED);
+        });
+        let n_over = self.cfg.overrides.len();
+        let r = take(ui, w, 50.);
+        let reset = format!("Restaurar tudo ({n_over})");
+        let bw = [118., 118., text_width(ui, &reset, font(14., "semibold")) + 66.];
+        let field_w = (r.width() - bw.iter().sum::<f32>() - 36.).max(200.);
+        text_field(ui, Rect::from_min_size(r.min, vec2(field_w, 50.)), "adv-search", &mut self.adv_search, "Procurar (nome ou descrição)", Some(Icon::Search), true);
+        let mut x = r.min.x + field_w + 12.;
+        if button(ui, Rect::from_min_size(pos2(x, r.center().y - 20.), vec2(bw[0], 40.)), "adv-export", "Exportar", Kind::Secondary, n_over > 0, Some(Icon::Download)) {
+            self.export_preset();
+        }
+        x += bw[0] + 12.;
+        if button(ui, Rect::from_min_size(pos2(x, r.center().y - 20.), vec2(bw[1], 40.)), "adv-import", "Importar", Kind::Secondary, true, Some(Icon::Folder)) {
+            self.import_preset();
+        }
+        x += bw[1] + 12.;
+        if button(ui, Rect::from_min_size(pos2(x, r.center().y - 20.), vec2(bw[2], 40.)), "adv-reset", &reset, Kind::Ghost, n_over > 0, Some(Icon::Refresh)) {
+            self.confirm("Restaurar todas as variáveis?", &format!("As {n_over} variável(is) alteradas aqui voltam ao que as regras, o VILauncher e o menu F1 decidem."), "Restaurar tudo", Action::ResetOverrides);
+        }
+
+        let cat = crate::switches::catalog();
+        if cat.is_empty() {
+            glass_card(ui, w, |ui, iw| para(ui, iw, "O catálogo de variáveis está vazio (gere com ProjectAlpha.exe --gen-switches <repo>).", 13.5, WARNING));
+            return;
+        }
+        let q = self.adv_search.trim().to_lowercase();
+        let hit = |s: &crate::switches::Switch| q.is_empty() || s.name.to_lowercase().contains(&q) || s.description.to_lowercase().contains(&q);
+        // overrides not in the catalog first, so they can be cleared too
+        let unknown: Vec<(String, String)> = self.cfg.overrides.iter().filter(|(k, _)| crate::switches::find(k).is_none()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if !unknown.is_empty() {
+            heading(ui, w, "Fora do catálogo");
+            glass_card(ui, w, |ui, iw| {
+                for (k, v) in &unknown {
+                    let r = take(ui, iw, 36.);
+                    let f = font(13.5, "semibold");
+                    ui.painter().text(r.left_center(), Align2::LEFT_CENTER, format!("{k} = {v}"), f, TEXT);
+                    if button(ui, Rect::from_min_size(pos2(r.max.x - 104., r.min.y + 2.), vec2(104., 32.)), ("adv-unk", k), "Tirar", Kind::Ghost, true, None) {
+                        self.set_override(k, None);
+                    }
+                }
+            });
+        }
+        let (base, menu) = self.adv_base();
+        let mut groups: Vec<(&str, Vec<&crate::switches::Switch>)> = Vec::new();
+        for s in cat.iter().filter(|s| hit(s)) {
+            match groups.last_mut() {
+                Some((g, v)) if *g == s.group => v.push(s),
+                _ => groups.push((&s.group, vec![s])),
+            }
+        }
+        let shown: usize = groups.iter().map(|(_, v)| v.len()).sum();
+        let r = take(ui, w, 20.);
+        ui.painter().text(pos2(r.min.x + 4., r.center().y), Align2::LEFT_CENTER, format!("{shown} de {} variáveis · {} grupos · {n_over} alterada(s)", cat.len(), groups.len()), font(12.5, "regular"), TEXT_FAINT);
+        let searching = !q.is_empty();
+        let mut budget = 120; // rows drawn at most while searching broadly
+        for (g, items) in groups {
+            let over = items.iter().filter(|s| self.cfg.overrides.contains_key(&s.name)).count();
+            let open = self.adv_open.contains(g) || (searching && items.len() <= 40);
+            let r = take(ui, w, 52.);
+            let id = ui.id().with(("adv-g", g));
+            let resp = ui.interact(r, id, Sense::click());
+            let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), QUICK);
+            let p = ui.painter().clone();
+            glass::paint(&p, r, 18., &Style::CARD.hovered(h));
+            let chev = r.min.x + 24.;
+            if open {
+                p.add(egui::Shape::line(vec![pos2(chev - 5., r.center().y - 2.), pos2(chev, r.center().y + 3.), pos2(chev + 5., r.center().y - 2.)], Stroke::new(1.7_f32, TEXT_MUTED)));
+            } else {
+                icon(&p, Icon::Chevron, pos2(chev, r.center().y), 13., TEXT_MUTED);
+            }
+            p.text(pos2(r.min.x + 44., r.center().y), Align2::LEFT_CENTER, g, font(14.5, "semibold"), TEXT);
+            let mut cx = r.max.x - 16.;
+            let count = format!("{}", items.len());
+            cx -= glass::chip_width(ui, &count, false);
+            glass::chip(&p, pos2(cx, r.center().y), &count, None);
+            if over > 0 {
+                let t = format!("{over} alterada(s)");
+                cx -= glass::chip_width(ui, &t, true) + 8.;
+                glass::chip(&p, pos2(cx, r.center().y), &t, Some(ACCENT));
+            }
+            hand(ui, &resp);
+            if resp.clicked() {
+                if self.adv_open.contains(g) {
+                    self.adv_open.remove(g);
+                } else {
+                    self.adv_open.insert(g.to_string());
+                }
+            }
+            if !open {
+                continue;
+            }
+            glass_card(ui, w, |ui, iw| {
+                ui.spacing_mut().item_spacing.y = 10.;
+                for (n, s) in items.iter().enumerate() {
+                    if budget == 0 {
+                        para(ui, iw, "… mais resultados: refine a busca.", 12.5, TEXT_FAINT);
+                        break;
+                    }
+                    budget -= 1;
+                    if n > 0 {
+                        hairline(ui, iw);
+                    }
+                    self.switch_row(ui, iw, s, &base, &menu);
+                }
+            });
+        }
+    }
+
+    /// One variable: name and badges, the editor on the right, the description (click: whole).
+    fn switch_row(&mut self, ui: &mut Ui, w: f32, s: &crate::switches::Switch, base: &crate::env::Vars, menu: &crate::env::Vars) {
+        let name = s.name.as_str();
+        let over = self.cfg.overrides.get(name).cloned();
+        let ed_w = if s.kind == "onoff" { 252. } else { 300. };
+        let left_w = w - ed_w - 16.;
+        let full = self.adv_full.contains(name);
+        let desc = if s.description.is_empty() { "(sem descrição no código)".to_string() } else { s.description.clone() };
+        let mut job = egui::text::LayoutJob::simple(desc.clone(), font(12.5, "regular"), TEXT_MUTED, left_w);
+        if !full {
+            job.wrap.max_rows = 2;
+            job.wrap.overflow_character = Some('…');
+        }
+        let galley = ui.painter().layout_job(job);
+        let extra = if full { format!("padrão: {} · {}", s.default.clone().unwrap_or_else(|| "não dito no código".into()), s.at) } else { String::new() };
+        let h = 30. + galley.size().y + if full { 20. } else { 0. };
+        let r = take(ui, w, h.max(42.));
+        let p = ui.painter().clone();
+        let nf = font(13.5, "semibold");
+        p.text(pos2(r.min.x, r.min.y + 11.), Align2::LEFT_CENTER, name, nf.clone(), if over.is_some() { ACCENT } else { TEXT });
+        let mut x = r.min.x + text_width(ui, name, nf).min(left_w) + 10.;
+        let mut badge = |text: &str, tone: Option<Color32>| {
+            let cw = glass::chip_width(ui, text, tone.is_some());
+            if x + cw < r.min.x + left_w {
+                glass::chip(&p, pos2(x, r.min.y + 11.), text, tone);
+                x += cw + 6.;
+            }
+        };
+        if over.is_some() {
+            badge("alterado", Some(ACCENT));
+        }
+        if s.experimental {
+            badge("experimental", Some(WARNING));
+        }
+        if let Some(v) = base.get(name) {
+            let from = if menu.get(name).is_some() { "F1" } else { "regras" };
+            badge(&format!("{from}: {}", if v.is_empty() { "(vazio)" } else { v }), None);
+        }
+        let dr = Rect::from_min_size(pos2(r.min.x, r.min.y + 26.), galley.size());
+        p.galley(dr.min, galley, TEXT_MUTED);
+        if full {
+            p.text(pos2(r.min.x, dr.max.y + 10.), Align2::LEFT_CENTER, extra, font(11.5, "regular"), TEXT_FAINT);
+        }
+        let dresp = ui.interact(dr, ui.id().with(("adv-d", name)), Sense::click());
+        if dresp.clicked() {
+            if full {
+                self.adv_full.remove(name);
+            } else {
+                self.adv_full.insert(name.to_string());
+            }
+        }
+        hand(ui, &dresp);
+        // the editor
+        let er = Rect::from_min_size(pos2(r.max.x - ed_w, r.min.y), vec2(ed_w, 34.));
+        if s.kind == "onoff" {
+            let sel = match over.as_deref() {
+                None => 0,
+                Some("0") => 2,
+                Some(_) => 1,
+            };
+            if let Some(k) = segmented(ui, er, ("adv-s", name), &["Padrão", "Ligado", "Desligado"], Some(sel), true) {
+                self.set_override(name, match k {
+                    1 => Some("1".into()),
+                    2 => Some("0".into()),
+                    _ => None,
+                });
+            }
+        } else {
+            let fw = ed_w - 112.;
+            let mut v = self.adv_edit.get(name).cloned().unwrap_or_else(|| over.clone().unwrap_or_default());
+            let hint = match &s.default {
+                Some(d) => format!("padrão {d}"),
+                None => if s.kind == "number" { "número".into() } else { "valor".into() },
+            };
+            let resp = text_field(ui, Rect::from_min_size(er.min - vec2(0., 4.), vec2(fw, 42.)), ("adv-t", name), &mut v, &hint, None, true);
+            if resp.changed() {
+                self.adv_edit.insert(name.to_string(), v.clone());
+            }
+            if resp.lost_focus() {
+                let t = v.trim().to_string();
+                let bad_number = s.kind == "number" && !t.is_empty() && t.parse::<f64>().is_err();
+                if bad_number {
+                    self.set_status(format!("{name}: \"{t}\" não é um número."), Level::Warn);
+                    self.adv_edit.remove(name);
+                } else if t.is_empty() {
+                    if over.is_some() {
+                        self.set_override(name, None);
+                    }
+                } else if over.as_deref() != Some(t.as_str()) {
+                    self.set_override(name, Some(t));
+                    self.adv_edit.remove(name);
+                }
+            }
+            if button(ui, Rect::from_min_size(pos2(er.max.x - 100., er.min.y), vec2(100., 34.)), ("adv-r", name), "Padrão", Kind::Ghost, over.is_some(), Some(Icon::Refresh)) {
+                self.set_override(name, None);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ mouse and keyboard

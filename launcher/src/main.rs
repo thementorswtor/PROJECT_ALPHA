@@ -26,6 +26,7 @@ mod report;
 mod rules;
 mod saves;
 mod search;
+mod switches;
 mod theme;
 mod ui;
 mod update;
@@ -41,6 +42,8 @@ const HELP: &str = "Project Alpha launcher
   ProjectAlpha.exe --play     inicia o jogo com as configurações salvas, sem a janela
                               (o SAVE AND RESTART do menu F1 usa este modo)
   ProjectAlpha.exe --version
+  ProjectAlpha.exe --gen-switches <repo> [saida.json]
+                              gera o catálogo de variáveis VICTORY_* da página Avançado
   ProjectAlpha.exe --screenshot <arquivo.png> [--page <nome>] [--size <L>x<A>]
                               desenha uma página, salva como PNG e fecha (páginas: home, pc,
                               checks, prep, saves, logs, settings, keys, about, wizard)
@@ -136,6 +139,20 @@ fn main() {
     }
     if has("--version") || has("-V") {
         print(&format!("Project Alpha launcher {}", app::VERSION));
+        return;
+    }
+    if let Some(repo) = app::arg_value(&std::env::args().collect::<Vec<_>>(), "--gen-switches") {
+        // the catalog the Avançado page shows, from the repository's sources
+        let all: Vec<String> = std::env::args().collect();
+        let k = all.iter().position(|a| a == "--gen-switches" || a.starts_with("--gen-switches=")).unwrap_or(0);
+        let out = all.get(k + 2).filter(|a| !a.starts_with("--") && !all[k].contains('=')).cloned().unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "\\assets\\switches.json").to_string());
+        match switches::write_catalog(std::path::Path::new(&repo), std::path::Path::new(&out)) {
+            Ok(n) => print(&format!("{n} variáveis em {out}")),
+            Err(e) => {
+                print(&format!("Falha: {e}"));
+                std::process::exit(1);
+            }
+        }
         return;
     }
     if has("--detect") {

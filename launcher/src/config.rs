@@ -85,6 +85,9 @@ pub struct Config {
     /// Play with mouse and keyboard (VICTORY_MNK=1 and the bindings file).
     #[serde(default)]
     pub mnk: bool,
+    /// Avançado: VICTORY_* variables set by hand, applied last ("" = removed).
+    #[serde(default)]
+    pub overrides: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -107,6 +110,7 @@ impl Default for Config {
             minimize_on_play: true,
             prep_light: false,
             mnk: false,
+            overrides: Default::default(),
         }
     }
 }
@@ -149,6 +153,7 @@ impl Config {
             mip_drop: self.mip_drop.clone(),
             residency_off: self.residency_off,
             mnk: self.mnk,
+            overrides: self.overrides.clone(),
         }
     }
 }
@@ -167,6 +172,8 @@ pub struct Choices {
     pub residency_off: bool,
     /// Mouse and keyboard.
     pub mnk: bool,
+    /// Variables set by hand (Avançado), applied after everything else.
+    pub overrides: std::collections::BTreeMap<String, String>,
 }
 
 pub fn now_unix() -> u64 {
@@ -298,6 +305,7 @@ mod tests {
         c.game_dir = "D:\\Jogos\\Zoë".into();
         c.framegen = "2".into();
         c.mnk = true;
+        c.overrides.insert("VICTORY_THIN".into(), "0".into());
         save(&p, &c).unwrap();
         assert_eq!(load(&p).unwrap(), c);
         std::fs::write(&p, b"{}").unwrap();

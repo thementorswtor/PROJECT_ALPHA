@@ -30,6 +30,7 @@ pub enum Page {
     Logs,
     Settings,
     Keys,
+    Advanced,
     About,
     Wizard,
 }
@@ -46,6 +47,7 @@ impl Page {
             "logs" | "history" | "historico" => Page::Logs,
             "settings" | "config" | "configuracoes" => Page::Settings,
             "keys" | "teclado" | "mnk" | "keyboard" => Page::Keys,
+            "advanced" | "avancado" | "switches" => Page::Advanced,
             "about" | "sobre" => Page::About,
             "wizard" | "assistente" => Page::Wizard,
             _ => return None,
@@ -79,6 +81,9 @@ pub enum Msg {
     ReportDone(Result<PathBuf, String>),
     SearchFound(PathBuf),
     SearchEnded,
+    /// Avançado: where to export the preset to / import it from (None: cancelled).
+    PresetSave(Option<PathBuf>),
+    PresetOpen(Option<PathBuf>),
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +94,7 @@ pub enum Action {
     Build,
     FetchDlss,
     FetchD3d12,
+    ResetOverrides,
 }
 
 pub enum Modal {
@@ -185,6 +191,14 @@ pub struct App {
     pub capture: Option<Capture>,
     /// The page drawn last frame (a page entered reloads what it shows).
     pub last_page: Option<Page>,
+    /// Avançado: the search, the groups open, the rows showing their whole description, the
+    /// text being typed per variable, and (for a second) what a start would set without the
+    /// overrides plus the F1 menu's file.
+    pub adv_search: String,
+    pub adv_open: std::collections::BTreeSet<String>,
+    pub adv_full: std::collections::BTreeSet<String>,
+    pub adv_edit: std::collections::BTreeMap<String, String>,
+    adv_base: std::cell::RefCell<Option<(Instant, crate::env::Vars, crate::env::Vars)>>,
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
 }
@@ -275,6 +289,11 @@ impl App {
             binds_note: (String::new(), Level::Ok),
             capture: None,
             last_page: None,
+            adv_search: String::new(),
+            adv_open: Default::default(),
+            adv_full: Default::default(),
+            adv_edit: Default::default(),
+            adv_base: std::cell::RefCell::new(None),
             checks_cache: std::cell::RefCell::new(None),
         };
         if fresh {
@@ -300,6 +319,9 @@ impl App {
         if let Some(n) = opt("--wizard").and_then(|n| n.parse().ok()) {
             app.page = Page::Wizard;
             app.wizard_step = n;
+        }
+        if let Some(q) = opt("--search") {
+            app.adv_search = q;
         }
         app.keys_reload();
         app
@@ -382,6 +404,59 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Update(update::check(head)));
+        });
+    }
+
+    // ------------------------------------------------------------------ advanced
+
+    /// What a start would set now without the overrides, and the F1 menu's file (cached 1 s).
+    pub fn adv_base(&self) -> (crate::env::Vars, crate::env::Vars) {
+        if let Some((at, set, menu)) = &*self.adv_base.borrow() {
+            if at.elapsed() < Duration::from_secs(1) {
+                return (set.clone(), menu.clone());
+            }
+        }
+        let (set, menu) = match &self.repo {
+            Some(repo) => {
+                let mut cfg = self.cfg.clone();
+                cfg.overrides.clear();
+                let (_, _, set, _) = launch::plan(&cfg, repo);
+                (set, crate::env::read_menu(&paths::menu_file(repo)).0)
+            }
+            None => Default::default(),
+        };
+        *self.adv_base.borrow_mut() = Some((Instant::now(), set.clone(), menu.clone()));
+        (set, menu)
+    }
+
+    /// Sets (Some) or clears (None) one override and saves.
+    pub fn set_override(&mut self, name: &str, value: Option<String>) {
+        match value {
+            Some(v) => {
+                self.cfg.overrides.insert(name.to_string(), v);
+            }
+            None => {
+                self.cfg.overrides.remove(name);
+                self.adv_edit.remove(name);
+            }
+        }
+        *self.adv_base.borrow_mut() = None;
+        self.save();
+    }
+
+    pub fn export_preset(&mut self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let d = rfd::FileDialog::new().set_title("Exportar variáveis (preset)").add_filter("Texto", &["txt"]).set_file_name("project-alpha-variaveis.txt");
+            let _ = tx.send(Msg::PresetSave(d.save_file()));
+        });
+    }
+
+    pub fn import_preset(&mut self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let d = rfd::FileDialog::new().set_title("Importar variáveis (preset)").add_filter("Texto", &["txt"]);
+            let _ = tx.send(Msg::PresetOpen(d.pick_file()));
         });
     }
 
@@ -706,6 +781,14 @@ impl App {
                 });
             }
             Action::Restore(zip) => self.restore(zip),
+            Action::ResetOverrides => {
+                let n = self.cfg.overrides.len();
+                self.cfg.overrides.clear();
+                self.adv_edit.clear();
+                *self.adv_base.borrow_mut() = None;
+                self.save();
+                self.set_status(format!("{n} variável(is) de volta ao padrão."), Level::Ok);
+            }
             Action::Build => {
                 let (Some(repo), Some(cargo)) = (self.repo.clone(), paths::cargo_exe()) else { return };
                 let args: Vec<String> = if self.cfg.build == "diag" {
@@ -1140,6 +1223,24 @@ impl App {
                     }
                 }
                 Msg::SearchEnded => self.search = None,
+                Msg::PresetSave(Some(p)) => match std::fs::write(&p, crate::switches::preset_text(&self.cfg.overrides)) {
+                    Ok(()) => self.set_status(format!("{} variável(is) exportada(s) para {}.", self.cfg.overrides.len(), p.display()), Level::Ok),
+                    Err(e) => self.set_status(format!("Falha ao exportar: {e}"), Level::Bad),
+                },
+                Msg::PresetOpen(Some(p)) => match std::fs::read(&p) {
+                    Ok(bytes) => {
+                        let text = String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&bytes)).into_owned();
+                        let got = crate::switches::parse_preset(&text);
+                        let n = got.len();
+                        self.cfg.overrides.extend(got);
+                        self.adv_edit.clear();
+                        *self.adv_base.borrow_mut() = None;
+                        self.save();
+                        self.set_status(format!("{n} variável(is) importada(s) de {}.", p.display()), if n > 0 { Level::Ok } else { Level::Warn });
+                    }
+                    Err(e) => self.set_status(format!("Falha ao importar: {e}"), Level::Bad),
+                },
+                Msg::PresetSave(None) | Msg::PresetOpen(None) => {}
             }
         }
         self.poll_game(ctx);

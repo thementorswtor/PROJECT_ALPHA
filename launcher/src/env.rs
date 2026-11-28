@@ -190,6 +190,10 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
     set.set("VICTORY_GAME_DIR", c.game_dir.clone());
     set.set("VICTORY_CACHE_DIR", places.cache_dir.display().to_string());
     set.set("VICTORY_DATA_DIR", places.data_dir.display().to_string());
+    // Avançado: the player's own values, last of all ("" removes the variable at the start).
+    for (k, v) in &c.overrides {
+        set.set(k, v.clone());
+    }
     (set, source)
 }
 
@@ -210,6 +214,7 @@ mod tests {
             mip_drop: "1".into(),
             residency_off: true,
             mnk: false,
+            overrides: Default::default(),
         }
     }
 
@@ -299,6 +304,21 @@ mod tests {
         assert_eq!((set.get("VICTORY_DLSS"), set.get("VICTORY_FRAMEGEN"), set.get("VICTORY_STREAMLINE_DIR")), (None, None, None), "frame generation needs DLSS");
         assert_eq!(set.get("VICTORY_MENU_DLSS"), Some("off"));
         assert_eq!(set.get("VICTORY_MENU_FRAMEGEN"), Some("0"));
+    }
+
+    #[test]
+    fn overrides_come_last() {
+        let menu = parse_switches("VICTORY_HDR=1\nVICTORY_THIN=0");
+        let mut c = choices();
+        c.overrides.insert("VICTORY_THIN".into(), "2".into());
+        c.overrides.insert("VICTORY_HDR".into(), String::new());
+        c.overrides.insert("VICTORY_TEXTURE_MIP_DROP".into(), "3".into());
+        c.overrides.insert("VICTORY_NEW_ONE".into(), "7".into());
+        let (set, _) = build(&c, &menu, Some("VICTORY_THIN=1"), &places());
+        assert_eq!(set.get("VICTORY_THIN"), Some("2"), "over VILauncher's and the F1 menu's value");
+        assert_eq!(set.get("VICTORY_HDR"), Some(""), "empty: removed at the start");
+        assert_eq!(set.get("VICTORY_TEXTURE_MIP_DROP"), Some("3"), "over the rules' choice");
+        assert_eq!(set.0.last().map(|(k, _)| k.as_str()), Some("VICTORY_NEW_ONE"));
     }
 
     #[test]

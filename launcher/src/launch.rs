@@ -162,6 +162,7 @@ mod tests {
             mip_drop: "1".into(),
             residency_off: true,
             mnk: false,
+            overrides: Default::default(),
         };
         assert_eq!(describe(&c, "0"), "series-s, DLSS performance, sem geração de quadros, mip drop 1, build release");
         assert!(describe(&c, "2").contains("geração de quadros 2x"));

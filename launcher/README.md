@@ -76,6 +76,14 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
   mouse sensitivity, a warning for a key on two controls, "Restaurar padrão", "Salvar". The file is
   read and written with the runtime's own rules (`mnk.rs`): A-Z, 0-9, its named keys, otherwise
   `0xNN` virtual-key codes; changes apply at the next start.
+- **Avançado** (`src/switches.rs`): every `VICTORY_*` variable the runtime reads, from
+  `assets/switches.json`, which `ProjectAlpha.exe --gen-switches <repo> [out.json]` makes from the
+  sources (crates/ and apps/: names read through `var`/`var_os`/`toggled!`/`asked_for!`/`on`/...,
+  the nearest comment as the description, a guessed kind and default; tests left out). Searchable
+  and grouped by crate and module; each variable can be set by hand (on/off, number or text) and
+  reset; values set here are saved in project-alpha.json and applied last to a start, over the
+  rules, VILauncher's switches and the F1 menu (the page shows what those already set). Presets
+  export and import as `NAME=value` text files; "Restaurar tudo" clears them.
 - **Saves** (`src/saves.rs`): zips of each title's `saves` and `storage` in the data folder
   (`%LOCALAPPDATA%\victory\save-backups`); a restore backs up what is there first and writes only
   those folders.

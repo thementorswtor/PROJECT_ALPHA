@@ -163,6 +163,7 @@ mod tests {
             mip_drop: "1".into(),
             residency_off: true,
             mnk: false,
+            overrides: Default::default(),
         }
     }
 
