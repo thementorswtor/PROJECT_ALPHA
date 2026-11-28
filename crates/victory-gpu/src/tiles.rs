@@ -382,15 +382,7 @@ impl Tiled {
         // packed tail of the smallest levels (one tile or a few): without
         // room the texture shows them, blurred, where it showed zeros
         // (`VICTORY_TILES_TAIL_ALWAYS=0`: as before).
-        // Levels that get tiles now raise the texture's detail: under this
-        // frame's upgrades (`crate::budget::upgrade_allowed`,
-        // `VICTORY_TEXTURE_UPGRADES_PER_FRAME`), or later.
-        let fresh = self.fresh_bytes(&given, named & !card);
-        let may = if room && (fresh == 0 || crate::budget::upgrade_allowed(fresh)) {
-            named
-        } else {
-            card | self.tail_always(named)
-        };
+        let may = if room { named } else { card | self.tail_always(named) };
         let changed = self.give_locked(&mut given, queue, device, texture, named, may);
         let missing = self.without_locked(&given, named) != 0;
         (changed, missing)
@@ -441,15 +433,6 @@ impl Tiled {
             self.unclaim(without);
         }
         changed
-    }
-
-    /// The bytes of the tiles the levels of `levels` with tiles of their own
-    /// (not the packed tail) and none yet would take.
-    fn fresh_bytes(&self, given: &Given, levels: u32) -> u64 {
-        (0..self.standard.len().min(32))
-            .filter(|&level| levels & (1 << level) != 0 && !given.levels[level])
-            .map(|level| u64::from(self.standard[level]) * TILE)
-            .sum()
     }
 
     /// Of `named`, the levels of the packed tail, which get their tiles even

@@ -158,6 +158,7 @@ pub(crate) fn overflowing() -> bool {
 /// The bytes the card may still take before the limit, as of the last
 /// reading (none while the card overflows); `None` with the budget not kept
 /// or nothing read yet.
+#[allow(dead_code)] // (read by the texture gate; the per-frame upgrade cap that also read it was reverted)
 pub(crate) fn budget_room() -> Option<u64> {
     let room = ROOM.load(Relaxed);
     (on() && room != u64::MAX).then_some(room)
@@ -198,7 +199,7 @@ pub(crate) fn observe(memory: Option<[u64; 4]>) {
     let n = READINGS[0].load(Relaxed);
     if now != prev || n.is_multiple_of(30) {
         tracing::info!(
-            "card memory budget (VICTORY_VRAM_BUDGET): {:?}{} - {} MB in use against a limit of {} MB ({} % of a budget of {} MB); textures {} MB of a texture budget of {} MB; the PC's shared with the card {} of {} MB{}; {} of {} readings over; mip drop {} ({} copies made without their top levels, {} MB left out, {} made whole again for the card's copies); texture upgrades {} let through, {} held back for a later frame, {} dropped copies marked to be made whole again",
+            "card memory budget (VICTORY_VRAM_BUDGET): {:?}{} - {} MB in use against a limit of {} MB ({} % of a budget of {} MB); textures {} MB of a texture budget of {} MB; the PC's shared with the card {} of {} MB{}; {} of {} readings over; mip drop {} ({} copies made without their top levels, {} MB left out, {} made whole again for the card's copies)",
             now,
             if now != prev { format!(" (was {prev:?})") } else { String::new() },
             used >> 20,
@@ -216,9 +217,6 @@ pub(crate) fn observe(memory: Option<[u64; 4]>) {
             DROPPED[0].load(Relaxed),
             DROPPED[1].load(Relaxed) >> 20,
             DROPPED[2].load(Relaxed),
-            UPGRADES[0].load(Relaxed),
-            UPGRADES[1].load(Relaxed),
-            UPGRADES[2].load(Relaxed),
         );
     }
 }
@@ -279,96 +277,6 @@ pub(crate) fn mip_drop() -> u32 {
 /// levels would have taken; copies made whole again because the card
 /// copies into or out of the texture.
 pub(crate) static DROPPED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
-
-/// The texture uploads that raise a texture's detail one frame may start
-/// (`VICTORY_TEXTURE_UPGRADES_PER_FRAME`, 100; 0: no cap) and their bytes
-/// (`VICTORY_TEXTURE_UPGRADE_MB_PER_FRAME`, 96), like RAGE's
-/// `HDTextureSwapsPerFrame` / `maxTexUpgradesPerFrame` (RDR2, GTA V
-/// Enhanced): a host copy made again with more levels (`resource.rs`
-/// `want_level`, a copy the mip drop made smaller once the card has room)
-/// and the tiles of levels on demand (`crate::tiles`). The rest wait for
-/// later frames, showing what they show now. Copies made for the first time
-/// are not held back (they would show nothing).
-fn upgrade_caps() -> (u32, u64) {
-    static CAPS: std::sync::OnceLock<(u32, u64)> = std::sync::OnceLock::new();
-    *CAPS.get_or_init(|| {
-        let count = std::env::var("VICTORY_TEXTURE_UPGRADES_PER_FRAME")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .unwrap_or(100);
-        let mb = std::env::var("VICTORY_TEXTURE_UPGRADE_MB_PER_FRAME")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(96)
-            .max(1);
-        tracing::info!(count, mb, "texture upgrades a frame (VICTORY_TEXTURE_UPGRADES_PER_FRAME, VICTORY_TEXTURE_UPGRADE_MB_PER_FRAME; 0: no cap)");
-        (count, mb << 20)
-    })
-}
-
-/// The upgrades of the current frame: the frame (`crate::frame::current`),
-/// when it began to be counted (ms), how many and their bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Upgrades {
-    frame: u64,
-    since: u64,
-    count: u32,
-    bytes: u64,
-}
-
-/// Whether one more upgrade of `bytes` fits in this frame's (`window`, at
-/// frame `frame` and `now` ms; a new frame, or 33 ms without one for a
-/// title that never waits for frames, starts the count again) under caps
-/// of `count` (0: none) and `bytes`. The first of a frame always fits
-/// whatever its bytes, so that a large texture is not held back for ever.
-pub(crate) fn upgrade_fits(window: &mut Upgrades, frame: u64, now: u64, bytes: u64, caps: (u32, u64)) -> bool {
-    const FRAME_MS: u64 = 33;
-    if frame != window.frame || now >= window.since + FRAME_MS {
-        *window = Upgrades { frame, since: now, count: 0, bytes: 0 };
-    }
-    let (most, most_bytes) = caps;
-    if most == 0 {
-        return true;
-    }
-    if window.count >= most || (window.count > 0 && window.bytes.saturating_add(bytes) > most_bytes) {
-        return false;
-    }
-    window.count += 1;
-    window.bytes = window.bytes.saturating_add(bytes);
-    true
-}
-
-/// Whether an upload that raises a texture's detail by `bytes` (the
-/// bytes of its new copy, or of its new tiles) may start now: it fits this
-/// frame's upgrades ([`upgrade_caps`]), and, while the budget is kept, it
-/// fits under the card's limit ([`budget_room`]: none while over).
-pub(crate) fn upgrade_allowed(bytes: u64) -> bool {
-    static WINDOW: std::sync::Mutex<Upgrades> =
-        std::sync::Mutex::new(Upgrades { frame: 0, since: 0, count: 0, bytes: 0 });
-    let fits = budget_room().is_none_or(|room| bytes <= room) && {
-        let mut window = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
-        upgrade_fits(&mut window, crate::frame::current(), crate::host::now_ms(), bytes, upgrade_caps())
-    };
-    UPGRADES[usize::from(!fits)].fetch_add(1, Relaxed);
-    if !fits {
-        FULL.store((crate::frame::current() << 32) | (crate::host::coarse_ms() / 33 & 0xffff_ffff), Relaxed);
-    }
-    fits
-}
-
-/// The frame and the 33 ms in which an upgrade was last held back.
-static FULL: AtomicU64 = AtomicU64::new(u64::MAX);
-
-/// Whether this frame may still have room for an upgrade: none was held
-/// back in it yet. Asked before the costlier [`upgrade_allowed`] on the
-/// paths every use of a texture takes.
-pub(crate) fn upgrades_open() -> bool {
-    FULL.load(Relaxed) != (crate::frame::current() << 32) | (crate::host::coarse_ms() / 33 & 0xffff_ffff)
-}
-
-/// Upgrades since the start: let through, held back for a later frame, and
-/// copies made smaller by the mip drop marked to be made whole again.
-pub(crate) static UPGRADES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// Whether host memory is given residency priorities by its use
 /// (`VICTORY_RESIDENCY_PRIORITY`, on by default; `=0`: all at the system's
@@ -559,30 +467,6 @@ mod tests {
         assert_eq!(parse_drop(Some("9"), None), Some(3));
         assert_eq!(parse_drop(Some("auto"), Some("2")), None);
         assert_eq!(parse_drop(Some("x"), None), None);
-    }
-
-    #[test]
-    fn upgrades_are_capped_a_frame_by_count_and_bytes() {
-        let caps = (3, 100);
-        let mut w = Upgrades::default();
-        // Frame 1: three fit, the fourth waits.
-        assert!(upgrade_fits(&mut w, 1, 0, 10, caps));
-        assert!(upgrade_fits(&mut w, 1, 1, 10, caps));
-        assert!(upgrade_fits(&mut w, 1, 2, 10, caps));
-        assert!(!upgrade_fits(&mut w, 1, 3, 10, caps));
-        // A new frame: the count starts again; bytes cap the second one.
-        assert!(upgrade_fits(&mut w, 2, 4, 90, caps));
-        assert!(!upgrade_fits(&mut w, 2, 5, 20, caps));
-        assert!(upgrade_fits(&mut w, 2, 6, 10, caps));
-        // The first of a frame fits whatever its bytes.
-        assert!(upgrade_fits(&mut w, 3, 7, 1000, caps));
-        assert!(!upgrade_fits(&mut w, 3, 8, 1, caps));
-        // No frames: 33 ms start the count again.
-        assert!(!upgrade_fits(&mut w, 3, 39, 1, caps));
-        assert!(upgrade_fits(&mut w, 3, 40, 1, caps));
-        // No cap.
-        let mut w = Upgrades::default();
-        assert!((0..1000).all(|i| upgrade_fits(&mut w, 1, 0, i, (0, 1))));
     }
 
     #[test]
