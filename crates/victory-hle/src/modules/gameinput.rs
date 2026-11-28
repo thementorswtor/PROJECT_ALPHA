@@ -757,7 +757,7 @@ fn fast_boot_keys(keys: &mut Vec<KeyState>) {
     };
     if fastboot::skipping() {
         static READS: AtomicU64 = AtomicU64::new(0);
-        if READS.fetch_add(1, Ordering::Relaxed) % 2 == 0 {
+        if READS.fetch_add(1, Ordering::Relaxed).is_multiple_of(2) {
             keys.push(key(0x1C, 0x0D));
         }
         return;
@@ -773,7 +773,7 @@ fn fast_boot_keys(keys: &mut Vec<KeyState>) {
 /// Fast boot's key for presented frame `frame` (scan code, virtual key):
 /// Enter (A) on even frames, Esc (START) on one frame in eight if `esc`.
 fn boot_key(frame: u64, esc: bool) -> Option<(u32, u8)> {
-    if frame % 2 == 0 {
+    if frame.is_multiple_of(2) {
         Some((0x1C, 0x0D))
     } else if esc && frame % 8 == 1 {
         Some((0x01, 0x1B))
@@ -1529,7 +1529,7 @@ mod host {
                 .map(|(i, vk)| KeyState {
                     // A scripted letter is the stand-in pad's key of that
                     // name, where a US layout has it (`pad_key`).
-                    scan_code: Some(vk).filter(|_| i < scripted_keys).and_then(super::letter_position).unwrap_or_else(|| {
+                    scan_code: (i < scripted_keys).then_some(vk).and_then(super::letter_position).unwrap_or_else(|| {
                         // SAFETY: plain query.
                         unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) }
                     }),

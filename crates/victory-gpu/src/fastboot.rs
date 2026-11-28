@@ -184,7 +184,7 @@ pub fn frame_presented() -> Option<String> {
     RUN.store(run, Ordering::Relaxed);
     LIGHT.store(light, Ordering::Relaxed);
     let heavy = HEAVY.fetch_add(u32::from(binds >= THRESHOLD), Ordering::Relaxed) + u32::from(binds >= THRESHOLD);
-    if frame % 30 == 0 {
+    if frame.is_multiple_of(30) {
         HEAVY.store(0, Ordering::Relaxed);
         tracing::info!(frame, binds, run, light, heavy, "fast boot: still booting (world frames of the last 30)");
     }
