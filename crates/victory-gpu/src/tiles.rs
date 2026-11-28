@@ -344,7 +344,8 @@ impl Tiled {
     /// from its staging buffer, of which `held` are the title's now (the
     /// others are zeros there): tiles for the held ones that have none.
     /// `room`: whether the card has room for more host copies
-    /// (`resource.rs` `room`). Without room no held level gets tiles: the
+    /// (`resource.rs` `room`). Without room no held level gets tiles but the
+    /// packed tail of the smallest ones (shown blurred, not as zeros): the
     /// list still brings the levels that have theirs up to date (which
     /// takes none of the card's memory), and its copies into the others go
     /// nowhere. (An upload of a host copy that exists passes the full
@@ -377,8 +378,12 @@ impl Tiled {
         let card = self.card.load(Ordering::Relaxed);
         let named = held | card;
         // The levels the card itself writes are few and are not kept
-        // waiting: a write of the card's into no memory is lost.
-        let changed = self.give_locked(&mut given, queue, device, texture, named, if room { named } else { card });
+        // waiting: a write of the card's into no memory is lost. Nor is the
+        // packed tail of the smallest levels (one tile or a few): without
+        // room the texture shows them, blurred, where it showed zeros
+        // (`VICTORY_TILES_TAIL_ALWAYS=0`: as before).
+        let may = if room { named } else { card | self.tail_always(named) };
+        let changed = self.give_locked(&mut given, queue, device, texture, named, may);
         let missing = self.without_locked(&given, named) != 0;
         (changed, missing)
     }
@@ -428,6 +433,17 @@ impl Tiled {
             self.unclaim(without);
         }
         changed
+    }
+
+    /// Of `named`, the levels of the packed tail, which get their tiles even
+    /// without room ([`Tiled::uploaded_on`]); none with
+    /// `VICTORY_TILES_TAIL_ALWAYS=0`.
+    fn tail_always(&self, named: u32) -> u32 {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var_os("VICTORY_TILES_TAIL_ALWAYS").is_none_or(|v| v != "0")) {
+            return 0;
+        }
+        tail_of(self.standard.len() as u32, self.levels, self.packed, named)
     }
 
     /// The bits of the levels that get their tiles with level `level`:
@@ -644,6 +660,17 @@ impl Drop for Tiled {
         STATS[1].fetch_sub(self.full, Ordering::Relaxed);
         STATS[2].fetch_sub(bytes, Ordering::Relaxed);
     }
+}
+
+/// The bits of `named` that are levels of the packed tail of a texture of
+/// `levels` levels whose first packed level is `first_packed`, of
+/// `packed_tiles` tiles (none without a packed tail).
+fn tail_of(first_packed: u32, levels: u32, packed_tiles: u32, named: u32) -> u32 {
+    if packed_tiles == 0 || first_packed >= levels.min(32) {
+        return 0;
+    }
+    let every = if levels >= 32 { u32::MAX } else { (1u32 << levels) - 1 };
+    every & !((1u32 << first_packed) - 1) & named
 }
 
 /// Keeps a two-dimensional shader view (2D or 2D array) from the levels
@@ -1469,6 +1496,21 @@ void look() {
             s[3] >> 20,
             s[8]
         );
+    }
+
+    #[test]
+    fn the_packed_tail_is_given_without_room() {
+        // 12 levels, 8 standard, 4 packed in 1 tile; levels 2.. held.
+        let held = 0b1111_1111_1100;
+        assert_eq!(tail_of(8, 12, 1, held), 0b1111_0000_0000);
+        // Only what is named.
+        assert_eq!(tail_of(8, 12, 1, 0b0001_0000_0100), 0b0001_0000_0000);
+        // No packed tail: nothing.
+        assert_eq!(tail_of(12, 12, 0, held), 0);
+        assert_eq!(tail_of(8, 12, 0, held), 0);
+        // Every level packed.
+        assert_eq!(tail_of(0, 3, 1, 0b111), 0b111);
+        assert_eq!(tail_of(31, 32, 1, u32::MAX), 1 << 31);
     }
 
     #[test]
