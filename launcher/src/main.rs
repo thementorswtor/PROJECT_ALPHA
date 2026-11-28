@@ -32,6 +32,7 @@ mod rules;
 mod saves;
 mod search;
 mod sessions;
+mod setup;
 mod switches;
 mod theme;
 mod ui;

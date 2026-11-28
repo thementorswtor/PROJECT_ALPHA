@@ -33,6 +33,7 @@ pub enum Page {
     Advanced,
     Ai,
     Pad,
+    Setup,
     About,
     Wizard,
 }
@@ -52,6 +53,7 @@ impl Page {
             "advanced" | "avancado" | "switches" => Page::Advanced,
             "ai" | "ia" => Page::Ai,
             "pad" | "controle" | "gamepad" | "controller" => Page::Pad,
+            "setup" | "instalacao" | "install" => Page::Setup,
             "about" | "sobre" => Page::About,
             "wizard" | "assistente" => Page::Wizard,
             _ => return None,
@@ -94,6 +96,32 @@ pub enum Msg {
     Ai(Result<crate::ai::Answer, crate::ai::Failure>),
     AiKeyTest(Result<String, crate::ai::Failure>),
     SessionsDeleted(Result<u64, String>),
+    /// Instalação: the prerequisites checked, `upscaler-check`'s output, the source zip unpacked.
+    Prereqs(crate::setup::Prereqs),
+    Upscaler(String),
+    SourceZip(Result<usize, String>, PathBuf),
+}
+
+/// What runs after the Instalação queue ends well.
+#[derive(Clone, Debug, PartialEq)]
+pub enum After {
+    /// Check the GPU files again (and run `upscaler-check` on NVIDIA).
+    VerifyGpu,
+    /// Check the prerequisites again (an installer finished).
+    Recheck,
+    /// Use this folder as the repository (a source build finished).
+    UseRepo(PathBuf),
+}
+
+/// One queued Instalação step.
+pub struct Step {
+    pub kind: jobs::Kind,
+    pub title: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+    pub clear_victory: bool,
 }
 
 /// The Controle page's mapping wizard: the pad, the step, the pad at rest when the step began,
@@ -126,6 +154,8 @@ pub enum Action {
     FetchDlss,
     FetchD3d12,
     ResetOverrides,
+    InstallMissing,
+    Winget(String),
 }
 
 pub enum Modal {
@@ -258,6 +288,19 @@ pub struct App {
     /// Session reports: the last run's report as it would be sent (built on request), a note.
     pub report_preview: Option<String>,
     pub sessions_note: (String, Level),
+    /// Instalação: queued steps and what follows them, the prerequisites, the upscaler check,
+    /// the source folder, the wizard's choice of the developer path, a build's progress.
+    pub setup_queue: std::collections::VecDeque<Step>,
+    pub setup_after: Option<After>,
+    pub prereqs: Option<crate::setup::Prereqs>,
+    pub prereqs_busy: bool,
+    pub upscaler: Option<(bool, String)>,
+    pub upscaler_busy: bool,
+    pub source_edit: String,
+    pub use_source: bool,
+    pub build_done: usize,
+    pub build_total: usize,
+    pub setup_note: (String, Level),
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
 }
@@ -375,6 +418,17 @@ impl App {
             pad_note: (String::new(), Level::Ok),
             report_preview: None,
             sessions_note: (String::new(), Level::Ok),
+            setup_queue: Default::default(),
+            setup_after: None,
+            prereqs: None,
+            prereqs_busy: false,
+            upscaler: None,
+            upscaler_busy: false,
+            source_edit: crate::setup::default_source_dir().display().to_string(),
+            use_source: false,
+            build_done: 0,
+            build_total: 0,
+            setup_note: (String::new(), Level::Ok),
             checks_cache: std::cell::RefCell::new(None),
         };
         if fresh {
@@ -420,6 +474,7 @@ impl App {
         }
         app.ai_server_edit = app.cfg.server_url.clone();
         app.ai_show_preview = args.iter().any(|a| a == "--ai-preview");
+        app.use_source = args.iter().any(|a| a == "--setup-source");
         // the language: --lang, else the saved one, else Windows' (saved on the first start)
         let lang = opt("--lang").and_then(|l| crate::i18n::Lang::from_code(&l)).or_else(|| crate::i18n::Lang::from_code(&app.cfg.lang)).unwrap_or_else(crate::i18n::Lang::from_windows);
         crate::i18n::set(lang);
@@ -694,6 +749,229 @@ impl App {
         self.ai_result = None;
         self.ai_preview = None;
         self.set_status(tf!("{n} mudança(s) da IA aplicada(s).", "{n} AI change(s) applied."), Level::Ok);
+    }
+
+    // ------------------------------------------------------------------ installation
+
+    /// The GPU files this PC wants, and whether each is there.
+    pub fn gpu_needs(&self) -> Vec<crate::setup::Need> {
+        let Some(hw) = &self.hw else { return Vec::new() };
+        let exe_dir = self.exe().and_then(|e| e.parent().map(Path::to_path_buf));
+        let dlss = paths::find_streamline(&self.cfg.streamline_dir, self.repo.as_deref()).is_some();
+        let fsr = crate::setup::fsr_present(exe_dir.as_deref());
+        let d3d12 = exe_dir.as_ref().is_some_and(|d| d.join("D3D12").join("D3D12Core.dll").is_file());
+        crate::setup::needs(hw, dlss, fsr, d3d12)
+    }
+
+    /// The missing GPU files victory.exe can fetch (it must list the command).
+    pub fn gpu_missing(&self) -> Vec<crate::setup::Piece> {
+        self.gpu_needs().into_iter().filter(|n| !n.present && self.has_command(n.piece.cmd())).map(|n| n.piece).collect()
+    }
+
+    /// "Instalar tudo que falta": asks first (what, from where, how big).
+    pub fn ask_install_missing(&mut self) {
+        let missing = self.gpu_missing();
+        if missing.is_empty() {
+            return;
+        }
+        let list: Vec<String> = missing.iter().map(|p| format!("• {} — {} (~{} MB)", p.title(), p.source(), p.size_mb())).collect();
+        let total: u32 = missing.iter().map(|p| p.size_mb()).sum();
+        let body = tf!(
+            "O victory.exe vai baixar das fontes oficiais:\n{}\n\nTotal ~{total} MB. Cada um fica sob a licença do seu fabricante.",
+            "victory.exe will download from the official sources:\n{}\n\nAbout {total} MB in all. Each stays under its maker's licence.",
+            list.join("\n")
+        );
+        self.confirm(t!("Instalar o que falta", "Install what is missing"), &body, t!("Instalar", "Install"), Action::InstallMissing);
+    }
+
+    fn install_missing(&mut self) {
+        let Some(exe) = self.exe().filter(|e| e.is_file()) else { return };
+        let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+        for p in self.gpu_missing() {
+            if p == crate::setup::Piece::D3d12 && !paths::writable(&dir) {
+                self.info(t!("Pasta protegida", "Protected folder"), &tf!("A pasta {} não aceita arquivos novos (por exemplo, dentro de Arquivos de Programas). Mova a pasta do Project Alpha para outro lugar e tente de novo.", "The folder {} does not accept new files (for example, inside Program Files). Move the Project Alpha folder elsewhere and try again.", dir.display()));
+                continue;
+            }
+            self.setup_queue.push_back(Step { kind: p.job(), title: format!("{} ({})", p.title(), p.cmd()), program: exe.clone(), args: vec![p.cmd().into()], cwd: dir.clone(), env: Vec::new(), clear_victory: true });
+        }
+        self.setup_after = Some(After::VerifyGpu);
+        self.next_step();
+    }
+
+    /// Starts the next queued step (when no task runs).
+    pub fn next_step(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        if let Some(s) = self.setup_queue.pop_front() {
+            if s.kind == jobs::Kind::Build {
+                self.build_done = 0;
+                self.build_total = crate::setup::lock_packages(&s.cwd);
+            }
+            self.run_job(s.kind, s.title, s.program, s.args, s.cwd, s.env, s.clear_victory);
+        }
+    }
+
+    /// After the queue: the follow-up when everything went well.
+    fn queue_ended(&mut self, ok: bool) {
+        if !ok {
+            self.setup_queue.clear();
+            if let Some(After::UseRepo(_)) = self.setup_after {
+                if crate::setup::pull_blocked(&self.job_log.iter().cloned().collect::<Vec<_>>()) {
+                    self.setup_note = (t!("O git pull parou: há mudanças locais no código-fonte que ele sobrescreveria. Nada foi descartado; resolva-as (commit ou stash) e tente de novo.", "git pull stopped: there are local changes in the source it would overwrite. Nothing was discarded; sort them out (commit or stash) and try again.").into(), Level::Warn);
+                }
+            }
+            self.setup_after = None;
+            return;
+        }
+        if !self.setup_queue.is_empty() {
+            self.next_step();
+            return;
+        }
+        match self.setup_after.take() {
+            Some(After::VerifyGpu) => self.verify_gpu(),
+            Some(After::Recheck) => self.check_prereqs(),
+            Some(After::UseRepo(dir)) => {
+                self.cfg.repo_dir = dir.display().to_string();
+                self.repo = Some(dir.clone());
+                self.repo_edit = dir.display().to_string();
+                self.install = Some(paths::Install::Repo(dir.clone()));
+                self.save();
+                self.refresh_paths();
+                let commit = crate::update::local_head(&dir).map(|(_, s)| s.chars().take(12).collect::<String>()).unwrap_or_default();
+                self.setup_note = (tf!("Compilado no commit {commit}. O launcher agora usa o código-fonte em {}.", "Built at commit {commit}. The launcher now uses the source in {}.", dir.display()), Level::Ok);
+            }
+            None => {}
+        }
+    }
+
+    /// The GPU files again, and `victory.exe upscaler-check` on an NVIDIA card with DLSS there.
+    pub fn verify_gpu(&mut self) {
+        self.recheck();
+        self.refresh_paths();
+        let dlss = self.gpu_needs().iter().any(|n| n.piece == crate::setup::Piece::Dlss && n.present);
+        let Some(exe) = self.exe().filter(|e| e.is_file()) else { return };
+        if !dlss || !self.has_command("upscaler-check") || self.upscaler_busy {
+            return;
+        }
+        self.upscaler_busy = true;
+        let sl = paths::find_streamline(&self.cfg.streamline_dir, self.repo.as_deref());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            use std::process::{Command, Stdio};
+            let mut cmd = Command::new(&exe);
+            cmd.arg("upscaler-check").stdin(Stdio::null());
+            if let Some(d) = sl {
+                cmd.env("VICTORY_STREAMLINE_DIR", d);
+            }
+            win::quiet(&mut cmd);
+            let out = cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr)).unwrap_or_else(|e| e.to_string());
+            let _ = tx.send(Msg::Upscaler(crate::exitreason::strip_ansi(&out)));
+        });
+    }
+
+    pub fn check_prereqs(&mut self) {
+        if self.prereqs_busy {
+            return;
+        }
+        self.prereqs_busy = true;
+        let (tx, dir) = (self.tx.clone(), PathBuf::from(self.source_edit.trim()));
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Prereqs(crate::setup::check(&dir)));
+        });
+    }
+
+    /// Installs a prerequisite: with winget after showing what it accepts, else the official page.
+    pub fn install_tool(&mut self, id: &str) {
+        let Some(t) = self.prereqs.as_ref().and_then(|p| p.tool(id)).cloned() else { return };
+        let winget = self.prereqs.as_ref().and_then(|p| p.winget.clone());
+        match (t.winget, winget) {
+            (Some(pkg), Some(_)) => {
+                let cmd = format!("winget {}", crate::setup::winget_args(pkg, true).iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() }).collect::<Vec<_>>().join(" "));
+                let body = tf!(
+                    "Roda:\n{cmd}\n\nO winget baixa o instalador oficial ({}); o próprio instalador pode pedir permissão de administrador (UAC). As opções --accept-source-agreements e --accept-package-agreements aceitam os termos da fonte do winget e a licença do pacote: clicar em Instalar é aceitá-los.",
+                    "Runs:\n{cmd}\n\nwinget downloads the official installer ({}); the installer itself may ask for administrator permission (UAC). The --accept-source-agreements and --accept-package-agreements options accept the winget source's terms and the package's licence: clicking Install accepts them.",
+                    t.page
+                );
+                self.confirm(&tf!("Instalar {}", "Install {}", t.name), &body, t!("Instalar", "Install"), Action::Winget(pkg.to_string()));
+            }
+            _ => paths::open_url(t.page),
+        }
+    }
+
+    fn winget(&mut self, pkg: &str) {
+        let path = crate::setup::fresh_path();
+        let Some(w) = crate::setup::which("winget", &path, &[]) else { return };
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Install, title: tf!("Instalando {pkg}", "Installing {pkg}"), program: w, args: crate::setup::winget_args(pkg, true), cwd: std::env::temp_dir(), env: vec![("PATH".into(), path)], clear_victory: false });
+        self.setup_after = Some(After::Recheck);
+        self.next_step();
+    }
+
+    /// Gets the source into the folder (git clone, or GitHub's zip without Git) and builds it.
+    pub fn get_source(&mut self) {
+        let dir = PathBuf::from(self.source_edit.trim());
+        if dir.as_os_str().is_empty() {
+            return;
+        }
+        if dir.join("Cargo.toml").is_file() {
+            self.build_source(&dir);
+            return;
+        }
+        let path = crate::setup::fresh_path();
+        match crate::setup::which("git", &path, &[]) {
+            Some(git) => {
+                let parent = dir.parent().map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+                let _ = std::fs::create_dir_all(&parent);
+                self.setup_queue.push_back(Step { kind: jobs::Kind::Git, title: t!("Baixando o código-fonte (git clone)", "Getting the source (git clone)").into(), program: git, args: vec!["clone".into(), "--depth".into(), "1".into(), crate::setup::REPO_GIT.into(), dir.display().to_string()], cwd: parent, env: vec![("PATH".into(), path)], clear_victory: false });
+                self.push_build(&dir);
+                self.next_step();
+            }
+            None => {
+                self.setup_note = (t!("Baixando o .zip do código-fonte do GitHub...", "Downloading the source .zip from GitHub...").into(), Level::Warn);
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let r = crate::setup::download_source(&dir);
+                    let _ = tx.send(Msg::SourceZip(r, dir));
+                });
+            }
+        }
+    }
+
+    fn push_build(&mut self, dir: &Path) {
+        let path = crate::setup::fresh_path();
+        let extra: Vec<PathBuf> = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".cargo").join("bin")).into_iter().collect();
+        let Some(cargo) = crate::setup::which("cargo", &path, &extra) else {
+            self.setup_note = (t!("Cargo não encontrado: instale o Rust primeiro.", "Cargo not found: install Rust first.").into(), Level::Bad);
+            return;
+        };
+        self.setup_queue.push_back(Step {
+            kind: jobs::Kind::Build,
+            title: t!("Compilando o victory.exe (cargo build --release)", "Building victory.exe (cargo build --release)").into(),
+            program: cargo,
+            args: ["build", "--release", "-p", "victory", "--locked"].map(String::from).to_vec(),
+            cwd: dir.to_path_buf(),
+            env: vec![("PATH".into(), path)],
+            clear_victory: false,
+        });
+        self.setup_after = Some(After::UseRepo(dir.to_path_buf()));
+    }
+
+    pub fn build_source(&mut self, dir: &Path) {
+        self.push_build(dir);
+        self.next_step();
+    }
+
+    /// "Atualizar código-fonte": git pull --ff-only, then the build (never a reset).
+    pub fn update_source(&mut self) {
+        let Some(dir) = self.repo.clone() else { return };
+        let path = crate::setup::fresh_path();
+        let Some(git) = crate::setup::which("git", &path, &[]) else {
+            self.setup_note = (t!("Git não encontrado: instale-o para atualizar.", "Git not found: install it to update.").into(), Level::Bad);
+            return;
+        };
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Git, title: t!("Atualizando o código-fonte (git pull --ff-only)", "Updating the source (git pull --ff-only)").into(), program: git, args: vec!["pull".into(), "--ff-only".into()], cwd: dir.clone(), env: vec![("PATH".into(), path)], clear_victory: false });
+        self.push_build(&dir);
+        self.next_step();
     }
 
     // ------------------------------------------------------------------ session reports
@@ -1199,6 +1477,8 @@ impl App {
                 });
             }
             Action::Restore(zip) => self.restore(zip),
+            Action::InstallMissing => self.install_missing(),
+            Action::Winget(pkg) => self.winget(&pkg),
             Action::ResetOverrides => {
                 let n = self.cfg.overrides.len();
                 self.cfg.overrides.clear();
@@ -1314,6 +1594,9 @@ impl App {
             self.commands_for = None;
         }
         self.refresh_paths();
+        if self.setup_after.is_some() || !self.setup_queue.is_empty() {
+            self.queue_ended(ok);
+        }
     }
 
     // ------------------------------------------------------------------ play
@@ -1609,6 +1892,13 @@ impl App {
                     self.update_busy = false;
                     self.update = Some(r);
                 }
+                Msg::Job(jobs::Event::Line(l)) if l.trim_start().starts_with("Compiling ") => {
+                    self.build_done += 1;
+                    self.job_log.push_back(l);
+                    while self.job_log.len() > JOB_LINES {
+                        self.job_log.pop_front();
+                    }
+                }
                 Msg::Job(jobs::Event::Line(l)) => {
                     self.job_log.push_back(l);
                     while self.job_log.len() > JOB_LINES {
@@ -1672,6 +1962,21 @@ impl App {
                     Err(e) => self.set_status(tf!("Falha ao importar: {e}", "Import failed: {e}"), Level::Bad),
                 },
                 Msg::PresetSave(None) | Msg::PresetOpen(None) => {}
+                Msg::Prereqs(p) => {
+                    self.prereqs_busy = false;
+                    self.prereqs = Some(p);
+                }
+                Msg::Upscaler(out) => {
+                    self.upscaler_busy = false;
+                    self.upscaler = Some(crate::setup::upscaler_verdict(&out));
+                }
+                Msg::SourceZip(r, dir) => match r {
+                    Ok(n) => {
+                        self.setup_note = (tf!("{n} arquivos do código-fonte em {}.", "{n} source files in {}.", dir.display()), Level::Ok);
+                        self.build_source(&dir);
+                    }
+                    Err(e) => self.setup_note = (tf!("Não foi possível baixar o código-fonte: {e}", "Could not download the source: {e}"), Level::Bad),
+                },
                 Msg::SessionsDeleted(r) => {
                     self.sessions_note = match r {
                         Ok(n) => (tf!("O servidor apagou {n} relatório(s) deste PC.", "The server deleted {n} report(s) from this PC."), Level::Ok),

@@ -125,6 +125,25 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lan
   answer is checked (switches not in the catalog and values outside the schema dropped; settings
   the hard rules forbid for this PC marked and unticked) and shown as current -> proposed with the
   reason. Refusal, rate limit, the server's daily budget, no network: a message, and the rules stay.
+- **Instalação** (`src/setup.rs`; a page and a first-run wizard step): the graphics card's files,
+  fetched by victory.exe itself from the official sources on one click after a list of what, from
+  where and how big: NVIDIA RTX -> `get-dlss` (NVIDIA's GitHub, ~70 MB), any other card -> `get-fsr`
+  (AMD's GitHub, ~30 MB), Windows 10 -> `get-d3d12` (nuget.org, ~22 MB; recommended on 11); then
+  checked again, and on NVIDIA `victory.exe upscaler-check` gives its verdict. DLSS is picked by the
+  rules once Streamline is there; the runtime uses FSR 3 frame generation only with DLSS upscaling,
+  so nothing is switched on for FSR. Never `get-mfg`. A choice "Versão pronta (recomendado) /
+  Código-fonte (desenvolvedor)" (also from Avançado) opens the developer path: a checklist with
+  versions (Git, rustup, cargo, Visual Studio Build Tools with the C++ tools via vswhere, the Windows
+  SDK, free disk space against ~8 GB), each missing one installed only on a click, with winget when
+  it is there (the license-accepting flags shown and explained first) or the official download
+  page otherwise, PATH read again from the registry after an install; `git clone --depth 1` (or
+  GitHub's branch zip without Git) into a folder (default `%USERPROFILE%\ProjectAlpha-src`), then
+  `cargo build --release -p victory --locked` with progress (packages built of those in Cargo.lock),
+  an estimate, Parar, the last lines with "Copiar erro" and a fix for common failures (no link.exe,
+  disk full, no Windows SDK); the launcher then uses that folder as its repository. "Atualizar
+  código-fonte" runs `git pull --ff-only` and builds (local changes that block it are reported,
+  never discarded). A "Tudo pronto?" summary lists the game folder, victory.exe (included vX or
+  built at commit), the upscaler, Direct3D 12, the controller and the settings, with JOGAR.
 - **Session reports** (`src/sessions.rs`, opt-in): off by default (no pre-ticked consent); a step
   of the first-run wizard and a switch in Configurações turn them on, with a plain list of what is
   sent, "Ver o que será enviado" (the last run's report, exactly as it would go) and "Apagar meus

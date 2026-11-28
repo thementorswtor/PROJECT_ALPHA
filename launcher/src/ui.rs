@@ -146,6 +146,7 @@ impl App {
                 Page::Advanced => t!("Avançado", "Advanced"),
                 Page::Ai => t!("Configurar com IA", "Set up with AI"),
                 Page::Pad => t!("Controle", "Controller"),
+                Page::Setup => t!("Instalação", "Setup"),
                 Page::About => t!("Sobre", "About"),
                 Page::Wizard => t!("Bem-vindo ao Project Alpha", "Welcome to Project Alpha"),
             };
@@ -165,6 +166,7 @@ impl App {
                 Page::Advanced => scrolled(self, ui, area, "advanced", |me, ui, w| me.advanced_page(ui, w)),
                 Page::Ai => scrolled(self, ui, area, "ai", |me, ui, w| me.ai_page(ui, w)),
                 Page::Pad => scrolled(self, ui, area, "pad", |me, ui, w| me.pad_page(ui, w)),
+                Page::Setup => scrolled(self, ui, area, "setup", |me, ui, w| me.setup_page(ui, w)),
                 Page::About => scrolled(self, ui, area, "about", |me, ui, w| me.about_page(ui, w)),
                 Page::Wizard => self.wizard_page(ui, area),
             }
@@ -227,7 +229,8 @@ impl App {
             p.text(pos2(head.x + 58., head.y + 33.), Align2::LEFT_CENTER, format!("Launcher {}", app::VERSION), font(12., "regular"), TEXT_FAINT);
         }
         let bad = self.hw.is_some() && crate::checks::worst(&self.checks()) == Level::Bad;
-        let mut entries = vec![(Page::Play, Icon::Play, t!("Jogar", "Play"), false), (Page::Pc, Icon::Server, t!("Seu PC", "Your PC"), false), (Page::Checks, Icon::Shield, t!("Verificação", "Checks"), bad)];
+        let setup_warn = self.hw.is_some() && self.gpu_needs().iter().any(|n| n.required && !n.present);
+        let mut entries = vec![(Page::Play, Icon::Play, t!("Jogar", "Play"), false), (Page::Pc, Icon::Server, t!("Seu PC", "Your PC"), false), (Page::Setup, Icon::Folder, t!("Instalação", "Setup"), setup_warn), (Page::Checks, Icon::Shield, t!("Verificação", "Checks"), bad)];
         if !self.prep_commands().is_empty() {
             entries.push((Page::Prep, Icon::Download, t!("Shaders e pipelines", "Shaders and pipelines"), false));
         }
@@ -1116,6 +1119,251 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------------ installation
+
+    fn setup_page(&mut self, ui: &mut Ui, w: f32) {
+        let w = w.min(1000.);
+        if self.prereqs.is_none() && self.use_source && !self.prereqs_busy {
+            self.check_prereqs();
+        }
+        self.gpu_card(ui, w);
+        heading(ui, w, t!("Como você usa o Project Alpha", "How you use Project Alpha"));
+        let r = take(ui, w, 38.);
+        let portable = self.install.as_ref().is_some_and(|i| i.portable());
+        let sel = usize::from(self.use_source || (!portable && self.repo.is_some() && self.use_source));
+        if let Some(k) = segmented(ui, Rect::from_min_size(r.min, vec2(520f32.min(w), 38.)), "setup-mode", &[t!("Versão pronta (recomendado)", "Ready-made release (recommended)"), t!("Código-fonte (desenvolvedor)", "Source code (developer)")], Some(sel), true) {
+            self.use_source = k == 1;
+            if self.use_source && self.prereqs.is_none() {
+                self.check_prereqs();
+            }
+        }
+        if self.use_source {
+            self.source_card(ui, w);
+        } else {
+            glass_card(ui, w, |ui, iw| {
+                let text = match (&self.install, &self.runtime_version) {
+                    (Some(i), Some(v)) if i.portable() => tf!("A versão pronta já traz o victory.exe ({v}). Não precisa de Rust nem de compilar.", "The ready-made release already includes victory.exe ({v}). No Rust or building needed."),
+                    (Some(i), _) if !i.portable() => tf!("Usando o código-fonte em {}.", "Using the source in {}.", i.dir().display()),
+                    _ => t!("Baixe a versão pronta na página de versões do GitHub e extraia o .zip inteiro numa pasta (fora de Arquivos de Programas).", "Download the ready-made release from the GitHub releases page and extract the whole .zip into a folder (outside Program Files).").to_string(),
+                };
+                para(ui, iw, &text, 13.5, TEXT_MUTED);
+            });
+        }
+        heading(ui, w, t!("Tudo pronto?", "All set?"));
+        self.summary_card(ui, w, true);
+        if self.job.is_some() || !self.job_log.is_empty() {
+            self.job_panel(ui, w);
+        }
+    }
+
+    /// The GPU files: what this card needs, from where, how big, installed or not.
+    fn gpu_card(&mut self, ui: &mut Ui, w: f32) {
+        let needs = self.gpu_needs();
+        let missing = self.gpu_missing();
+        let total: u32 = missing.iter().map(|p| p.size_mb()).sum();
+        let busy = self.job.is_some();
+        let mut act = None;
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 10.;
+            let r = take(ui, iw, 24.);
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Arquivos da placa de vídeo", "Graphics card files"), font(16., "semibold"), TEXT);
+            para(ui, iw, t!("O victory.exe baixa estes arquivos das fontes oficiais (NVIDIA, AMD, Microsoft), só quando você clica.", "victory.exe downloads these files from their official sources (NVIDIA, AMD, Microsoft), only when you click."), 12.5, TEXT_MUTED);
+            if needs.is_empty() {
+                para(ui, iw, t!("Lendo o hardware...", "Reading the hardware..."), 13., TEXT_MUTED);
+            }
+            for n in &needs {
+                hairline(ui, iw);
+                let r = take(ui, iw, 40.);
+                let p = ui.painter().clone();
+                let tf = font(14., "semibold");
+                p.text(pos2(r.min.x, r.min.y + 11.), Align2::LEFT_CENTER, n.piece.title(), tf, TEXT);
+                let sub = tf!("{} · ~{} MB · victory.exe {}", "{} · ~{} MB · victory.exe {}", n.piece.source(), n.piece.size_mb(), n.piece.cmd());
+                p.text(pos2(r.min.x, r.min.y + 30.), Align2::LEFT_CENTER, sub, font(12., "regular"), TEXT_FAINT);
+                let (txt, tone) = match (n.present, n.required) {
+                    (true, _) => (t!("Instalado", "Installed"), SUCCESS),
+                    (false, true) => (t!("Falta", "Missing"), DANGER),
+                    (false, false) => (t!("Recomendado", "Recommended"), WARNING),
+                };
+                let cw = glass::chip_width(ui, txt, true);
+                glass::chip(&p, pos2(r.max.x - cw, r.center().y), txt, Some(tone));
+            }
+            if let Some((ok, line)) = &self.upscaler {
+                hairline(ui, iw);
+                para(ui, iw, &tf!("Verificação do DLSS (victory.exe upscaler-check): {}", "DLSS check (victory.exe upscaler-check): {}", if *ok { t!("OK", "OK") } else { t!("com avisos", "with warnings") }), 13., if *ok { SUCCESS } else { WARNING });
+                para(ui, iw, line, 12., TEXT_FAINT);
+            }
+            let install = if missing.is_empty() { t!("Tudo instalado", "All installed").to_string() } else { tf!("Instalar tudo que falta (~{total} MB)", "Install everything missing (~{total} MB)") };
+            let has_dlss = needs.iter().any(|n| n.piece == crate::setup::Piece::Dlss && n.present);
+            let items: Vec<(&str, Kind, bool, Option<Icon>)> = vec![
+                (&install, Kind::Primary, !missing.is_empty() && !busy, Some(Icon::Download)),
+                (if self.upscaler_busy { t!("Verificando...", "Checking...") } else { t!("Verificar DLSS", "Check DLSS") }, Kind::Secondary, has_dlss && !self.upscaler_busy && self.has_command("upscaler-check"), Some(Icon::Check)),
+            ];
+            act = Self::button_row(ui, iw, "gpu-act", &items);
+        });
+        match act {
+            Some(0) => self.ask_install_missing(),
+            Some(1) => self.verify_gpu(),
+            _ => {}
+        }
+    }
+
+    /// The developer path: prerequisites, the source folder, get/build/update.
+    fn source_card(&mut self, ui: &mut Ui, w: f32) {
+        let mut act: Option<(u8, String)> = None;
+        let prereqs = self.prereqs.clone();
+        let busy = self.job.is_some();
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 10.;
+            let r = take(ui, iw, 30.);
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Pré-requisitos", "Prerequisites"), font(16., "semibold"), TEXT);
+            if button(ui, Rect::from_min_size(pos2(r.max.x - 150., r.min.y - 3.), vec2(150., 36.)), "pre-again", if self.prereqs_busy { t!("Verificando...", "Checking...") } else { t!("Verificar de novo", "Check again") }, Kind::Ghost, !self.prereqs_busy, Some(Icon::Refresh)) {
+                act = Some((0, String::new()));
+            }
+            match &prereqs {
+                None => {
+                    para(ui, iw, t!("Verificando Git, Rust, Visual Studio Build Tools e o Windows SDK...", "Checking Git, Rust, Visual Studio Build Tools and the Windows SDK..."), 13., TEXT_MUTED);
+                }
+                Some(p) => {
+                    for t in &p.tools {
+                        hairline(ui, iw);
+                        let r = take(ui, iw, 40.);
+                        let pnt = ui.painter().clone();
+                        pnt.text(pos2(r.min.x, r.min.y + 11.), Align2::LEFT_CENTER, t.name, font(14., "semibold"), TEXT);
+                        let sub = t.found.clone().unwrap_or_else(|| t.page.to_string());
+                        pnt.text(pos2(r.min.x, r.min.y + 30.), Align2::LEFT_CENTER, fit(ui, &sub, font(12., "regular"), iw - 260.), font(12., "regular"), TEXT_FAINT);
+                        if t.found.is_some() {
+                            let cw = glass::chip_width(ui, t!("Instalado", "Installed"), true);
+                            glass::chip(&pnt, pos2(r.max.x - cw, r.center().y), t!("Instalado", "Installed"), Some(SUCCESS));
+                        } else if t.id != "cargo" {
+                            let label = if t.winget.is_some() && p.winget.is_some() { t!("Instalar", "Install") } else { t!("Abrir página", "Open page") };
+                            if button(ui, Rect::from_min_size(pos2(r.max.x - 150., r.center().y - 17.), vec2(150., 34.)), ("pre-inst", t.id), label, Kind::Secondary, !busy, Some(Icon::Download)) {
+                                act = Some((1, t.id.to_string()));
+                            }
+                        } else {
+                            let cw = glass::chip_width(ui, t!("Vem com o Rust", "Comes with Rust"), true);
+                            glass::chip(&pnt, pos2(r.max.x - cw, r.center().y), t!("Vem com o Rust", "Comes with Rust"), Some(WARNING));
+                        }
+                    }
+                    hairline(ui, iw);
+                    let disk = match p.free_gb {
+                        Some(g) => tf!("Espaço livre: {g:.0} GB (precisa de ~{:.0} GB)", "Free space: {g:.0} GB (needs ~{:.0} GB)", crate::setup::NEED_GB),
+                        None => t!("Espaço livre: ?", "Free space: ?").to_string(),
+                    };
+                    para(ui, iw, &disk, 13., if p.free_gb.is_some_and(|g| g < crate::setup::NEED_GB) { WARNING } else { TEXT_MUTED });
+                    if p.all_found() {
+                        para(ui, iw, t!("Tudo pronto para compilar.", "Everything is ready to build."), 13., SUCCESS);
+                    }
+                    if p.winget.is_none() {
+                        para(ui, iw, t!("winget não encontrado: \"Abrir página\" leva aos instaladores oficiais.", "winget not found: \"Open page\" takes you to the official installers."), 12., TEXT_FAINT);
+                    }
+                    para(ui, iw, t!("O canal do Rust vem do rust-toolchain.toml do repositório: o rustup o instala na primeira compilação.", "The Rust channel comes from the repository's rust-toolchain.toml: rustup installs it on the first build."), 12., TEXT_FAINT);
+                }
+            }
+        });
+        let repo = self.repo.clone();
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 10.;
+            let r = take(ui, iw, 50.);
+            text_field(ui, Rect::from_min_size(r.min, vec2(iw, 50.)), "src-dir", &mut self.source_edit, t!("Pasta do código-fonte", "Source folder"), Some(Icon::Folder), !busy);
+            let has_src = std::path::Path::new(self.source_edit.trim()).join("Cargo.toml").is_file();
+            let get = if has_src { t!("Compilar", "Build") } else { t!("Baixar e compilar", "Get and build") };
+            let items: Vec<(&str, Kind, bool, Option<Icon>)> = vec![
+                (get, Kind::Primary, !busy, Some(Icon::Download)),
+                (t!("Atualizar código-fonte", "Update the source"), Kind::Secondary, repo.is_some() && !busy, Some(Icon::Refresh)),
+            ];
+            match Self::button_row(ui, iw, "src-act", &items) {
+                Some(0) => act = Some((2, String::new())),
+                Some(1) => act = Some((3, String::new())),
+                _ => {}
+            }
+            para(ui, iw, t!("Baixar: git clone --depth 1 de github.com/thementorswtor/PROJECT_ALPHA (ou o .zip do GitHub sem o Git). Compilar: cargo build --release -p victory --locked, alguns minutos e bastante CPU/RAM. Atualizar: git pull --ff-only (nada local é descartado) e compila de novo.", "Get: git clone --depth 1 from github.com/thementorswtor/PROJECT_ALPHA (or GitHub's .zip without Git). Build: cargo build --release -p victory --locked, a few minutes and a lot of CPU/RAM. Update: git pull --ff-only (nothing local is discarded) and build again."), 12., TEXT_FAINT);
+            // a build's progress
+            if self.job.as_ref().is_some_and(|j| j.kind == crate::jobs::Kind::Build) && self.build_total > 0 {
+                let done = self.build_done.min(self.build_total);
+                let f = done as f32 / self.build_total as f32;
+                let secs = self.job.as_ref().map_or(0, |j| j.started.elapsed().as_secs());
+                let eta = if done > 10 { (secs as f32 / f.max(0.01) - secs as f32).max(0.) as u64 } else { 0 };
+                let pr = take(ui, iw, 8.);
+                progress(ui.painter(), pr, Some(f), 0.);
+                let line = if eta > 0 { tf!("{done} de ~{} pacotes · faltam ~{}", "{done} of ~{} packages · ~{} left", self.build_total, history::duration(eta)) } else { tf!("{done} de ~{} pacotes", "{done} of ~{} packages", self.build_total) };
+                para(ui, iw, &line, 12.5, TEXT_MUTED);
+            }
+            // a failure: the last lines, a fix, copy
+            if let Some((false, _)) = &self.job_result {
+                let lines: Vec<String> = self.job_log.iter().rev().take(12).rev().cloned().collect();
+                if let Some(h) = crate::setup::build_hint(&lines) {
+                    para(ui, iw, h, 13., WARNING);
+                }
+                let r = take(ui, iw, 36.);
+                if button(ui, Rect::from_min_size(r.min, vec2(160., 36.)), "copy-err", t!("Copiar erro", "Copy error"), Kind::Ghost, !lines.is_empty(), Some(Icon::Link)) {
+                    ui.ctx().copy_text(lines.join("\n"));
+                }
+            }
+        });
+        if !self.setup_note.0.is_empty() {
+            let (t, l) = self.setup_note.clone();
+            para(ui, w, &t, 13., level_color(l));
+        }
+        match act {
+            Some((0, _)) => {
+                self.prereqs = None;
+                self.check_prereqs();
+            }
+            Some((1, id)) => self.install_tool(&id),
+            Some((2, _)) => self.get_source(),
+            Some((3, _)) => self.update_source(),
+            _ => {}
+        }
+    }
+
+    /// "Tudo pronto": game, victory.exe, upscaler, D3D12, controller, settings; Jogar.
+    fn summary_card(&mut self, ui: &mut Ui, w: f32, play: bool) {
+        let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
+        let exe = match (&self.install, self.exe_present()) {
+            (Some(i), true) if i.portable() => tf!("incluído na versão ({})", "included in the release ({})", self.runtime_version.clone().unwrap_or_else(|| "?".into())),
+            (Some(i), true) => tf!("compilado no commit {}", "built at commit {}", i.repo().and_then(crate::update::local_head).map(|(_, s)| s.chars().take(12).collect::<String>()).unwrap_or_else(|| "?".into())),
+            _ => t!("não encontrado", "not found").into(),
+        };
+        let needs = self.gpu_needs();
+        let up = needs.iter().find(|n| n.piece != crate::setup::Piece::D3d12);
+        let up_text = match (up, &self.upscaler) {
+            (Some(n), Some((true, _))) if n.present => tf!("{} instalado e verificado", "{} installed and checked", n.piece.title()),
+            (Some(n), _) if n.present => tf!("{} instalado", "{} installed", n.piece.title()),
+            (Some(n), _) => tf!("{} não instalado", "{} not installed", n.piece.title()),
+            _ => "?".into(),
+        };
+        let d3d = needs.iter().find(|n| n.piece == crate::setup::Piece::D3d12).map(|n| if n.present { t!("instalado", "installed") } else if n.required { t!("falta (necessário no Windows 10)", "missing (needed on Windows 10)") } else { t!("o do Windows (opcional)", "Windows' own (optional)") }).unwrap_or("?");
+        let pad = self.pads.first().map(|p| p.name.clone()).unwrap_or_else(|| if self.cfg.mnk { t!("teclado e mouse", "keyboard and mouse").into() } else { t!("nenhum conectado", "none connected").into() });
+        let settings = format!("{}, DLSS {}, {} {}", self.cfg.console, config::label(&DLSS, &self.cfg.dlss), t!("geração de quadros", "frame generation"), config::label(&FRAMEGEN, &self.cfg.framegen));
+        let rows = [
+            (t!("Pasta do jogo", "Game folder"), if game_ok { self.cfg.game_dir.clone() } else { t!("não escolhida", "not chosen").into() }, game_ok),
+            ("victory.exe", exe, self.exe_present()),
+            (t!("Upscaler", "Upscaler"), up_text, up.is_some_and(|n| n.present)),
+            ("Direct3D 12", d3d.to_string(), needs.iter().any(|n| n.piece == crate::setup::Piece::D3d12 && (n.present || !n.required))),
+            (t!("Controle", "Controller"), pad, true),
+            (t!("Configurações", "Settings"), settings, true),
+        ];
+        let can = self.running.is_none() && self.hw.is_some() && game_ok && self.exe_present();
+        let mut go = false;
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            for (k, v, ok) in &rows {
+                let r = take(ui, iw, 24.);
+                let p = ui.painter().clone();
+                dot(&p, pos2(r.min.x + 5., r.center().y), if *ok { SUCCESS } else { WARNING });
+                p.text(pos2(r.min.x + 20., r.center().y), Align2::LEFT_CENTER, *k, font(13.5, "semibold"), TEXT);
+                p.text(pos2(r.min.x + 180., r.center().y), Align2::LEFT_CENTER, fit(ui, v, font(13., "regular"), iw - 190.), font(13., "regular"), TEXT_MUTED);
+            }
+            if play {
+                let r = take(ui, iw, 50.);
+                go = button_font(ui, Rect::from_min_size(r.min, vec2(200., 48.)), "setup-play", t!("JOGAR", "PLAY"), Kind::Primary, can, Some(Icon::Play), font(16., "black"), 1.2);
+            }
+        });
+        if go {
+            self.play(ui.ctx());
+        }
+    }
+
     // ------------------------------------------------------------------ session reports
 
     /// The consent switch (off by default), what is sent, the preview, "Apagar meus dados".
@@ -1230,6 +1478,12 @@ impl App {
             ui.add_space(-4.);
             para(ui, iw, t!("Toda variável VICTORY_* que o runtime lê, com a descrição tirada do código. Os valores daqui valem por último, por cima das regras do launcher, do VILauncher e do menu F1. Mudanças sem saber o efeito podem quebrar o jogo ou esgotar a memória: em dúvida, \"Restaurar tudo\".", "Every VICTORY_* variable the runtime reads, with the description taken from the code. Values set here apply last, over the launcher's rules, VILauncher and the F1 menu. Changes without knowing their effect can break the game or run out of memory: when in doubt, \"Restore all\"."), 13., TEXT_MUTED);
         });
+        let r = take(ui, w, 40.);
+        if button(ui, Rect::from_min_size(r.min, vec2(330., 40.)), "adv-source", t!("Usar o código-fonte (desenvolvedor)", "Use the source code (developer)"), Kind::Secondary, true, Some(Icon::Folder)) {
+            self.use_source = true;
+            self.page = Page::Setup;
+            self.prereqs = None;
+        }
         let n_over = self.cfg.overrides.len();
         let r = take(ui, w, 50.);
         let reset = tf!("Restaurar tudo ({n_over})", "Restore all ({n_over})");
@@ -2084,11 +2338,11 @@ impl App {
     // ------------------------------------------------------------------ first run
 
     fn wizard_page(&mut self, ui: &mut Ui, area: Rect) {
-        let steps: [&str; 5] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Verificação", "Checks"), t!("Relatórios", "Reports"), t!("Pronto", "Ready")];
-        let step = self.wizard_step.min(4);
+        let steps: [&str; 6] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Instalação", "Setup"), t!("Verificação", "Checks"), t!("Relatórios", "Reports"), t!("Pronto", "Ready")];
+        let step = self.wizard_step.min(5);
         let p = ui.painter().clone();
         let bar = Rect::from_min_size(pos2(area.min.x, area.min.y + 4.), vec2(area.width(), 40.));
-        let sw = (bar.width() - 40.) / 5.;
+        let sw = (bar.width() - 50.) / 6.;
         for (k, s) in steps.iter().enumerate() {
             let r = Rect::from_min_size(pos2(bar.min.x + (sw + 10.) * k as f32, bar.min.y), vec2(sw, 40.));
             let (tone, fill) = if k < step { (SUCCESS, 0.10) } else if k == step { (ACCENT, 0.20) } else { (TEXT_FAINT, 0.06) };
@@ -2115,13 +2369,17 @@ impl App {
             }
             2 => {
                 let w = w.min(1000.);
+                me.setup_wizard(ui, w);
+            }
+            3 => {
+                let w = w.min(1000.);
                 para(ui, w, t!("O que pode impedir o jogo ou derrubá-lo. Itens em vermelho precisam de correção; amarelos são avisos.", "What can stop the game or bring it down. Red items need fixing; yellow ones are warnings."), 13.5, TEXT_MUTED);
                 me.check_cards(ui, w);
                 if me.job.is_some() || me.job_result.is_some() {
                     me.job_panel(ui, w);
                 }
             }
-            3 => {
+            4 => {
                 let w = w.min(1000.);
                 me.sessions_card(ui, w);
             }
@@ -2133,21 +2391,17 @@ impl App {
                 } else {
                     t!("Ainda há itens em vermelho na Verificação. Você pode concluir o assistente e corrigir depois.", "There are still red items in Checks. You can finish the wizard and fix them later.")
                 };
-                let cover_tex = me.art.cover.clone();
                 glass_card(ui, w, |ui, iw| {
                     para(ui, iw, text, 15., if ok { TEXT } else { WARNING });
-                    if let Some(tex) = &cover_tex {
-                        let r = take(ui, iw, 240.);
-                        cover(ui, tex, Rect::from_min_size(r.min, vec2(240., 240.)), 18., Color32::WHITE);
-                    }
                 });
+                me.summary_card(ui, w, false);
             }
         });
         let foot = Rect::from_min_max(pos2(area.min.x, area.max.y - 46.), area.max);
         if step > 0 && button(ui, Rect::from_min_size(foot.min, vec2(116., 44.)), "wiz-back", t!("Voltar", "Back"), Kind::Ghost, true, None) {
             self.wizard_step -= 1;
         }
-        if step < 4 && button(ui, Rect::from_min_size(pos2(foot.min.x + 126., foot.min.y), vec2(180., 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
+        if step < 5 && button(ui, Rect::from_min_size(pos2(foot.min.x + 126., foot.min.y), vec2(180., 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
             self.finish_wizard();
         }
         let next = Rect::from_min_size(pos2(foot.max.x - 190., foot.min.y), vec2(190., 44.));
@@ -2164,7 +2418,7 @@ impl App {
                     self.wizard_step = 2;
                 }
             }
-            2 | 3 => {
+            2..=4 => {
                 if button(ui, next, "wiz-next", t!("Próximo", "Next"), Kind::Primary, true, Some(Icon::Chevron)) {
                     self.wizard_step = step + 1;
                 }
@@ -2180,6 +2434,12 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The wizard's Instalação step: the GPU files and the choice of release or source.
+    fn setup_wizard(&mut self, ui: &mut Ui, w: f32) {
+        para(ui, w, t!("Os arquivos da sua placa de vídeo e, se você quiser, o caminho do código-fonte. A versão pronta é o recomendado.", "Your graphics card's files and, if you want, the source path. The ready-made release is the recommended one."), 13.5, TEXT_MUTED);
+        self.setup_page(ui, w);
     }
 
     fn finish_wizard(&mut self) {

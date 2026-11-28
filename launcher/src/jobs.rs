@@ -19,6 +19,12 @@ pub enum Kind {
     Dlss,
     /// Microsoft's D3D12 Agility runtime
     D3d12,
+    /// AMD's FSR 3 files
+    Fsr,
+    /// git clone / pull of the source
+    Git,
+    /// a prerequisite's installer (winget)
+    Install,
 }
 
 impl Kind {
@@ -28,6 +34,9 @@ impl Kind {
             Kind::Build => t!("Compilação do victory.exe", "victory.exe build"),
             Kind::Dlss => t!("Download do DLSS (NVIDIA)", "DLSS download (NVIDIA)"),
             Kind::D3d12 => t!("Download do D3D12 (Microsoft)", "D3D12 download (Microsoft)"),
+            Kind::Fsr => t!("Download do FSR 3 (AMD)", "FSR 3 download (AMD)"),
+            Kind::Git => t!("Código-fonte (git)", "Source (git)"),
+            Kind::Install => t!("Instalação de pré-requisito", "Prerequisite install"),
         }
     }
 }
