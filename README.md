@@ -253,8 +253,10 @@ cargo build --release -p victory --locked
 # 2. Baixe os arquivos do DLSS (da própria NVIDIA)
 .\Get-NVIDIA-DLSS.cmd
 
-# 3. Abra o launcher
-.\launcher-sp\launcher-sp.cmd
+# 3. Compile e abra o launcher (ou baixe o ProjectAlpha.exe pronto em Releases)
+cargo build --release --manifest-path launcher\Cargo.toml
+.\launcher	arget
+elease\ProjectAlpha.exe
 ```
 
 > [!TIP]
