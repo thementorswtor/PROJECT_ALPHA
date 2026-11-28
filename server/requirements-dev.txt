@@ -1,0 +1,4 @@
+# Tests only (not in the image): python -m pip install -r server/requirements-dev.txt
+-r requirements.txt
+httpx==0.28.1
+pytest==9.2.0

@@ -1,0 +1,7 @@
+# Pinned. anthropic 1.17.0 is the newest 1.x (the Claude API skill's Python README documents the
+# 1.x SDK on httpx2); its beta Messages API takes fallbacks="default" (server-side refusal
+# fallback, beta server-side-fallback-2026-07-01) and output_config (effort + json_schema format).
+anthropic==1.17.0
+fastapi==0.165.0
+pydantic==2.14.4
+uvicorn==0.55.0
