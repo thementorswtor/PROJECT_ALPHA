@@ -1227,6 +1227,12 @@ mod tests {
             eprintln!("no host depth bounds support; skipped");
             return;
         }
+        if on_software_adapter(&host.device) {
+            // The CI runner has no GPU: its software adapter reports depth bounds but lets
+            // the draw through, so the check would test the adapter, not the pipeline.
+            eprintln!("software adapter; depth bounds not enforced there; skipped");
+            return;
+        }
         let Some(dxc) = dxc() else {
             eprintln!("no PC dxc.exe; skipped");
             return;
@@ -1465,6 +1471,24 @@ mod tests {
 
         assert_eq!(run_draw(0.6, 1.0), 0, "depth 0.5 outside [0.6, 1.0] must be rejected");
         assert_eq!(run_draw(0.4, 0.6), 255, "depth 0.5 inside [0.4, 0.6] must pass");
+    }
+
+    /// Whether `device` runs on a software adapter (WARP or the Basic Render Driver).
+    fn on_software_adapter(device: &ID3D12Device) -> bool {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory4};
+        // SAFETY: plain queries on live COM objects.
+        unsafe {
+            let luid = device.GetAdapterLuid();
+            let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory4>() else {
+                return false;
+            };
+            let Ok(adapter) = factory.EnumAdapterByLuid::<IDXGIAdapter1>(luid) else {
+                return false;
+            };
+            adapter
+                .GetDesc1()
+                .is_ok_and(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0)
+        }
     }
 
     fn element(format: DXGI_FORMAT, offset: u32) -> D3D12_INPUT_ELEMENT_DESC {
