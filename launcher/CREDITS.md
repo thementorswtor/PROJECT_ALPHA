@@ -10,7 +10,14 @@
 - **launcher-sp** (this repository): the hardware detection, the automatic settings and their
   reasons, the environment of a start and the exit reasons are ported from its `common.ps1`.
 - Art in `assets/`: Project Alpha's own.
-- Fonts: Segoe UI from Windows, read at run time (none shipped).
+- Discord and GitHub marks (`assets/icons/discord.svg`, `assets/icons/github.svg`): from
+  **Simple Icons** (github.com/simple-icons/simple-icons, `icons/`), CC0 1.0 (public domain
+  dedication); the files are kept as published. The brands themselves belong to Discord Inc. and
+  GitHub Inc.
+- The look follows Apple's "Liquid Glass" design language (approximated; no Apple assets used).
+- Mouse and keyboard bindings: the format and the defaults are the repository's `bindings.ini`
+  (read by `crates/victory-hle/src/modules/mnk.rs`, from ItsMK1/VIctory-MnK-patches, GPL-3.0).
+- Fonts: Segoe UI Variable and Segoe UI from Windows, read at run time (none shipped).
 - NVIDIA Streamline / DLSS and Microsoft's D3D12 Agility runtime are fetched only when the player
   asks, from NVIDIA's and Microsoft's own sources, under their licences.
 

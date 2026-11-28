@@ -29,7 +29,35 @@ pub enum Page {
     Saves,
     Logs,
     Settings,
+    Keys,
+    About,
     Wizard,
+}
+
+impl Page {
+    /// A page by the name `--page` takes (Portuguese or English).
+    pub fn from_name(name: &str) -> Option<Page> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "home" | "play" | "jogar" | "inicio" => Page::Play,
+            "pc" | "seu-pc" | "hardware" => Page::Pc,
+            "checks" | "verificacao" => Page::Checks,
+            "prep" | "shaders" => Page::Prep,
+            "saves" => Page::Saves,
+            "logs" | "history" | "historico" => Page::Logs,
+            "settings" | "config" | "configuracoes" => Page::Settings,
+            "keys" | "teclado" | "mnk" | "keyboard" => Page::Keys,
+            "about" | "sobre" => Page::About,
+            "wizard" | "assistente" => Page::Wizard,
+            _ => return None,
+        })
+    }
+}
+
+/// A key capture on the Teclado e mouse page: the control, and what was held when it began
+/// (a key counts once it goes down after that).
+pub struct Capture {
+    pub control: usize,
+    pub was: [bool; 256],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,9 +123,13 @@ pub struct Running {
     pub started_unix: u64,
     pub started_display: String,
     pub setup: String,
+    /// Started by this launcher (or its F1 restart): only these get the exit-reason dialog.
+    pub started_here: bool,
 }
 
 pub struct Art {
+    /// The art blurred and darkened, behind the whole window.
+    pub backdrop: Option<egui::TextureHandle>,
     pub splash: Option<egui::TextureHandle>,
     pub cover: Option<egui::TextureHandle>,
     pub logo: Option<egui::TextureHandle>,
@@ -144,12 +176,24 @@ pub struct App {
     live_at: Instant,
     pub minimized: bool,
     pub shot: Option<(String, u32)>,
+    /// The Teclado e mouse page: the bindings being edited, as last read or saved, the file's
+    /// read error, a note after an action, a capture in progress.
+    pub binds: crate::keys::Bindings,
+    pub binds_saved: crate::keys::Bindings,
+    pub binds_error: Option<String>,
+    pub binds_note: (String, Level),
+    pub capture: Option<Capture>,
+    /// The page drawn last frame (a page entered reloads what it shows).
+    pub last_page: Option<Page>,
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
 }
 
 fn texture(ctx: &egui::Context, name: &str, bytes: &[u8], max_w: u32) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(bytes).ok()?;
+    image_texture(ctx, name, image::load_from_memory(bytes).ok()?, max_w)
+}
+
+fn image_texture(ctx: &egui::Context, name: &str, img: image::DynamicImage, max_w: u32) -> Option<egui::TextureHandle> {
     let img = if img.width() > max_w { img.resize(max_w, max_w * img.height() / img.width(), image::imageops::FilterType::Triangle) } else { img };
     let rgba = img.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
@@ -175,12 +219,17 @@ pub fn initial_config() -> (Config, bool) {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         crate::theme::install(&cc.egui_ctx);
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         let (tx, rx) = channel();
         let (cfg, fresh) = initial_config();
         let repo = paths::find_repo(&cfg.repo_dir);
         let ctx = &cc.egui_ctx;
-        let art = Art { splash: texture(ctx, "splash", SPLASH_PNG, 1600), cover: texture(ctx, "cover", COVER_PNG, 480), logo: texture(ctx, "logo", LOGO_PNG, 150) };
+        let splash = image::load_from_memory(SPLASH_PNG).ok();
+        let backdrop = splash.as_ref().map(|img| ctx.load_texture("backdrop", crate::theme::glass::backdrop(img), egui::TextureOptions::LINEAR));
+        let art = Art { backdrop, splash: splash.and_then(|img| image_texture(ctx, "splash", img, 1600)), cover: texture(ctx, "cover", COVER_PNG, 480), logo: texture(ctx, "logo", LOGO_PNG, 150) };
         let args: Vec<String> = std::env::args().collect();
+        let opt = |name: &str| arg_value(&args, name);
+        let binds = crate::keys::defaults();
         let mut app = App {
             page: if cfg.wizard_done { Page::Play } else { Page::Wizard },
             game_edit: cfg.game_dir.clone(),
@@ -219,38 +268,40 @@ impl App {
             found_games: Vec::new(),
             live_at: Instant::now(),
             minimized: false,
-            shot: args.iter().find_map(|a| a.strip_prefix("--screenshot=").map(|p| (p.to_string(), 0))),
+            shot: opt("--screenshot").map(|p| (p, 0)),
+            binds_saved: binds.clone(),
+            binds,
+            binds_error: None,
+            binds_note: (String::new(), Level::Ok),
+            capture: None,
+            last_page: None,
             checks_cache: std::cell::RefCell::new(None),
         };
         if fresh {
             // marks the settings as not yet decided: the recommendation fills them in
             app.cfg.saved_at = None;
         }
+        // A game started by the F1 menu or another launcher is followed too (looked for before
+        // this launcher runs `victory.exe --help` itself, which would look like a game). Not in
+        // a screenshot run, which must leave the history alone.
+        if app.shot.is_none() {
+            if let Some(pid) = hw::victory_running().into_iter().next() {
+                app.attach(pid, launch::newest_log_since(SystemTime::UNIX_EPOCH), false);
+            }
+        }
         app.detect();
         app.ask_commands();
         if app.cfg.check_updates && app.shot.is_none() {
             app.check_update();
         }
-        if let Some(p) = args.iter().find_map(|a| a.strip_prefix("--page=")) {
-            app.page = match p {
-                "pc" => Page::Pc,
-                "checks" => Page::Checks,
-                "prep" => Page::Prep,
-                "saves" => Page::Saves,
-                "logs" => Page::Logs,
-                "settings" => Page::Settings,
-                "wizard" => Page::Wizard,
-                _ => Page::Play,
-            };
+        if let Some(p) = opt("--page").and_then(|p| Page::from_name(&p)) {
+            app.page = p;
         }
-        if let Some(n) = args.iter().find_map(|a| a.strip_prefix("--wizard=").and_then(|n| n.parse().ok())) {
+        if let Some(n) = opt("--wizard").and_then(|n| n.parse().ok()) {
             app.page = Page::Wizard;
             app.wizard_step = n;
         }
-        // a game started by the F1 menu or another launcher is followed too
-        if let Some(pid) = hw::victory_running().into_iter().next() {
-            app.attach(pid, launch::newest_log_since(SystemTime::UNIX_EPOCH));
-        }
+        app.keys_reload();
         app
     }
 
@@ -332,6 +383,94 @@ impl App {
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Update(update::check(head)));
         });
+    }
+
+    // ------------------------------------------------------------------ mouse and keyboard
+
+    /// Reads the bindings file again (the defaults when there is none or it does not read).
+    pub fn keys_reload(&mut self) {
+        self.capture = None;
+        match crate::keys::load(&paths::mnk_bindings_path()) {
+            Ok(Some(b)) => {
+                self.binds = b;
+                self.binds_error = None;
+            }
+            Ok(None) => {
+                self.binds = crate::keys::defaults();
+                self.binds_error = None;
+            }
+            Err(e) => {
+                self.binds = crate::keys::defaults();
+                self.binds_error = Some(e);
+            }
+        }
+        self.binds_saved = self.binds.clone();
+    }
+
+    pub fn keys_dirty(&self) -> bool {
+        self.binds != self.binds_saved || self.binds_error.is_some()
+    }
+
+    pub fn keys_save(&mut self) {
+        let path = paths::mnk_bindings_path();
+        match crate::keys::save(&path, &self.binds) {
+            Ok(()) => {
+                self.binds_saved = self.binds.clone();
+                self.binds_error = None;
+                self.binds_note = (format!("Salvo em {}. Vale no próximo início do jogo.", path.display()), Level::Ok);
+            }
+            Err(e) => self.binds_note = (format!("Falha ao salvar: {e}"), Level::Bad),
+        }
+    }
+
+    pub fn keys_defaults(&mut self) {
+        self.capture = None;
+        self.binds = crate::keys::defaults();
+        self.binds_note = ("Padrão restaurado na tela; clique em Salvar para gravar.".into(), Level::Warn);
+    }
+
+    /// The "Jogar com teclado e mouse" switch: saved as a choice; the file made the first time.
+    pub fn set_mnk(&mut self, on: bool) {
+        self.cfg.mnk = on;
+        if on {
+            if let Err(e) = crate::keys::ensure_file(&paths::mnk_bindings_path()) {
+                self.set_status(format!("Não foi possível criar {}: {e}", paths::mnk_bindings_path().display()), Level::Bad);
+            }
+            if !self.keys_dirty() {
+                self.keys_reload();
+            }
+        }
+        self.save_choices();
+        self.refresh_paths();
+    }
+
+    /// One frame of a key capture: the first key or mouse button that went down since it began.
+    /// Esc (or a left click outside `zone`) cancels it; nothing counts while the window is not
+    /// in front.
+    pub fn capture_poll(&mut self, ctx: &egui::Context, zone: egui::Rect) {
+        let Some(cap) = &mut self.capture else { return };
+        ctx.request_repaint();
+        if !ctx.input(|i| i.focused) {
+            cap.was = win::keys_held();
+            return;
+        }
+        let now = win::keys_held();
+        let pressed = (1..255usize).find(|&vk| now[vk] && !cap.was[vk]).map(|vk| vk as u8);
+        cap.was = now;
+        let Some(vk) = pressed else { return };
+        let control = cap.control;
+        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| zone.contains(p));
+        if vk == 0x1B || (vk == 1 && !over) {
+            self.capture = None;
+            return;
+        }
+        if !crate::keys::capturable(vk) {
+            return;
+        }
+        if !self.binds.keys[control].contains(&vk) {
+            self.binds.keys[control].push(vk);
+        }
+        self.capture = None;
     }
 
     pub fn restore_recommended(&mut self) {
@@ -743,6 +882,7 @@ impl App {
                     started_unix: config::now_unix(),
                     started_display: win::local_display(),
                     setup,
+                    started_here: true,
                 });
                 self.live_fps = None;
                 if self.cfg.minimize_on_play {
@@ -758,7 +898,7 @@ impl App {
     }
 
     /// Follows a game this launcher did not start (an F1 restart, another launcher).
-    fn attach(&mut self, pid: u32, err_log: Option<PathBuf>) {
+    fn attach(&mut self, pid: u32, err_log: Option<PathBuf>, started_here: bool) {
         let Some(w) = win::Watch::open(pid) else { return };
         let err_log = err_log.unwrap_or_default();
         let base = err_log.file_name().map(|n| n.to_string_lossy().trim_end_matches(".err.log").to_string()).unwrap_or_default();
@@ -775,7 +915,7 @@ impl App {
             })
             .unwrap_or_default();
         self.set_status(format!("Acompanhando o jogo aberto (pid {pid})."), Level::Ok);
-        self.running = Some(Running { proc: Proc::Pid(w), pid, err_log, base, started: Instant::now(), started_unix: config::now_unix(), started_display: win::local_display(), setup });
+        self.running = Some(Running { proc: Proc::Pid(w), pid, err_log, base, started: Instant::now(), started_unix: config::now_unix(), started_display: win::local_display(), setup, started_here });
     }
 
     fn poll_game(&mut self, ctx: &egui::Context) {
@@ -787,7 +927,7 @@ impl App {
                 if let Some(pid) = hw::victory_running().into_iter().find(|p| *p != old) {
                     if let Some(log) = launch::newest_log_since(from) {
                         self.restart_watch = None;
-                        self.attach(pid, Some(log));
+                        self.attach(pid, Some(log), true);
                         self.set_status(format!("Jogo reiniciado pelo menu F1 (pid {pid})."), Level::Ok);
                     }
                 }
@@ -827,7 +967,9 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.minimized = false;
         }
-        if level == Level::Bad {
+        // The dialog only for a run this launcher started or followed from its own restart, and
+        // never over the first-run wizard; any other run just goes to the history.
+        if level == Level::Bad && run.started_here && self.page != Page::Wizard {
             self.info(&reason.title, &reason_body(&reason));
         }
         self.refresh_live(true);
@@ -1018,6 +1160,20 @@ impl App {
             }
         }
     }
+}
+
+/// `--name value` or `--name=value`.
+pub fn arg_value(args: &[String], name: &str) -> Option<String> {
+    let eq = format!("{name}=");
+    args.iter().enumerate().find_map(|(k, a)| {
+        if let Some(v) = a.strip_prefix(&eq) {
+            Some(v.to_string())
+        } else if a == name {
+            args.get(k + 1).filter(|v| !v.starts_with("--")).cloned()
+        } else {
+            None
+        }
+    })
 }
 
 /// The text of the message after a run that ended badly.

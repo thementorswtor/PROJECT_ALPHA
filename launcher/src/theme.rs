@@ -1,38 +1,39 @@
-//! The launcher's design system in code: tokens, fonts and widgets (adapted from ScarlettPort's
-//! launcher). Flat near-black layers, 1px hairlines, one magenta primary action per screen. No
-//! gradients on interface surfaces, no glows, nothing pulses. Keep new UI inside these tokens;
-//! add a token before adding a colour.
+//! The launcher's design system in code: tokens, fonts and widgets. The look follows Apple's
+//! "Liquid Glass" as far as egui allows (there is no live backdrop blur): the art blurred once at
+//! start behind everything, translucent panels with a light rim and a top highlight floating on
+//! soft shadows, capsule buttons, one glossy magenta-to-violet primary action per screen.
+//! Keep new UI inside these tokens and the `glass` helpers; add a token before adding a colour.
 #![allow(dead_code)]
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui};
+use std::sync::OnceLock;
 
-pub const BG_000: Color32 = Color32::from_rgb(0x0e, 0x0f, 0x12);
-pub const BG_100: Color32 = Color32::from_rgb(0x15, 0x16, 0x1a);
-pub const BG_200: Color32 = Color32::from_rgb(0x1c, 0x1d, 0x23);
-pub const BG_300: Color32 = Color32::from_rgb(0x25, 0x27, 0x2e);
-pub const LINE: Color32 = Color32::from_rgb(0x2b, 0x2d, 0x35);
-pub const LINE_HOVER: Color32 = Color32::from_rgb(0x3a, 0x3d, 0x47);
-pub const TEXT: Color32 = Color32::from_rgb(0xf1, 0xf1, 0xf3);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(0xa0, 0xa2, 0xab);
-pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x6b, 0x6e, 0x78);
-pub const ACCENT: Color32 = Color32::from_rgb(0xff, 0x5c, 0xc0);
-pub const ACCENT_FILL: Color32 = Color32::from_rgb(0xc8, 0x2c, 0x90);
-pub const ACCENT_FILL_HOVER: Color32 = Color32::from_rgb(0xd8, 0x38, 0x9e);
-pub const ACCENT_FILL_PRESS: Color32 = Color32::from_rgb(0xae, 0x24, 0x7c);
-/// The tint behind a selected card or sidebar item.
-pub const ACCENT_TINT: Color32 = Color32::from_rgb(0x2c, 0x14, 0x28);
-pub const SUCCESS: Color32 = Color32::from_rgb(0x4a, 0xd2, 0x95);
-pub const WARNING: Color32 = Color32::from_rgb(0xff, 0xba, 0x3b);
-pub const WARNING_TINT: Color32 = Color32::from_rgba_premultiplied(0x1c, 0x14, 0x06, 0x1c);
-pub const DANGER: Color32 = Color32::from_rgb(0xff, 0x54, 0x54);
+pub use glass::glass_card;
 
-pub const RADIUS_SM: u8 = 4;
-pub const RADIUS_MD: u8 = 8;
-pub const RADIUS_LG: u8 = 12;
-/// The window itself (transparent OS window, rounded by us).
-pub const RADIUS_WINDOW: u8 = 16;
-pub const SIDEBAR: f32 = 56.;
-pub const MARGIN: f32 = 20.;
-pub const CONTROL: f32 = 36.;
+pub const TEXT: Color32 = Color32::from_rgb(0xf7, 0xf5, 0xfa);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0xcd, 0xc6, 0xd9);
+pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x9a, 0x92, 0xab);
+/// The two ends of the art's accent gradient.
+pub const ACCENT_A: Color32 = Color32::from_rgb(0xe0, 0x40, 0xfb);
+pub const ACCENT_B: Color32 = Color32::from_rgb(0x7c, 0x4d, 0xff);
+/// The accent as text or a thin line on glass (lighter than the fill, for contrast).
+pub const ACCENT: Color32 = Color32::from_rgb(0xf0, 0x8a, 0xff);
+pub const SUCCESS: Color32 = Color32::from_rgb(0x5c, 0xe6, 0x9e);
+pub const WARNING: Color32 = Color32::from_rgb(0xff, 0xc8, 0x57);
+pub const DANGER: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
+pub const DISCORD: Color32 = Color32::from_rgb(0x58, 0x65, 0xf2);
+/// Hairlines inside a glass panel.
+pub const LINE: Color32 = Color32::from_rgba_premultiplied(0x1c, 0x1c, 0x1c, 0x1c);
+/// The scrolling log's well and other dark insets.
+pub const INSET: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0x55);
+
+pub const RADIUS_SM: f32 = 10.;
+pub const RADIUS_MD: f32 = 16.;
+pub const RADIUS_CARD: f32 = 22.;
+pub const RADIUS_PANEL: f32 = 26.;
+/// The space around the floating panels and between cards.
+pub const OUTER: f32 = 16.;
+pub const GUTTER: f32 = 20.;
+pub const CONTROL: f32 = 38.;
 /// Hover and colour transitions (seconds).
 pub const QUICK: f32 = 0.15;
 
@@ -40,15 +41,17 @@ pub fn font(size: f32, weight: &str) -> FontId {
     FontId::new(size, FontFamily::Name(weight.into()))
 }
 
-/// Segoe UI in four weights, read from Windows' own fonts folder (the repository keeps no font
-/// files); Segoe UI Symbol behind it for symbols. A weight that is missing falls back to egui's
-/// built-in font.
+/// Segoe UI Variable (its default instance, Text Regular) for body text, Segoe UI's static
+/// Semibold / Bold / Black for the heavier weights and titles, read from Windows' own fonts
+/// folder (the repository keeps no font files); Segoe UI Symbol behind them. egui cannot pick a
+/// variable font's other instances (Display), so titles use Segoe UI Bold. A missing file falls
+/// back to Segoe UI, then to egui's built-in font.
 pub fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     let dir = std::path::Path::new(&windir).join("Fonts");
     for (name, files) in [
-        ("regular", &["segoeui.ttf"][..]),
+        ("regular", &["SegUIVar.ttf", "segoeui.ttf"][..]),
         ("semibold", &["seguisb.ttf", "segoeuib.ttf"][..]),
         ("bold", &["segoeuib.ttf"][..]),
         ("black", &["seguibl.ttf", "segoeuib.ttf"][..]),
@@ -76,24 +79,33 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 
     let mut v = egui::Visuals::dark();
-    v.panel_fill = BG_000;
-    v.window_fill = BG_100;
-    v.window_stroke = Stroke::new(1.0_f32, LINE);
-    v.window_corner_radius = RADIUS_MD.into();
-    v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(90) };
+    v.panel_fill = Color32::from_rgb(0x14, 0x0e, 0x1c);
+    v.window_fill = Color32::from_rgba_unmultiplied(0x24, 0x1a, 0x30, 0xf2);
+    v.window_stroke = Stroke::new(1.0_f32, white(0.16));
+    v.window_corner_radius = 12.into();
+    v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(90) };
     v.popup_shadow = v.window_shadow;
-    v.extreme_bg_color = BG_200;
-    v.selection.bg_fill = Color32::from_rgb(0x6a, 0x22, 0x55);
+    v.menu_corner_radius = 12.into();
+    v.extreme_bg_color = INSET;
+    v.selection.bg_fill = Color32::from_rgb(0x7a, 0x3a, 0xa8);
     v.selection.stroke = Stroke::new(1.0_f32, TEXT);
     v.text_cursor.stroke = Stroke::new(1.5_f32, ACCENT);
     v.hyperlink_color = ACCENT;
     v.override_text_color = Some(TEXT);
+    // The scroll bars (and any stock widget): translucent white.
+    for (w, a) in [(&mut v.widgets.inactive, 70u8), (&mut v.widgets.hovered, 110), (&mut v.widgets.active, 150)] {
+        w.bg_fill = white(a as f32 / 255.);
+        w.weak_bg_fill = white(a as f32 / 765.);
+        w.fg_stroke = Stroke::new(1.0_f32, white((a as f32 + 60.) / 255.));
+    }
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.interaction.tooltip_delay = 0.35;
-        s.spacing.tooltip_width = 260.;
+        s.spacing.tooltip_width = 280.;
         s.animation_time = QUICK;
+        s.spacing.scroll = egui::style::ScrollStyle::thin();
     });
+    glass::install_textures(ctx);
 }
 
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -103,6 +115,15 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 pub fn fade(c: Color32, alpha: f32) -> Color32 {
     c.gamma_multiply(alpha.clamp(0., 1.))
+}
+/// White at `alpha`, premultiplied in gamma space like every other colour here
+/// (egui's from_white_alpha goes through linear space and comes out far brighter).
+pub fn white(alpha: f32) -> Color32 {
+    let a = (alpha.clamp(0., 1.) * 255.).round() as u8;
+    Color32::from_rgba_premultiplied(a, a, a, a)
+}
+pub fn black(alpha: f32) -> Color32 {
+    Color32::from_black_alpha((alpha.clamp(0., 1.) * 255.).round() as u8)
 }
 pub fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -114,7 +135,7 @@ fn anim(ui: &Ui, id: egui::Id, on: bool) -> f32 {
 pub fn text_width(ui: &Ui, text: &str, f: FontId) -> f32 {
     ui.painter().layout_no_wrap(text.into(), f, TEXT).size().x
 }
-/// Text with letter spacing (uppercase labels and PLAY only).
+/// Text with letter spacing.
 pub fn spaced(p: &egui::Painter, at: Pos2, align: Align2, text: &str, f: FontId, color: Color32, spacing: f32) -> Rect {
     let mut job = egui::text::LayoutJob::default();
     job.append(text, 0., egui::TextFormat { font_id: f, color, extra_letter_spacing: spacing, ..Default::default() });
@@ -158,13 +179,12 @@ pub fn hand(ui: &Ui, r: &egui::Response) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 }
-fn press_rect(rect: Rect, r: &egui::Response) -> Rect {
-    // Tactile press: scale 0.98 around the centre.
-    if r.is_pointer_button_down_on() {
-        Rect::from_center_size(rect.center(), rect.size() * 0.98)
-    } else {
-        rect
-    }
+/// Hover grows a control a little, a press shrinks it (tactile feedback).
+fn feel(ui: &Ui, rect: Rect, id: egui::Id, r: &egui::Response, enabled: bool) -> (Rect, f32) {
+    let h = anim(ui, id.with("h"), r.hovered() && enabled);
+    let down = ui.ctx().animate_bool_with_time(id.with("d"), r.is_pointer_button_down_on() && enabled, 0.08);
+    let s = 1. + 0.02 * h - 0.04 * down;
+    (Rect::from_center_size(rect.center(), rect.size() * s), h)
 }
 
 // ---------------------------------------------------------------- icons
@@ -191,6 +211,8 @@ pub enum Icon {
     Mods,
     History,
     News,
+    Keyboard,
+    Link,
 }
 pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
     let s = size / 18.;
@@ -198,19 +220,19 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
     let v = |x: f32, y: f32| c + vec2(x * s, y * s);
     match icon {
         Icon::Play => {
-            p.add(egui::Shape::convex_polygon(vec![v(-4.5, -6.5), v(6.5, 0.), v(-4.5, 6.5)], color, Stroke::NONE));
+            p.add(Shape::convex_polygon(vec![v(-4.5, -6.5), v(6.5, 0.), v(-4.5, 6.5)], color, Stroke::NONE));
         }
         Icon::Stop => {
             p.rect_filled(Rect::from_center_size(c, vec2(10. * s, 10. * s)), 2, color);
         }
         Icon::Friends => {
             p.circle_stroke(v(-2., -3.5), 3.3 * s, st);
-            p.add(egui::Shape::line((0..=12).map(|i| {
+            p.add(Shape::line((0..=12).map(|i| {
                 let a = std::f32::consts::PI * (1. + i as f32 / 12.);
                 v(-2. + 5.8 * a.cos(), 7. + 4.5 * a.sin())
             }).collect(), st));
-            p.add(egui::Shape::line(vec![v(4.5, -6.8), v(6.8, -5.), v(6.8, -2.), v(4.5, -0.3)], st));
-            p.add(egui::Shape::line(vec![v(6.5, 2.8), v(8.3, 4.6), v(8.8, 7.)], st));
+            p.add(Shape::line(vec![v(4.5, -6.8), v(6.8, -5.), v(6.8, -2.), v(4.5, -0.3)], st));
+            p.add(Shape::line(vec![v(6.5, 2.8), v(8.3, 4.6), v(8.8, 7.)], st));
         }
         Icon::Gear => {
             for i in 0..8 {
@@ -222,33 +244,33 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
             p.circle_stroke(c, 2.2 * s, st);
         }
         Icon::Folder => {
-            p.add(egui::Shape::closed_line(vec![v(-8., -5.5), v(-2.5, -5.5), v(-0.5, -3.5), v(8., -3.5), v(8., 6.), v(-8., 6.)], st));
+            p.add(Shape::closed_line(vec![v(-8., -5.5), v(-2.5, -5.5), v(-0.5, -3.5), v(8., -3.5), v(8., 6.), v(-8., 6.)], st));
         }
         Icon::Shield => {
-            p.add(egui::Shape::closed_line(vec![v(0., -8.), v(7., -5.5), v(7., 0.), v(5., 4.5), v(0., 8.), v(-5., 4.5), v(-7., 0.), v(-7., -5.5)], st));
+            p.add(Shape::closed_line(vec![v(0., -8.), v(7., -5.5), v(7., 0.), v(5., 4.5), v(0., 8.), v(-5., 4.5), v(-7., 0.), v(-7., -5.5)], st));
         }
         Icon::Warning => {
-            p.add(egui::Shape::closed_line(vec![v(0., -7.5), v(8., 7.), v(-8., 7.)], st));
+            p.add(Shape::closed_line(vec![v(0., -7.5), v(8., 7.), v(-8., 7.)], st));
             p.line_segment([v(0., -2.), v(0., 2.5)], st);
             p.circle_filled(v(0., 4.8), 1.05 * s, color);
         }
         Icon::Download => {
             p.line_segment([v(0., -7.), v(0., 3.)], st);
-            p.add(egui::Shape::line(vec![v(-4.5, -1.5), v(0., 3.), v(4.5, -1.5)], st));
+            p.add(Shape::line(vec![v(-4.5, -1.5), v(0., 3.), v(4.5, -1.5)], st));
             p.line_segment([v(-7., 7.), v(7., 7.)], st);
         }
         Icon::User => {
             p.circle_stroke(v(0., -3.), 3.6 * s, st);
-            p.add(egui::Shape::line((0..=12).map(|i| {
+            p.add(Shape::line((0..=12).map(|i| {
                 let a = std::f32::consts::PI * (1. + i as f32 / 12.);
                 v(6.5 * a.cos(), 8. + 5. * a.sin())
             }).collect(), st));
         }
         Icon::Check => {
-            p.add(egui::Shape::line(vec![v(-5., 0.), v(-1.5, 3.8), v(5.5, -4.)], Stroke::new(2. * s, color)));
+            p.add(Shape::line(vec![v(-5., 0.), v(-1.5, 3.8), v(5.5, -4.)], Stroke::new(2. * s, color)));
         }
         Icon::Chevron => {
-            p.add(egui::Shape::line(vec![v(-2., -5.), v(3., 0.), v(-2., 5.)], st));
+            p.add(Shape::line(vec![v(-2., -5.), v(3., 0.), v(-2., 5.)], st));
         }
         Icon::Close => {
             p.line_segment([v(-5., -5.), v(5., 5.)], st);
@@ -264,11 +286,11 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
             }
         }
         Icon::Refresh => {
-            p.add(egui::Shape::line((0..=18).map(|i| {
+            p.add(Shape::line((0..=18).map(|i| {
                 let a = (40. + i as f32 * 15.).to_radians();
                 v(6.5 * a.cos(), 6.5 * a.sin())
             }).collect(), st));
-            p.add(egui::Shape::line(vec![v(5., -8.5), v(5.8, -4.2), v(1.5, -3.8)], st));
+            p.add(Shape::line(vec![v(5., -8.5), v(5.8, -4.2), v(1.5, -3.8)], st));
         }
         Icon::Info => {
             p.circle_stroke(c, 7.5 * s, st);
@@ -291,11 +313,22 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
             }
         }
         Icon::Mods => {
-            // Four tiles, one lifted: swappable pieces.
             for (x, y) in [(-4., -4.), (4., -4.), (-4., 4.)] {
                 p.rect_stroke(Rect::from_center_size(v(x, y), vec2(6. * s, 6. * s)), 1.5, st, egui::StrokeKind::Middle);
             }
             p.rect_filled(Rect::from_center_size(v(4.5, 3.5), vec2(6. * s, 6. * s)), 1.5, color);
+        }
+        Icon::Keyboard => {
+            p.rect_stroke(Rect::from_center_size(c, vec2(17. * s, 11. * s)), 2.5 * s, st, egui::StrokeKind::Middle);
+            for (x, y) in [(-5., -2.), (-1.7, -2.), (1.7, -2.), (5., -2.)] {
+                p.circle_filled(v(x, y), 1.1 * s, color);
+            }
+            p.line_segment([v(-4., 2.2), v(4., 2.2)], st);
+        }
+        Icon::Link => {
+            p.add(Shape::line(vec![v(-1., -6.), v(6., -6.), v(6., 1.)], st));
+            p.line_segment([v(6., -6.), v(-1., 1.)], st);
+            p.add(Shape::line(vec![v(-2., -4.), v(-6., -4.), v(-6., 6.), v(4., 6.), v(4., 2.)], st));
         }
     }
 }
@@ -304,11 +337,11 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The one accent-coloured action on a screen.
+    /// The one accent action on a screen: a glossy gradient capsule.
     Primary,
-    /// Every other action.
+    /// Every other action: a glass capsule.
     Secondary,
-    /// Back, Cancel, tertiary links.
+    /// Back, Cancel, tertiary actions: text that gains glass on hover.
     Ghost,
 }
 pub fn button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str, kind: Kind, enabled: bool, lead: Option<Icon>) -> bool {
@@ -318,59 +351,71 @@ pub fn button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str, kin
 pub fn button_font(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str, kind: Kind, enabled: bool, lead: Option<Icon>, f: FontId, tracking: f32) -> bool {
     let id = egui::Id::new(id);
     let r = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
-    let h = anim(ui, id.with("h"), r.hovered() && enabled);
+    let (draw, h) = feel(ui, rect, id, &r, enabled);
     let p = ui.painter().clone();
-    let draw = press_rect(rect, &r);
-    let (fill, border, color) = match kind {
-        Kind::Primary if r.is_pointer_button_down_on() => (ACCENT_FILL_PRESS, None, TEXT),
-        Kind::Primary => (mix(ACCENT_FILL, ACCENT_FILL_HOVER, h), None, TEXT),
-        Kind::Secondary => (mix(BG_200, BG_300, h), Some(mix(LINE, LINE_HOVER, h)), TEXT),
-        Kind::Ghost => (fade(BG_200, h), None, mix(TEXT_MUTED, TEXT, h)),
+    let alpha = if enabled { 1. } else { 0.42 };
+    let radius = draw.height() / 2.;
+    let color = match kind {
+        Kind::Primary if !enabled => {
+            // a disabled primary action is plain glass, not a dimmed gradient
+            glass::paint(&p, draw, radius, &glass::Style { fill: 0.06, rim: 0.20, shine: 0.05, shadow: 0., ..glass::Style::CARD });
+            fade(TEXT, 0.45)
+        }
+        Kind::Primary => {
+            glass::accent_capsule(&p, draw, radius, h, r.is_pointer_button_down_on() && enabled, alpha);
+            fade(TEXT, alpha)
+        }
+        Kind::Secondary => {
+            let style = glass::Style { fill: 0.11 + 0.08 * h, rim: 0.34 + 0.16 * h, shine: 0.10, shadow: 0.35, ..glass::Style::CARD };
+            glass::paint(&p, draw, radius, &style.faded(alpha));
+            fade(TEXT, alpha)
+        }
+        Kind::Ghost => {
+            if h > 0. {
+                glass::paint(&p, draw, radius, &glass::Style { fill: 0.09 * h, rim: 0.22 * h, shine: 0.06 * h, shadow: 0., ..glass::Style::CARD });
+            }
+            fade(mix(TEXT_MUTED, TEXT, h), alpha)
+        }
     };
-    let alpha = if enabled { 1. } else { 0.45 };
-    p.rect_filled(draw, RADIUS_SM, fade(fill, alpha));
-    if let Some(b) = border {
-        p.rect_stroke(draw, RADIUS_SM, Stroke::new(1.0_f32, fade(b, alpha)), egui::StrokeKind::Inside);
-    }
-    let color = fade(color, alpha);
     let label = p.layout_no_wrap(text.into(), f.clone(), color);
     let tw = label.size().x + tracking * text.chars().count() as f32;
-    let total = tw + if lead.is_some() { 22. } else { 0. };
+    let total = tw + if lead.is_some() { 24. } else { 0. };
     let x0 = draw.center().x - total / 2.;
     if let Some(i) = lead {
         icon(&p, i, pos2(x0 + 8., draw.center().y), 16., color);
     }
-    spaced(&p, pos2(x0 + if lead.is_some() { 22. } else { 0. }, draw.center().y), Align2::LEFT_CENTER, text, f, color, tracking);
+    spaced(&p, pos2(x0 + if lead.is_some() { 24. } else { 0. }, draw.center().y), Align2::LEFT_CENTER, text, f, color, tracking);
     if r.has_focus() {
-        p.rect_stroke(draw.expand(3.), RADIUS_SM + 2, Stroke::new(2.0_f32, ACCENT), egui::StrokeKind::Middle);
+        p.rect_stroke(draw.expand(3.), radius + 3., Stroke::new(2.0_f32, fade(ACCENT, 0.8)), egui::StrokeKind::Middle);
     }
-    hand(ui, &r);
+    if enabled {
+        hand(ui, &r);
+    }
     enabled && r.clicked()
 }
 /// A text link in the accent colour.
 pub fn link(ui: &mut Ui, at: Pos2, align: Align2, id: impl std::hash::Hash, text: &str) -> bool {
-    let f = font(12.5, "semibold");
+    let f = font(13., "semibold");
     let size = vec2(text_width(ui, text, f.clone()), 18.);
     let rect = align.anchor_size(at, size);
     let r = ui.interact(rect, egui::Id::new(id), Sense::click());
     let p = ui.painter();
-    p.text(rect.left_center(), Align2::LEFT_CENTER, text, f, if r.hovered() { mix(ACCENT, TEXT, 0.3) } else { ACCENT });
-    if r.hovered() {
-        p.line_segment([rect.left_bottom() - vec2(0., 2.), rect.right_bottom() - vec2(0., 2.)], Stroke::new(1.0_f32, ACCENT));
-    }
+    p.text(rect.left_center(), Align2::LEFT_CENTER, text, f, if r.hovered() { mix(ACCENT, TEXT, 0.4) } else { ACCENT });
     hand(ui, &r);
     r.clicked()
 }
-/// A small square icon button (window controls, row actions).
+/// A round glass icon button (window controls, row actions).
 pub fn icon_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, danger: bool, tip: &str) -> bool {
     let id = egui::Id::new(id);
     let r = ui.interact(rect, id, Sense::click());
-    let h = anim(ui, id.with("h"), r.hovered());
-    let p = ui.painter();
-    if h > 0. {
-        p.rect_filled(rect, RADIUS_SM, fade(if danger { ACCENT_FILL } else { BG_300 }, h));
+    let (draw, h) = feel(ui, rect, id, &r, true);
+    let p = ui.painter().clone();
+    let radius = draw.height() / 2.;
+    glass::paint(&p, draw, radius, &glass::Style { fill: 0.08 + 0.08 * h, rim: 0.26 + 0.14 * h, shine: 0.08, shadow: 0.25, ..glass::Style::CARD });
+    if danger && h > 0. {
+        p.rect_filled(draw, radius, fade(Color32::from_rgb(0xe8, 0x3b, 0x4f), 0.9 * h));
     }
-    icon(p, i, rect.center(), 16., mix(TEXT_MUTED, TEXT, h));
+    icon(&p, i, draw.center(), 15., mix(TEXT_MUTED, TEXT, h));
     hand(ui, &r);
     let clicked = r.clicked();
     if !tip.is_empty() {
@@ -381,7 +426,7 @@ pub fn icon_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, d
 
 // ---------------------------------------------------------------- inputs
 
-/// Inset text field with a floating label (Rift input-block). Returns the TextEdit response.
+/// Inset glass text field with a floating label. Returns the TextEdit response.
 pub fn text_field(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, value: &mut String, label: &str, lead: Option<Icon>, enabled: bool) -> egui::Response {
     let id = egui::Id::new(id);
     let edit_id = id.with("edit");
@@ -390,22 +435,22 @@ pub fn text_field(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, value: &mut
     let h = anim(ui, id.with("h"), ui.rect_contains_pointer(rect) && enabled);
     let up = ui.ctx().animate_bool_with_time(id.with("up"), focused || !value.is_empty(), 0.2);
     let p = ui.painter().clone();
-    p.rect_filled(rect, RADIUS_SM, if enabled { BG_200 } else { BG_100 });
+    p.rect_filled(rect, RADIUS_MD, black(0.30));
+    glass::ramp(&p, rect, RADIUS_MD, black(0.18), 0.5);
     if f > 0. {
-        p.rect_stroke(rect.expand(2.), RADIUS_SM + 2, Stroke::new(3.0_f32, fade(ACCENT, 0.18 * f)), egui::StrokeKind::Middle);
+        p.rect_stroke(rect.expand(2.5), RADIUS_MD + 2.5, Stroke::new(3.0_f32, fade(ACCENT_A, 0.30 * f)), egui::StrokeKind::Middle);
     }
-    let border = mix(mix(LINE, LINE_HOVER, h), ACCENT, f);
-    p.rect_stroke(rect, RADIUS_SM, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-    let mut left = rect.min.x + 14.;
+    let border = mix(white(0.14 + 0.10 * h), fade(ACCENT, 0.9), f);
+    p.rect_stroke(rect, RADIUS_MD, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    let mut left = rect.min.x + 16.;
     if let Some(i) = lead {
         icon(&p, i, pos2(left + 8., rect.center().y), 16., if focused { TEXT } else { TEXT_MUTED });
-        left += 26.;
+        left += 28.;
     }
-    // Label: centred at rest, small and on top when focused or filled.
-    let label_y = egui::lerp(rect.center().y..=rect.min.y + 12., up);
-    let label_size = egui::lerp(14.0..=10.5, up);
+    let label_y = egui::lerp(rect.center().y..=rect.min.y + 13., up);
+    let label_size = egui::lerp(14.0..=11., up);
     p.text(pos2(left, label_y), Align2::LEFT_CENTER, label, font(label_size, if up > 0.5 { "semibold" } else { "regular" }), if focused { mix(TEXT_MUTED, TEXT, 0.4) } else { TEXT_MUTED });
-    let inner = Rect::from_min_max(pos2(left, rect.center().y - 3.), pos2(rect.max.x - 12., rect.center().y + 17.));
+    let inner = Rect::from_min_max(pos2(left, rect.center().y - 2.), pos2(rect.max.x - 14., rect.center().y + 18.));
     let r = ui.put(
         inner,
         egui::TextEdit::singleline(value)
@@ -420,13 +465,12 @@ pub fn text_field(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, value: &mut
     if enabled && ui.rect_contains_pointer(rect) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
-    // Clicking anywhere on the well focuses the field, not just on the text line.
     if enabled && !focused && ui.interact(rect, id.with("well"), Sense::click()).clicked() {
         ui.memory_mut(|m| m.request_focus(edit_id));
     }
     r
 }
-/// Rift-style switch: 40x24 pill.
+/// A 46x28 switch: a glass track off, the accent gradient on, a white knob.
 pub fn switch(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, on: &mut bool) -> bool {
     let id = egui::Id::new(id);
     let r = ui.interact(rect, id, Sense::click());
@@ -434,106 +478,172 @@ pub fn switch(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, on: &mut bool) 
         *on = !*on;
     }
     let t = ui.ctx().animate_bool_with_time(id.with("t"), *on, 0.2);
-    let p = ui.painter();
-    p.rect_filled(rect, rect.height() / 2., mix(BG_300, ACCENT_FILL, t));
-    let knob = egui::lerp(rect.min.x + 12.0..=rect.max.x - 12., ease(t));
-    p.circle_filled(pos2(knob, rect.center().y), 8., TEXT);
+    let h = anim(ui, id.with("h"), r.hovered());
+    let p = ui.painter().clone();
+    let radius = rect.height() / 2.;
+    p.rect_filled(rect, radius, black(0.32));
+    p.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(0.18 + 0.1 * h)), egui::StrokeKind::Inside);
+    if t > 0. {
+        glass::accent_fill(&p, rect, radius, fade(Color32::WHITE, t));
+    }
+    let knob = egui::lerp(rect.min.x + radius..=rect.max.x - radius, ease(t));
+    let kc = pos2(knob, rect.center().y);
+    p.add(egui::epaint::Shadow { offset: [0, 2], blur: 6, spread: 0, color: black(0.35) }.as_shape(Rect::from_center_size(kc, vec2(radius * 2. - 6., radius * 2. - 6.)), radius));
+    p.circle_filled(kc, radius - 3., TEXT);
     hand(ui, &r);
     r.clicked()
 }
-/// Wide radio card: one choice among a few paths.
-pub fn choice(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, title: &str, meta: &str, selected: bool) -> bool {
+/// A segmented control: a dark capsule track, the picked segment a bright glass pill.
+pub fn segmented(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, labels: &[&str], sel: Option<usize>, enabled: bool) -> Option<usize> {
     let id = egui::Id::new(id);
-    let r = ui.interact(rect, id, Sense::click());
-    let h = anim(ui, id.with("h"), r.hovered());
-    let s = anim(ui, id.with("s"), selected);
     let p = ui.painter().clone();
-    p.rect_filled(rect, RADIUS_MD, mix(BG_100, ACCENT_TINT, s));
-    p.rect_stroke(rect, RADIUS_MD, Stroke::new(1.0_f32, mix(mix(LINE, LINE_HOVER, h), ACCENT, s)), egui::StrokeKind::Inside);
-    let c = pos2(rect.min.x + 26., rect.min.y + 25.);
-    p.circle_stroke(c, 8., Stroke::new(2.0_f32, mix(TEXT_MUTED, ACCENT, s)));
-    if s > 0. {
-        p.circle_filled(c, 4. * s, ACCENT);
+    let radius = rect.height() / 2.;
+    p.rect_filled(rect, radius, black(0.30));
+    p.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(0.12)), egui::StrokeKind::Inside);
+    let n = labels.len().max(1) as f32;
+    let sw = (rect.width() - 6.) / n;
+    let mut picked = None;
+    for (k, label) in labels.iter().enumerate() {
+        let seg = Rect::from_min_size(pos2(rect.min.x + 3. + sw * k as f32, rect.min.y + 3.), vec2(sw, rect.height() - 6.));
+        let r = ui.interact(seg, id.with(k), if enabled { Sense::click() } else { Sense::hover() });
+        let h = anim(ui, id.with(("h", k)), r.hovered() && enabled);
+        let on = Some(k) == sel;
+        let alpha = if enabled { 1. } else { 0.45 };
+        if on {
+            glass::paint(&p, seg, seg.height() / 2., &glass::Style { fill: 0.24, rim: 0.50, shine: 0.16, shadow: 0.35, ..glass::Style::CARD }.faded(alpha));
+        } else if h > 0. {
+            p.rect_filled(seg, seg.height() / 2., white(0.07 * h));
+        }
+        let f = font(12.5, "semibold");
+        let shown = fit(ui, label, f.clone(), seg.width() - 10.);
+        p.text(seg.center(), Align2::CENTER_CENTER, shown, f, fade(if on { TEXT } else { mix(TEXT_MUTED, TEXT, h) }, alpha));
+        if enabled {
+            hand(ui, &r);
+        }
+        if enabled && r.clicked() && !on {
+            picked = Some(k);
+        }
     }
-    p.text(pos2(rect.min.x + 46., rect.min.y + 25.), Align2::LEFT_CENTER, title, font(14., "semibold"), TEXT);
-    p.text(pos2(rect.min.x + 46., rect.min.y + 45.), Align2::LEFT_CENTER, meta, font(12., "regular"), TEXT_MUTED);
+    picked
+}
+/// A slider on a capsule track, the filled part in the accent gradient. `log`: logarithmic.
+/// Returns true when the value changed.
+pub fn slider(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, value: &mut f32, range: std::ops::RangeInclusive<f32>, log: bool) -> bool {
+    let id = egui::Id::new(id);
+    let r = ui.interact(rect.expand2(vec2(0., 8.)), id, Sense::click_and_drag());
+    let (lo, hi) = (*range.start(), *range.end());
+    let to_t = |v: f32| if log { (v.max(lo).ln() - lo.ln()) / (hi.ln() - lo.ln()) } else { (v - lo) / (hi - lo) };
+    let from_t = |t: f32| if log { (lo.ln() + t * (hi.ln() - lo.ln())).exp() } else { lo + t * (hi - lo) };
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 22., 6.));
+    let mut changed = false;
+    if let Some(pos) = r.interact_pointer_pos() {
+        if r.dragged() || r.clicked() {
+            let t = ((pos.x - track.min.x) / track.width()).clamp(0., 1.);
+            let v = from_t(t);
+            if (v - *value).abs() > f32::EPSILON {
+                *value = v;
+                changed = true;
+            }
+        }
+    }
+    let t = to_t(*value).clamp(0., 1.);
+    let h = anim(ui, id.with("h"), r.hovered() || r.dragged());
+    let p = ui.painter().clone();
+    p.rect_filled(track, 3., black(0.35));
+    p.rect_stroke(track, 3., Stroke::new(1.0_f32, white(0.12)), egui::StrokeKind::Inside);
+    let filled = Rect::from_min_max(track.min, pos2(track.min.x + track.width() * t, track.max.y));
+    if filled.width() > 1. {
+        glass::accent_fill(&p, filled, 3., Color32::WHITE);
+    }
+    let kc = pos2(filled.max.x, track.center().y);
+    let kr = 10. + 1.5 * h;
+    p.add(egui::epaint::Shadow { offset: [0, 2], blur: 8, spread: 0, color: black(0.4) }.as_shape(Rect::from_center_size(kc, vec2(kr * 2., kr * 2.)), kr));
+    p.circle_filled(kc, kr, TEXT);
     hand(ui, &r);
-    r.clicked()
+    changed
 }
 
 // ---------------------------------------------------------------- rows, nav, progress
 
 pub struct Status<'a> {
     pub text: &'a str,
-    /// A state colour (success/warning/danger) or None for plain muted text.
+    /// A state colour (success/warning/danger/accent) or None for a neutral chip.
     pub color: Option<Color32>,
 }
-/// Rift's section row: icon, heading, meta line, status on the right, chevron on hover.
-/// The rounded icon tile every row uses (36 px, icon 17 px), centred 38 px in from `left`.
-pub fn icon_tile(p: &egui::Painter, left: f32, cy: f32, i: Icon, color: Color32) {
-    let tile = Rect::from_center_size(pos2(left + 38., cy), vec2(36., 36.));
-    p.rect_filled(tile, RADIUS_MD, BG_200);
-    icon(p, i, tile.center(), 17., color);
+/// A round glass tile holding an icon.
+pub fn icon_tile(p: &egui::Painter, c: Pos2, d: f32, i: Icon, color: Color32, glow: f32) {
+    let tile = Rect::from_center_size(c, vec2(d, d));
+    glass::paint(p, tile, d / 2., &glass::Style { fill: 0.10 + 0.06 * glow, rim: 0.28 + 0.1 * glow, shine: 0.14, shadow: 0., ..glass::Style::CARD });
+    icon(p, i, c, d * 0.45, color);
 }
 
+/// A glass row: icon tile, title, meta line, a status chip on the right, a chevron on hover.
 #[allow(clippy::too_many_arguments)]
 pub fn section_row(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, title: &str, meta: &str, status: Status, clickable: bool) -> bool {
     let id = egui::Id::new(id);
     let r = ui.interact(rect, id, if clickable { Sense::click() } else { Sense::hover() });
     let h = anim(ui, id.with("h"), r.hovered() && clickable);
+    let down = ui.ctx().animate_bool_with_time(id.with("d"), r.is_pointer_button_down_on() && clickable, 0.08);
+    let draw = Rect::from_center_size(rect.center(), rect.size() * (1. - 0.012 * down));
     let p = ui.painter().clone();
-    p.rect_filled(rect, RADIUS_MD, mix(BG_100, BG_300, h));
-    p.rect_stroke(rect, RADIUS_MD, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
-    let tile = Rect::from_center_size(pos2(rect.min.x + 38., rect.center().y), vec2(36., 36.));
-    p.rect_filled(tile, RADIUS_MD, mix(BG_200, BG_100, h));
-    icon(&p, i, tile.center(), 17., mix(TEXT_MUTED, TEXT, h));
-    // Status first, so the text column knows how much room it has.
-    let sf = font(13., "semibold");
-    let sw = text_width(ui, status.text, sf.clone());
-    let right = rect.max.x - 20. - 14. * h - 4.;
-    let color = status.color.unwrap_or(TEXT_MUTED);
-    p.text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, status.text, sf, color);
-    if let Some(c) = status.color {
-        p.circle_filled(pos2(right - sw - 10., rect.center().y), 3.5, c);
-    }
-    let text_w = (right - sw - 30.) - (rect.min.x + 68.);
-    p.text(pos2(rect.min.x + 68., rect.center().y - 9.), Align2::LEFT_CENTER, fit(ui, title, font(15., "semibold"), text_w), font(15., "semibold"), TEXT);
-    p.text(pos2(rect.min.x + 68., rect.center().y + 10.), Align2::LEFT_CENTER, fit_end(ui, meta, font(12., "regular"), text_w), font(12., "regular"), TEXT_MUTED);
+    glass::paint(&p, draw, RADIUS_CARD - 2., &glass::Style::CARD.hovered(h));
+    icon_tile(&p, pos2(draw.min.x + 36., draw.center().y), 40., i, mix(TEXT_MUTED, TEXT, 0.5 + 0.5 * h), h);
+    let right = draw.max.x - 18. - 18. * h;
+    let cw = glass::chip_width(ui, status.text, status.color.is_some());
+    let chip_rect = glass::chip(ui.painter(), pos2(right - cw, draw.center().y), status.text, status.color);
+    let text_x = draw.min.x + 68.;
+    let text_w = (chip_rect.min.x - 14.) - text_x;
+    let tf = font(15., "semibold");
+    p.text(pos2(text_x, draw.center().y - 10.), Align2::LEFT_CENTER, fit(ui, title, tf.clone(), text_w), tf, TEXT);
+    let mf = font(12.5, "regular");
+    // paths keep their end, other text its start
+    let shown = if meta.contains(['\\', '/']) { fit_end(ui, meta, mf.clone(), text_w) } else { fit(ui, meta, mf.clone(), text_w) };
+    p.text(pos2(text_x, draw.center().y + 10.), Align2::LEFT_CENTER, shown, mf, TEXT_MUTED);
     if h > 0. {
-        icon(&p, Icon::Chevron, pos2(rect.max.x - 22. + 4. * (1. - h), rect.center().y), 15., fade(TEXT_MUTED, h));
+        icon(&p, Icon::Chevron, pos2(draw.max.x - 20. + 4. * (1. - h), draw.center().y), 14., fade(TEXT, h));
     }
     if clickable {
         hand(ui, &r);
     }
     clickable && r.clicked()
 }
-/// Sidebar item: 40x40 icon tile. Selected = accent tint + 3px bar. Warn = yellow.
-pub fn nav_item(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, tip: &str, selected: bool, warn: bool) -> bool {
+/// A sidebar item: icon and label in a capsule; the selected one is a brighter glass pill.
+/// `compact`: icon only (the label becomes the tooltip). `warn`: amber icon and dot.
+#[allow(clippy::too_many_arguments)]
+pub fn nav_item(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, label: &str, compact: bool, selected: bool, warn: bool) -> bool {
     let id = egui::Id::new(id);
     let r = ui.interact(rect, id, Sense::click());
     let h = anim(ui, id.with("h"), r.hovered());
     let s = anim(ui, id.with("s"), selected);
     let p = ui.painter().clone();
-    if warn {
-        p.rect_filled(rect, RADIUS_MD, mix(WARNING_TINT, fade(WARNING, 0.2), h));
-        p.rect_stroke(rect, RADIUS_MD, Stroke::new(1.0_f32, fade(WARNING, 0.3)), egui::StrokeKind::Inside);
-    } else {
-        p.rect_filled(rect, RADIUS_MD, mix(fade(BG_300, h), ACCENT_TINT, s));
-    }
+    let radius = rect.height() / 2.;
     if s > 0. {
-        let bar = Rect::from_min_size(pos2(rect.min.x - 8., rect.center().y - 10. * s), vec2(3., 20. * s));
-        p.rect_filled(bar, 2, ACCENT);
+        glass::paint(&p, rect, radius, &glass::Style { fill: 0.20 * s, rim: 0.48 * s, shine: 0.16 * s, shadow: 0.4 * s, ..glass::Style::CARD });
     }
-    let color = if warn { WARNING } else { mix(fade(TEXT_MUTED, 0.75), TEXT, h.max(s)) };
-    icon(&p, i, rect.center(), 18., color);
+    if h > 0. && !selected {
+        p.rect_filled(rect, radius, white(0.07 * h));
+    }
+    let color = if warn { WARNING } else { mix(TEXT_MUTED, TEXT, h.max(s)) };
+    let ic = if compact { rect.center() } else { pos2(rect.min.x + 24., rect.center().y) };
+    icon(&p, i, ic, 18., color);
+    if !compact {
+        let f = font(14., "semibold");
+        p.text(pos2(rect.min.x + 46., rect.center().y), Align2::LEFT_CENTER, fit(ui, label, f.clone(), rect.width() - 64.), f, if warn { WARNING } else { color });
+    }
+    if warn {
+        p.circle_filled(if compact { pos2(rect.max.x - 10., rect.min.y + 10.) } else { pos2(rect.max.x - 16., rect.center().y) }, 3.5, WARNING);
+    }
     hand(ui, &r);
     let clicked = r.clicked();
-    r.on_hover_text(tip);
+    if compact {
+        r.on_hover_text(label);
+    }
     clicked
 }
-/// A 6px track. `fraction` None = indeterminate (still under reduced motion).
+/// A capsule track. `fraction` None = indeterminate.
 pub fn progress(p: &egui::Painter, rect: Rect, fraction: Option<f32>, time: f32) {
-    p.rect_filled(rect, rect.height() / 2., BG_200);
+    let radius = rect.height() / 2.;
+    p.rect_filled(rect, radius, black(0.32));
     let fill = match fraction {
         Some(f) => {
             let f = f.clamp(0., 1.);
@@ -550,139 +660,438 @@ pub fn progress(p: &egui::Painter, rect: Rect, fraction: Option<f32>, time: f32)
             Rect::from_min_max(pos2(x.max(rect.min.x), rect.min.y), pos2((x + w).min(rect.max.x), rect.max.y))
         }
     };
-    p.rect_filled(fill, rect.height() / 2., ACCENT);
+    if fill.width() > 0.5 {
+        glass::accent_fill(p, fill, radius, Color32::WHITE);
+    }
 }
 pub fn dot(p: &egui::Painter, c: Pos2, color: Color32) {
+    p.circle_filled(c, 7., fade(color, 0.18));
     p.circle_filled(c, 3.5, color);
 }
-/// Uppercase tracked label.
+/// A section heading above cards.
 pub fn caption(p: &egui::Painter, at: Pos2, align: Align2, text: &str) {
-    spaced(p, at, align, &text.to_uppercase(), font(11., "semibold"), TEXT_MUTED, 0.7);
-}
-pub fn avatar(p: &egui::Painter, c: Pos2, r: f32, name: &str) {
-    let hue = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    let tint = [
-        Color32::from_rgb(0x7a, 0x2a, 0x33),
-        Color32::from_rgb(0x2a, 0x4a, 0x6a),
-        Color32::from_rgb(0x3a, 0x5a, 0x3e),
-        Color32::from_rgb(0x5a, 0x3a, 0x6a),
-        Color32::from_rgb(0x6a, 0x52, 0x2a),
-    ][hue as usize % 5];
-    p.circle_filled(c, r, tint);
-    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    p.text(c, Align2::CENTER_CENTER, initial, font(r * 0.9, "bold"), TEXT);
+    spaced(p, at, align, text, font(13.5, "semibold"), TEXT_MUTED, 0.2);
 }
 
 // ---------------------------------------------------------------- modal
 
-/// A decision popup: scrim, flat window, title + description + divider, body, footer strip.
-/// `content(ui, body, footer)` draws the body, then right-aligned actions in the footer strip.
+/// A decision popup: a scrim, a floating glass window, title, body, a footer with actions.
+/// `content(ui, body, footer)` draws the body, then right-aligned actions in the footer.
 /// Returns true when closed by the X, Esc, or a click on the scrim.
-pub fn modal(
-    ctx: &egui::Context,
-    id: &str,
-    size: egui::Vec2,
-    title: &str,
-    description: &str,
-    closable: bool,
-    content: impl FnOnce(&mut Ui, Rect, Rect),
-) -> bool {
+pub fn modal(ctx: &egui::Context, id: &str, size: egui::Vec2, title: &str, description: &str, closable: bool, content: impl FnOnce(&mut Ui, Rect, Rect)) -> bool {
     let screen = ctx.screen_rect();
     let mut closed = false;
-    egui::Area::new(egui::Id::new(id))
-        .order(egui::Order::Foreground)
-        .fixed_pos(screen.min)
-        .show(ctx, |ui| {
-            ui.set_min_size(screen.size());
-            let t = ease(ui.ctx().animate_bool_with_time(egui::Id::new(id).with("in"), true, 0.22));
-            let p = ui.painter().clone();
-            let scrim = ui.interact(screen, egui::Id::new(id).with("scrim"), Sense::click());
-            p.rect_filled(screen, RADIUS_WINDOW, Color32::from_black_alpha((150. * t) as u8));
-            let win = Rect::from_center_size(screen.center() + vec2(SIDEBAR / 2., 0.), size * (0.96 + 0.04 * t));
-            ui.set_opacity(t);
-            let p = ui.painter().clone();
-            p.add(egui::epaint::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(110) }.as_shape(win, RADIUS_LG));
-            p.rect_filled(win, RADIUS_LG, BG_100);
-            let foot = Rect::from_min_max(pos2(win.min.x, win.max.y - 64.), win.max);
-            p.rect_filled(foot, egui::CornerRadius { nw: 0, ne: 0, sw: RADIUS_LG, se: RADIUS_LG }, BG_000);
-            p.line_segment([foot.left_top(), foot.right_top()], Stroke::new(1.0_f32, LINE));
-            p.rect_stroke(win, RADIUS_LG, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
-            p.text(win.min + vec2(24., 24.), Align2::LEFT_TOP, title, font(20., "bold"), TEXT);
-            let mut top = win.min.y + 56.;
-            if !description.is_empty() {
-                p.text(pos2(win.min.x + 24., top), Align2::LEFT_TOP, description, font(13., "regular"), TEXT_MUTED);
-                top += 24.;
+    egui::Area::new(egui::Id::new(id)).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.set_min_size(screen.size());
+        let t = ease(ui.ctx().animate_bool_with_time(egui::Id::new(id).with("in"), true, 0.22));
+        let p = ui.painter().clone();
+        let scrim = ui.interact(screen, egui::Id::new(id).with("scrim"), Sense::click());
+        p.rect_filled(screen, 0., black(0.55 * t));
+        let win = Rect::from_center_size(screen.center(), size * (0.96 + 0.04 * t));
+        ui.set_opacity(t);
+        let p = ui.painter().clone();
+        glass::paint(&p, win, RADIUS_PANEL, &glass::Style::MODAL);
+        let foot = Rect::from_min_max(pos2(win.min.x, win.max.y - 72.), win.max);
+        p.line_segment([pos2(win.min.x + 24., foot.min.y), pos2(win.max.x - 24., foot.min.y)], Stroke::new(1.0_f32, white(0.10)));
+        p.text(win.min + vec2(28., 28.), Align2::LEFT_TOP, title, font(21., "bold"), TEXT);
+        let mut top = win.min.y + 64.;
+        if !description.is_empty() {
+            p.text(pos2(win.min.x + 28., top), Align2::LEFT_TOP, description, font(13., "regular"), TEXT_MUTED);
+            top += 24.;
+        }
+        ui.interact(win, egui::Id::new(id).with("win"), Sense::click());
+        if closable {
+            let x = Rect::from_center_size(pos2(win.max.x - 36., win.min.y + 38.), vec2(30., 30.));
+            if icon_button(ui, x, (id, "x"), Icon::Close, false, "") {
+                closed = true;
             }
-            p.line_segment([pos2(win.min.x + 24., top + 8.), pos2(win.max.x - 24., top + 8.)], Stroke::new(1.0_f32, LINE));
-            ui.interact(win, egui::Id::new(id).with("win"), Sense::click());
-            if closable {
-                let x = Rect::from_center_size(pos2(win.max.x - 30., win.min.y + 32.), vec2(28., 28.));
-                if icon_button(ui, x, (id, "x"), Icon::Close, false, "") {
-                    closed = true;
-                }
-                let outside = scrim.clicked() && !ui.input(|i| i.pointer.interact_pos().is_some_and(|q| win.contains(q)));
-                closed |= outside || ui.input(|i| i.key_pressed(egui::Key::Escape));
-            }
-            content(
-                ui,
-                Rect::from_min_max(pos2(win.min.x + 24., top + 20.), pos2(win.max.x - 24., foot.min.y - 16.)),
-                Rect::from_min_max(pos2(win.min.x + 24., foot.min.y + 14.), pos2(win.max.x - 24., foot.max.y - 14.)),
-            );
-        });
+            let outside = scrim.clicked() && !ui.input(|i| i.pointer.interact_pos().is_some_and(|q| win.contains(q)));
+            closed |= outside || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        }
+        content(
+            ui,
+            Rect::from_min_max(pos2(win.min.x + 28., top + 6.), pos2(win.max.x - 28., foot.min.y - 14.)),
+            Rect::from_min_max(pos2(win.min.x + 28., foot.min.y + 16.), pos2(win.max.x - 24., foot.max.y - 16.)),
+        );
+    });
     closed
 }
 
-/// Rounded-rectangle outline with subdivided straight edges (for vertex-coloured meshes).
-pub fn rounded_outline(rect: Rect, radius: f32) -> Vec<Pos2> {
-    let r = radius.min(rect.width() / 2.).min(rect.height() / 2.);
-    let corners = [
-        (pos2(rect.max.x - r, rect.min.y + r), -90_f32),
-        (pos2(rect.max.x - r, rect.max.y - r), 0.),
-        (pos2(rect.min.x + r, rect.max.y - r), 90.),
-        (pos2(rect.min.x + r, rect.min.y + r), 180.),
-    ];
-    let mut points = Vec::new();
-    for (i, (centre, start)) in corners.iter().enumerate() {
-        for s in 0..=6 {
-            let a = (start + s as f32 * 15.).to_radians();
-            points.push(*centre + vec2(a.cos(), a.sin()) * r);
+// ---------------------------------------------------------------- glass
+
+pub mod glass {
+    //! Liquid Glass approximated in egui: a translucent fill over the blurred art, a top
+    //! specular highlight (a vertical alpha ramp texture, so the corners stay antialiased), a
+    //! 1 px rim brighter at the top than at the bottom, and a soft drop shadow.
+    use super::*;
+    use egui::epaint::{PathShape, PathStroke, RectShape, Shadow};
+    use egui::TextureHandle;
+
+    struct Textures {
+        /// 256x1: the accent gradient, left to right.
+        accent: TextureHandle,
+        /// 1x256: white, opaque at the top, eased to clear at the bottom.
+        ramp: TextureHandle,
+    }
+    static TEXTURES: OnceLock<Textures> = OnceLock::new();
+
+    pub(super) fn install_textures(ctx: &egui::Context) {
+        if TEXTURES.get().is_some() {
+            return;
         }
-        let from = *points.last().unwrap();
-        let (next, next_start) = corners[(i + 1) % 4];
-        let a = next_start.to_radians();
-        let to = next + vec2(a.cos(), a.sin()) * r;
-        let steps = ((to - from).length() / 24.).ceil().max(1.) as usize;
-        for s in 1..steps {
-            points.push(from + (to - from) * (s as f32 / steps as f32));
+        let accent: Vec<Color32> = (0..256).map(|i| lerp_rgb(ACCENT_A, ACCENT_B, i as f32 / 255.)).collect();
+        let ramp: Vec<Color32> = (0..256)
+            .map(|i| {
+                let t = i as f32 / 255.;
+                white((1. - t).powf(1.7))
+            })
+            .collect();
+        let opts = egui::TextureOptions::LINEAR;
+        let accent = ctx.load_texture("glass-accent", egui::ColorImage { size: [256, 1], pixels: accent }, opts);
+        let ramp = ctx.load_texture("glass-ramp", egui::ColorImage { size: [1, 256], pixels: ramp }, opts);
+        let _ = TEXTURES.set(Textures { accent, ramp });
+    }
+
+    fn lerp_rgb(a: Color32, b: Color32, t: f32) -> Color32 {
+        let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+        Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
+    }
+
+    /// How a glass surface looks (alphas, 0..1).
+    #[derive(Clone, Copy, Debug)]
+    pub struct Style {
+        /// White over the backdrop.
+        pub fill: f32,
+        /// A dark tint under the white (modals, so busy content behind stays readable).
+        pub tint: Color32,
+        /// The rim at the top; the bottom is about a third of it.
+        pub rim: f32,
+        /// The top highlight.
+        pub shine: f32,
+        /// The drop shadow's strength (0 = none).
+        pub shadow: f32,
+        /// The rim's colour (white, or a state colour for an alarming card).
+        pub rim_color: Color32,
+    }
+    impl Style {
+        pub const CARD: Style = Style { fill: 0.10, tint: Color32::TRANSPARENT, rim: 0.30, shine: 0.10, shadow: 0.55, rim_color: Color32::WHITE };
+        pub const PANEL: Style = Style { fill: 0.08, tint: Color32::from_rgba_premultiplied(0x0c, 0x06, 0x12, 0x40), rim: 0.30, shine: 0.08, shadow: 0.7, rim_color: Color32::WHITE };
+        pub const MODAL: Style = Style { fill: 0.07, tint: Color32::from_rgba_premultiplied(0x1a, 0x10, 0x26, 0xd8), rim: 0.36, shine: 0.10, shadow: 1.0, rim_color: Color32::WHITE };
+        /// Brighter under the pointer.
+        pub fn hovered(self, h: f32) -> Style {
+            Style { fill: self.fill + 0.06 * h, rim: self.rim + 0.14 * h, shine: self.shine + 0.04 * h, ..self }
+        }
+        /// A disabled control.
+        pub fn faded(self, alpha: f32) -> Style {
+            Style { fill: self.fill * alpha, rim: self.rim * alpha, shine: self.shine * alpha, shadow: self.shadow * alpha, tint: fade(self.tint, alpha), ..self }
+        }
+        /// A rim in a state colour (an item that needs attention).
+        pub fn rimmed(self, c: Color32) -> Style {
+            Style { rim_color: c, rim: 0.55, ..self }
         }
     }
-    points
-}
-/// A rounded rectangle whose colour is a function of y (the scrim over artwork only).
-pub fn vertical_fill(p: &egui::Painter, rect: Rect, radius: f32, color: impl Fn(f32) -> Color32) {
-    let outline = rounded_outline(rect, radius);
-    let mut mesh = egui::Mesh::default();
-    let centre = rect.center();
-    mesh.colored_vertex(centre, color(0.5));
-    let rings = 8;
-    for k in 1..=rings {
-        let t = k as f32 / rings as f32;
-        for q in &outline {
-            let v = centre + (*q - centre) * t;
-            mesh.colored_vertex(v, color((v.y - rect.min.y) / rect.height()));
+
+    /// A rounded rectangle's outline (clockwise from the top left), for gradient strokes.
+    pub fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
+        let r = radius.min(rect.width() / 2.).min(rect.height() / 2.).max(0.);
+        let n = ((r * 0.6).round() as usize).clamp(3, 18);
+        let corners = [
+            (pos2(rect.min.x + r, rect.min.y + r), 180_f32),
+            (pos2(rect.max.x - r, rect.min.y + r), 270.),
+            (pos2(rect.max.x - r, rect.max.y - r), 0.),
+            (pos2(rect.min.x + r, rect.max.y - r), 90.),
+        ];
+        let mut points = Vec::with_capacity(4 * (n + 1));
+        for (c, start) in corners {
+            for s in 0..=n {
+                let a = (start + 90. * s as f32 / n as f32).to_radians();
+                points.push(c + vec2(a.cos(), a.sin()) * r);
+            }
+        }
+        points
+    }
+
+    /// `color` (premultiplied) as a vertical ramp over `rect`: full at the top edge, clear at
+    /// `reach` of the height; a negative `reach` runs from the bottom edge up.
+    pub fn ramp(p: &egui::Painter, rect: Rect, radius: f32, color: Color32, reach: f32) {
+        if let Some(s) = ramp_shape(rect, radius, color, reach) {
+            p.add(s);
         }
     }
-    let n = outline.len() as u32;
-    for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    fn ramp_shape(rect: Rect, radius: f32, color: Color32, reach: f32) -> Option<Shape> {
+        let t = TEXTURES.get()?;
+        let k = 1. / reach.abs().max(0.01);
+        let uv = if reach >= 0. { Rect { min: pos2(0.5, 0.), max: pos2(0.5, k) } } else { Rect { min: pos2(0.5, k), max: pos2(0.5, 0.) } };
+        Some(RectShape::filled(rect, radius, color).with_texture(t.ramp.id(), uv).into())
     }
-    for k in 1..rings as u32 {
-        let (a, b) = (1 + (k - 1) * n, 1 + k * n);
-        for i in 0..n {
-            let j = (i + 1) % n;
-            mesh.add_triangle(a + i, b + i, b + j);
-            mesh.add_triangle(a + i, b + j, a + j);
+
+    /// A rounded rectangle in the accent gradient, multiplied by `tint`.
+    pub fn accent_fill(p: &egui::Painter, rect: Rect, radius: f32, tint: Color32) {
+        match TEXTURES.get() {
+            Some(t) => {
+                p.add(RectShape::filled(rect, radius, tint).with_texture(t.accent.id(), Rect { min: pos2(0., 0.5), max: pos2(1., 0.5) }));
+            }
+            None => {
+                p.rect_filled(rect, radius, ACCENT_A);
+            }
         }
     }
-    p.add(egui::Shape::mesh(mesh));
+
+    /// A 1 px rim, `top` alpha at the top fading to about a third at the bottom.
+    pub fn rim(p: &egui::Painter, rect: Rect, radius: f32, color: Color32, top: f32) {
+        p.add(rim_shape(rect, radius, color, top));
+    }
+    fn rim_shape(rect: Rect, radius: f32, color: Color32, top: f32) -> Shape {
+        let pts = outline(rect.shrink(0.5), (radius - 0.5).max(0.));
+        let (r, g, b) = (color.r(), color.g(), color.b());
+        let stroke = PathStroke::new_uv(1.0_f32, move |bb: Rect, pos: Pos2| {
+            let t = ((pos.y - bb.min.y) / bb.height().max(1.)).clamp(0., 1.);
+            let a = top * (1. - 0.68 * t.powf(0.6));
+            Color32::from_rgba_unmultiplied(r, g, b, (a.clamp(0., 1.) * 255.) as u8)
+        });
+        PathShape::closed_line(pts, stroke).into()
+    }
+
+    /// One glass surface's shapes.
+    pub fn shapes(rect: Rect, radius: f32, s: &Style) -> Vec<Shape> {
+        let mut out = Vec::with_capacity(5);
+        if s.shadow > 0. {
+            let a = (s.shadow * 70.).round().clamp(0., 255.) as u8;
+            out.push(Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(a) }.as_shape(rect, radius).into());
+        }
+        if s.tint != Color32::TRANSPARENT {
+            out.push(RectShape::filled(rect, radius, s.tint).into());
+        }
+        out.push(RectShape::filled(rect, radius, white(s.fill)).into());
+        if s.shine > 0. {
+            out.extend(ramp_shape(rect, radius, white(s.shine), 0.55));
+        }
+        out.push(rim_shape(rect, radius, s.rim_color, s.rim));
+        out
+    }
+
+    /// One glass surface.
+    pub fn paint(p: &egui::Painter, rect: Rect, radius: f32, s: &Style) {
+        p.extend(shapes(rect, radius, s));
+    }
+
+    /// A standard card at a fixed rect.
+    pub fn panel(p: &egui::Painter, rect: Rect) {
+        paint(p, rect, RADIUS_CARD, &Style::CARD);
+    }
+
+    /// A card around whatever `add` draws: `pad` inside, `w` wide, its height from the content.
+    pub fn glass_card<R>(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
+        glass_card_styled(ui, w, 20., Style::CARD, add)
+    }
+    pub fn glass_card_styled<R>(ui: &mut Ui, w: f32, pad: f32, style: Style, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
+        let back = ui.painter().add(Shape::Noop);
+        let inner_w = (w - 2. * pad).max(10.);
+        let r = egui::Frame::NONE.inner_margin(pad).show(ui, |ui| {
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+            add(ui, inner_w)
+        });
+        // painted behind the content, now that its height is known
+        ui.painter().set(back, Shape::Vec(shapes(r.response.rect, RADIUS_CARD, &style)));
+        r.inner
+    }
+
+    /// The glossy primary capsule: a magenta glow under it, the accent gradient, a light inner
+    /// highlight and a bright rim.
+    pub fn accent_capsule(p: &egui::Painter, rect: Rect, radius: f32, hover: f32, pressed: bool, alpha: f32) {
+        let glow = (alpha * (60. + 50. * hover)).round() as u8;
+        p.add(Shadow { offset: [0, 8], blur: 26, spread: 0, color: Color32::from_rgba_unmultiplied(0xc0, 0x30, 0xf0, glow) }.as_shape(rect, radius));
+        let tint = if pressed { Color32::from_gray(215) } else { Color32::WHITE };
+        accent_fill(p, rect, radius, fade(tint, alpha));
+        if hover > 0. {
+            p.rect_filled(rect, radius, white(0.10 * hover * alpha));
+        }
+        ramp(p, rect.shrink(1.5), radius - 1.5, white(0.34 * alpha), 0.55);
+        rim(p, rect, radius, Color32::WHITE, 0.60 * alpha);
+    }
+
+    /// A glass capsule button (secondary action).
+    pub fn capsule_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str, lead: Option<Icon>, enabled: bool) -> bool {
+        button(ui, rect, id, text, Kind::Secondary, enabled, lead)
+    }
+    /// The primary action.
+    pub fn accent_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str, lead: Option<Icon>, enabled: bool) -> bool {
+        button(ui, rect, id, text, Kind::Primary, enabled, lead)
+    }
+
+    pub fn chip_width(ui: &Ui, text: &str, with_dot: bool) -> f32 {
+        text_width(ui, text, font(12., "semibold")) + if with_dot { 32. } else { 22. }
+    }
+    /// A small glass capsule starting at `at` (left centre): tinted by a state colour with a dot,
+    /// or neutral. Returns its rect.
+    pub fn chip(p: &egui::Painter, at: Pos2, text: &str, tone: Option<Color32>) -> Rect {
+        let f = font(12., "semibold");
+        let tw = p.layout_no_wrap(text.into(), f.clone(), TEXT).size().x;
+        let w = tw + if tone.is_some() { 32. } else { 22. };
+        let r = Rect::from_min_size(pos2(at.x, at.y - 12.), vec2(w, 24.));
+        match tone {
+            Some(c) => {
+                p.rect_filled(r, 12., fade(c, 0.17));
+                ramp(p, r, 12., white(0.08), 0.6);
+                rim(p, r, 12., c, 0.55);
+                p.circle_filled(pos2(r.min.x + 12., r.center().y), 3.5, c);
+                p.text(pos2(r.min.x + 21., r.center().y), Align2::LEFT_CENTER, text, f, mix(c, TEXT, 0.45));
+            }
+            None => {
+                p.rect_filled(r, 12., white(0.10));
+                rim(p, r, 12., Color32::WHITE, 0.25);
+                p.text(r.center(), Align2::CENTER_CENTER, text, f, TEXT_MUTED);
+            }
+        }
+        r
+    }
+
+    // ------------------------------------------------------------ brand icons
+
+    /// Discord's and GitHub's marks from Simple Icons (CC0 1.0), assets/icons.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Brand {
+        Discord,
+        GitHub,
+    }
+    const DISCORD_SVG: &str = include_str!("../assets/icons/discord.svg");
+    const GITHUB_SVG: &str = include_str!("../assets/icons/github.svg");
+
+    /// The mark filled white (so a tint colours it), as an image source.
+    fn brand_source(b: Brand) -> egui::ImageSource<'static> {
+        static WHITE: OnceLock<(String, String)> = OnceLock::new();
+        let (d, g) = WHITE.get_or_init(|| (white_fill(DISCORD_SVG), white_fill(GITHUB_SVG)));
+        match b {
+            Brand::Discord => egui::ImageSource::Bytes { uri: "bytes://brand-discord.svg".into(), bytes: d.as_bytes().into() },
+            Brand::GitHub => egui::ImageSource::Bytes { uri: "bytes://brand-github.svg".into(), bytes: g.as_bytes().into() },
+        }
+    }
+    pub fn white_fill(svg: &str) -> String {
+        svg.replacen("<svg ", "<svg fill=\"#ffffff\" ", 1)
+    }
+
+    /// The mark alone, `size` square, centred at `c`.
+    pub fn brand_mark(ui: &Ui, b: Brand, c: Pos2, size: f32, tint: Color32) {
+        let rect = Rect::from_center_size(c, vec2(size, size));
+        egui::Image::new(brand_source(b)).fit_to_exact_size(rect.size()).tint(tint).paint_at(ui, rect);
+    }
+
+    /// A round glass button with a brand's mark: white on glass, the brand's colours on hover
+    /// (Discord blurple; GitHub white with the black mark).
+    pub fn brand_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, b: Brand, tip: &str) -> bool {
+        let id = egui::Id::new(id);
+        let r = ui.interact(rect, id, Sense::click());
+        let (draw, h) = feel(ui, rect, id, &r, true);
+        let p = ui.painter().clone();
+        let radius = draw.height() / 2.;
+        paint(&p, draw, radius, &Style { fill: 0.10 + 0.04 * h, rim: 0.30 + 0.15 * h, shine: 0.10, shadow: 0.3, ..Style::CARD });
+        let (fill, mark) = match b {
+            Brand::Discord => (DISCORD, Color32::WHITE),
+            Brand::GitHub => (Color32::from_rgb(0xf6, 0xf6, 0xf8), Color32::from_rgb(0x18, 0x17, 0x17)),
+        };
+        if h > 0. {
+            p.rect_filled(draw, radius, fade(fill, h));
+            rim(&p, draw, radius, Color32::WHITE, 0.5 * h);
+        }
+        brand_mark(ui, b, draw.center(), draw.height() * 0.48, mix(Color32::WHITE, mark, h));
+        hand(ui, &r);
+        let clicked = r.clicked();
+        r.on_hover_text(tip);
+        clicked
+    }
+
+    // ------------------------------------------------------------ backdrop
+
+    /// The art blurred for the window's backdrop: the frame cropped off, scaled to 480 px wide,
+    /// three box-blur passes (~ a 40 px Gaussian at 960 px), darkened, with a vignette.
+    pub fn backdrop(img: &image::DynamicImage) -> egui::ColorImage {
+        let (w0, h0) = (img.width(), img.height());
+        let (cx, cy) = (w0 / 50, h0 / 50);
+        let cropped = img.crop_imm(cx, cy, w0 - 2 * cx, h0 - 2 * cy);
+        let w = 480u32;
+        let h = (w * cropped.height() / cropped.width()).max(1);
+        let small = cropped.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgb8();
+        let (w, h) = (w as usize, h as usize);
+        let mut buf: Vec<[f32; 3]> = small.pixels().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect();
+        for _ in 0..3 {
+            box_blur(&mut buf, w, h, 14);
+        }
+        let pixels = buf
+            .iter()
+            .enumerate()
+            .map(|(i, px)| {
+                let (x, y) = ((i % w) as f32 / w as f32 - 0.5, (i / w) as f32 / h as f32 - 0.5);
+                let d = (x * x + y * y) * 4.; // 0 centre, ~2 in the corners
+                let k = 0.60 * (1. - 0.30 * d.min(2.)) * (1. - 0.18 * (y + 0.5));
+                let c = |v: f32| (v * k).round().clamp(0., 255.) as u8;
+                Color32::from_rgb(c(px[0]), c(px[1]), c(px[2]))
+            })
+            .collect();
+        egui::ColorImage { size: [w, h], pixels }
+    }
+
+    /// A separable box blur of radius `r` (edges clamped), in place.
+    pub fn box_blur(buf: &mut [[f32; 3]], w: usize, h: usize, r: usize) {
+        let mut tmp = vec![[0f32; 3]; buf.len()];
+        let n = (2 * r + 1) as f32;
+        let pass = |src: &[[f32; 3]], dst: &mut [[f32; 3]], len: usize, lines: usize, at: &dyn Fn(usize, usize) -> usize| {
+            for line in 0..lines {
+                let mut sum = [0f32; 3];
+                for k in 0..=2 * r {
+                    let i = k.saturating_sub(r).min(len - 1);
+                    let px = src[at(line, i)];
+                    for c in 0..3 {
+                        sum[c] += px[c];
+                    }
+                }
+                for i in 0..len {
+                    dst[at(line, i)] = [sum[0] / n, sum[1] / n, sum[2] / n];
+                    let out = src[at(line, i.saturating_sub(r))];
+                    let inn = src[at(line, (i + r + 1).min(len - 1))];
+                    for c in 0..3 {
+                        sum[c] += inn[c] - out[c];
+                    }
+                }
+            }
+        };
+        pass(buf, &mut tmp, w, h, &|line, i| line * w + i);
+        pass(&tmp, buf, h, w, &|line, i| i * w + line);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn box_blur_keeps_flat_and_spreads_a_spike() {
+            let (w, h) = (9, 7);
+            let mut flat = vec![[100f32, 50., 10.]; w * h];
+            box_blur(&mut flat, w, h, 2);
+            assert!(flat.iter().all(|p| (p[0] - 100.).abs() < 1e-3 && (p[2] - 10.).abs() < 1e-3));
+            let mut spike = vec![[0f32; 3]; w * h];
+            spike[3 * w + 4] = [250., 0., 0.];
+            box_blur(&mut spike, w, h, 1);
+            assert!((spike[3 * w + 4][0] - 250. / 9.).abs() < 1e-3);
+            assert!((spike[2 * w + 3][0] - 250. / 9.).abs() < 1e-3);
+            assert_eq!(spike[0][0], 0.);
+            let total: f32 = spike.iter().map(|p| p[0]).sum();
+            assert!((total - 250.).abs() < 1e-2, "an inner spike keeps its energy");
+        }
+
+        #[test]
+        fn outline_is_closed_round_trip() {
+            let pts = outline(Rect::from_min_size(pos2(0., 0.), vec2(100., 40.)), 20.);
+            assert!(pts.iter().all(|p| p.x >= -0.01 && p.x <= 100.01 && p.y >= -0.01 && p.y <= 40.01));
+            assert!(pts.len() > 16);
+        }
+
+        #[test]
+        fn marks_are_simple_icons_paths_made_white() {
+            for svg in [DISCORD_SVG, GITHUB_SVG] {
+                assert!(svg.contains("viewBox=\"0 0 24 24\"") && svg.contains("<path d=\""));
+                assert!(white_fill(svg).starts_with("<svg fill=\"#ffffff\" "));
+            }
+        }
+    }
 }

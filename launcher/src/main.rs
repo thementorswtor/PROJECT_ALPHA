@@ -7,6 +7,8 @@
 //!   ProjectAlpha.exe --detect   prints the hardware detection and the recommendation as JSON
 //!   ProjectAlpha.exe --play     starts the game with the saved settings, without the window
 //!                               (what the F1 menu's SAVE AND RESTART runs)
+//!   ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
+//!                               renders a page, saves it as a PNG and exits
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -17,6 +19,7 @@ mod exitreason;
 mod history;
 mod hw;
 mod jobs;
+mod keys;
 mod launch;
 mod paths;
 mod report;
@@ -38,6 +41,9 @@ const HELP: &str = "Project Alpha launcher
   ProjectAlpha.exe --play     inicia o jogo com as configurações salvas, sem a janela
                               (o SAVE AND RESTART do menu F1 usa este modo)
   ProjectAlpha.exe --version
+  ProjectAlpha.exe --screenshot <arquivo.png> [--page <nome>] [--size <L>x<A>]
+                              desenha uma página, salva como PNG e fecha (páginas: home, pc,
+                              checks, prep, saves, logs, settings, keys, about, wizard)
 ";
 
 fn print(text: &str) {
@@ -139,13 +145,21 @@ fn main() {
     if has("--play") {
         std::process::exit(play());
     }
+    let all: Vec<String> = std::env::args().collect();
+    let size = app::arg_value(&all, "--size")
+        .and_then(|s| {
+            let (w, h) = s.split_once(['x', 'X'])?;
+            Some([w.trim().parse::<f32>().ok()?.max(ui::MIN_WINDOW[0]), h.trim().parse::<f32>().ok()?.max(ui::MIN_WINDOW[1])])
+        })
+        .unwrap_or(ui::WINDOW);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Project Alpha")
             .with_app_id("ProjectAlpha")
-            .with_inner_size(ui::WINDOW)
+            .with_inner_size(size)
+            .with_min_inner_size(ui::MIN_WINDOW)
             .with_icon(icon())
-            .with_resizable(false)
+            .with_resizable(true)
             .with_decorations(false)
             .with_transparent(false),
         ..Default::default()

@@ -342,3 +342,14 @@ pub fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(CREATE_NO_WINDOW)
 }
+
+/// Which virtual keys (and mouse buttons) are held now, by code (GetAsyncKeyState; 0 and 255 never).
+pub fn keys_held() -> [bool; 256] {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let mut down = [false; 256];
+    for (vk, d) in down.iter_mut().enumerate().skip(1).take(254) {
+        // SAFETY: a plain query of the key state.
+        *d = unsafe { GetAsyncKeyState(vk as i32) } < 0;
+    }
+    down
+}

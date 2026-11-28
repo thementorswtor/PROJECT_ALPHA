@@ -22,6 +22,10 @@ from `VICTORY_REPO`, or from the folder picked in Settings.
 ProjectAlpha.exe            the window
 ProjectAlpha.exe --detect   the hardware detection, the recommendation and the start it would make (JSON)
 ProjectAlpha.exe --play     starts the game with the saved settings, without the window
+ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
+                            renders one page (home, pc, checks, prep, saves, logs, settings,
+                            keys, about, wizard), saves it as a PNG and exits; it does not follow
+                            a running game nor write the history
 ```
 
 `--play` is what the F1 menu's SAVE AND RESTART runs (`VICTORY_MENU_PLAY` = this program,
@@ -61,7 +65,17 @@ ProjectAlpha.exe --play     starts the game with the saved settings, without the
 - **After a run** (`src/exitreason.rs`, `src/history.rs`): the reason from the err.log tail
   (window closed, title suspended, out of RAM, GPU hung 0x887A0006, GPU command error
   0x887A0001/5, crash with its module), the average fps of the log's `N fps` lines, and a history
-  of the last 30 runs. A run the F1 menu restarted is followed.
+  of the last 30 runs. A run the F1 menu restarted is followed. The exit-reason dialog shows
+  only for runs this launcher started (or followed from its own F1 restart), never over the
+  first-run wizard; a run found already open at start just goes to the history.
+- **Teclado e mouse** (`src/keys.rs`): "Jogar com teclado e mouse" sets `VICTORY_MNK=1` and
+  `VICTORY_MNK_BINDINGS=%LOCALAPPDATA%ictoryindings.ini` (the repository's `bindings.ini`
+  written there the first time, as victory.exe does; the F1 menu's MOUSE AND KEYBOARD saved later
+  stands in, like the other choices). The page edits that file: each pad control's keys as chips
+  (+ captures the next key or mouse button with GetAsyncKeyState, Esc or Cancelar stops), the
+  mouse sensitivity, a warning for a key on two controls, "Restaurar padrão", "Salvar". The file is
+  read and written with the runtime's own rules (`mnk.rs`): A-Z, 0-9, its named keys, otherwise
+  `0xNN` virtual-key codes; changes apply at the next start.
 - **Saves** (`src/saves.rs`): zips of each title's `saves` and `storage` in the data folder
   (`%LOCALAPPDATA%\victory\save-backups`); a restore backs up what is there first and writes only
   those folders.
@@ -72,7 +86,13 @@ ProjectAlpha.exe --play     starts the game with the saved settings, without the
   the recommendation, the settings and the history, with the folders and the user name replaced.
 
 Settings: `%LOCALAPPDATA%\victory\project-alpha.json` (launcher-sp's `launcher-sp.json` is imported
-once when there is none). Art: `assets\` (the icon is made from `resource_150.png` at build time).
+once when there is none). Art: `assets\` (the icon is made from `resource_150.png` at build time;
+the window's backdrop is `resource_splash.png` blurred at start). Look: Apple's "Liquid Glass"
+approximated in egui (`src/theme.rs`, module `glass`): translucent panels with a light rim, a top
+highlight and a soft shadow over the blurred art, capsule buttons, one magenta-to-violet primary
+action. Discord and GitHub marks: Simple Icons (CC0 1.0), `assets\icons`. The window is 1280x800
+by default and resizes down to 960x640 (drag the right or bottom edge; double-click the title area
+to maximize).
 
 Left out from ScarlettPort's launcher: Discord Rich Presence, the bundled runtime and
 `scarlett.exe`, its presets (`SCARLETT_*`), its shader build steps, self-updating.

@@ -11,7 +11,7 @@ use std::time::SystemTime;
 pub const FALLBACK_SWITCHES: &str = "VICTORY_ALLOCATOR_TRIM=1\nVICTORY_AMBIENT=0.8\nVICTORY_AMBIENT_AIR=1.5\nVICTORY_AMBIENT_SPECULAR=1\nVICTORY_BUDGET_PACK=1\nVICTORY_CARD_AWAKE=1\nVICTORY_CARD_BUFFERS_MIN_KB=64\nVICTORY_CARD_REHASH_RUNS=1\nVICTORY_CARD_STEPS=2\nVICTORY_EARLY_DEPTH=1\nVICTORY_HEAP_SYNC_AT_SUBMIT=1\nVICTORY_HEAP_SYNC_FIRST=1\nVICTORY_INDIRECT_BATCH=2\nVICTORY_INDIRECT_WINDOW=1\nVICTORY_JOIN_COPIES=1\nVICTORY_JOIN_PARTS=8\nVICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298\nVICTORY_LEVELS_ON_DEMAND=0\nVICTORY_MAP_THREADS=1\nVICTORY_PIPELINE_BOOK=1\nVICTORY_POOL_SMALL=0\nVICTORY_PRELUDE_UPLOADS=1\nVICTORY_QUEUE_HOST_TEXTURES=0\nVICTORY_RELAY=2\nVICTORY_RELAY_COPY=1\nVICTORY_RIPE_BLOCKS=0\nVICTORY_SHOW_AFTER=1\nVICTORY_SHOW_NEW_LATER=1\nVICTORY_SLOT_EVICT=1\nVICTORY_SOFT_VIEWS=copies\nVICTORY_SPANS_QUICK=1\nVICTORY_SYNC_FINE=1\nVICTORY_SYNC_IN_PLACE=1\nVICTORY_TABLED_REREAD=1\nVICTORY_TEXTURE_CATCHUP=0\nVICTORY_TEXTURE_NO_WAIT=1\nVICTORY_TEXTURE_POOL=1\nVICTORY_TEXTURE_STAGE_MS=16\nVICTORY_THIN=1\nVICTORY_UPLOAD_AHEAD=1\nVICTORY_WC_NO_BACK=1\nVICTORY_WC_NO_BACK_MIN_KB=1024\nVICTORY_WIDE_BACK=1";
 
 /// The switches the choices decide (the menu's values for them are not passed on as they are).
-const CONTROLLED: [&str; 3] = ["VICTORY_BVH_BUILDER", "VICTORY_TEXTURE_MIP_DROP", "VICTORY_RESIDENCY_PRIORITY"];
+const CONTROLLED: [&str; 5] = ["VICTORY_BVH_BUILDER", "VICTORY_TEXTURE_MIP_DROP", "VICTORY_RESIDENCY_PRIORITY", "VICTORY_MNK", "VICTORY_MNK_BINDINGS"];
 
 /// An ordered NAME=value list: setting a name that is there replaces its value in place (as a
 /// PowerShell [ordered] dictionary does).
@@ -116,6 +116,10 @@ pub fn resolve(c: &Choices, saved_at: Option<u64>, menu: &Vars, menu_time: Optio
         c.residency_off = v == "0";
         from.push("residency_off");
     }
+    if let Some(v) = menu.get("VICTORY_MNK") {
+        c.mnk = v == "1";
+        from.push("mnk");
+    }
     (c, from)
 }
 
@@ -130,6 +134,8 @@ pub struct Places {
     pub data_dir: PathBuf,
     /// The Streamline folder found (None: the configured one is passed as it is).
     pub streamline_found: Option<PathBuf>,
+    /// The mouse and keyboard bindings file (VICTORY_MNK_BINDINGS).
+    pub mnk_bindings: PathBuf,
 }
 
 /// The environment of a start (Get-VnEnvironment). `switches`: VILauncher's, or None for the
@@ -170,6 +176,10 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
     if c.residency_off {
         set.set("VICTORY_RESIDENCY_PRIORITY", "0");
     }
+    if c.mnk {
+        set.set("VICTORY_MNK", "1");
+        set.set("VICTORY_MNK_BINDINGS", places.mnk_bindings.display().to_string());
+    }
     set.set("VICTORY_MENU_CONSOLE", c.console.clone());
     set.set("VICTORY_MENU_DLSS", dlss);
     let fg_menu = if set.get("VICTORY_FRAMEGEN") == Some("1") { fg_x.to_string() } else { "0".into() };
@@ -199,6 +209,7 @@ mod tests {
             ray_tracing: false,
             mip_drop: "1".into(),
             residency_off: true,
+            mnk: false,
         }
     }
 
@@ -210,6 +221,7 @@ mod tests {
             cache_dir: "C:\\cache".into(),
             data_dir: "C:\\data".into(),
             streamline_found: Some("G:\\repo\\nvidia-sdk\\Streamline\\bin\\x64".into()),
+            mnk_bindings: "C:\\victory\\bindings.ini".into(),
         }
     }
 
@@ -222,12 +234,12 @@ mod tests {
 
     #[test]
     fn menu_stands_in_only_when_newer() {
-        let menu = parse_switches("VICTORY_MENU_CONSOLE=series-x\nVICTORY_MENU_DLSS=quality\nVICTORY_MENU_FRAMEGEN=1\nVICTORY_BVH_BUILDER=1\nVICTORY_TEXTURE_MIP_DROP=auto\nVICTORY_RESIDENCY_PRIORITY=1");
+        let menu = parse_switches("VICTORY_MENU_CONSOLE=series-x\nVICTORY_MENU_DLSS=quality\nVICTORY_MENU_FRAMEGEN=1\nVICTORY_BVH_BUILDER=1\nVICTORY_TEXTURE_MIP_DROP=auto\nVICTORY_RESIDENCY_PRIORITY=1\nVICTORY_MNK=1");
         let at = |s| Some(UNIX_EPOCH + Duration::from_secs(s));
         let (c, from) = resolve(&choices(), Some(1000), &menu, at(2000));
         assert_eq!((c.console.as_str(), c.dlss.as_str(), c.framegen.as_str(), c.mip_drop.as_str()), ("series-x", "quality", "2", "auto"));
-        assert!(c.ray_tracing && !c.residency_off);
-        assert_eq!(from, ["console", "dlss", "framegen", "ray_tracing", "mip_drop", "residency_off"]);
+        assert!(c.ray_tracing && !c.residency_off && c.mnk);
+        assert_eq!(from, ["console", "dlss", "framegen", "ray_tracing", "mip_drop", "residency_off", "mnk"]);
         let (c, from) = resolve(&choices(), Some(3000), &menu, at(2000));
         assert_eq!(c, choices(), "the launcher saved after the menu");
         assert!(from.is_empty());
@@ -287,5 +299,22 @@ mod tests {
         assert_eq!((set.get("VICTORY_DLSS"), set.get("VICTORY_FRAMEGEN"), set.get("VICTORY_STREAMLINE_DIR")), (None, None, None), "frame generation needs DLSS");
         assert_eq!(set.get("VICTORY_MENU_DLSS"), Some("off"));
         assert_eq!(set.get("VICTORY_MENU_FRAMEGEN"), Some("0"));
+    }
+
+    #[test]
+    fn mouse_and_keyboard() {
+        let menu = parse_switches("VICTORY_MNK=1\nVICTORY_MNK_BINDINGS=D:\\other.ini");
+        let (set, _) = build(&choices(), &menu, None, &places());
+        assert_eq!((set.get("VICTORY_MNK"), set.get("VICTORY_MNK_BINDINGS")), (None, None), "the choice decides, not the menu's line");
+        let mut c = choices();
+        c.mnk = true;
+        let (set, _) = build(&c, &menu, None, &places());
+        assert_eq!(set.get("VICTORY_MNK"), Some("1"));
+        assert_eq!(set.get("VICTORY_MNK_BINDINGS"), Some("C:\\victory\\bindings.ini"));
+        let later = Some(UNIX_EPOCH + Duration::from_secs(2000));
+        let (c2, from) = resolve(&choices(), Some(1000), &parse_switches("VICTORY_MNK=1"), later);
+        assert!(c2.mnk && from == ["mnk"], "the F1 menu's MOUSE AND KEYBOARD, saved later, stands in");
+        let (c3, _) = resolve(&c, Some(1000), &parse_switches("VICTORY_MNK="), later);
+        assert!(!c3.mnk, "turned off in the menu");
     }
 }

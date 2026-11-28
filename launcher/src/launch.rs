@@ -33,6 +33,7 @@ pub fn places(repo: &Path, choices: &Choices) -> Places {
         cache_dir: paths::cache_dir(),
         data_dir: paths::data_dir(),
         streamline_found: paths::find_streamline(&choices.streamline_dir, Some(repo)),
+        mnk_bindings: paths::mnk_bindings_path(),
     }
 }
 
@@ -62,6 +63,11 @@ pub fn start(cfg: &Config, repo: &Path, preload: bool) -> Result<Started, String
     }
     if preload {
         set.set("VICTORY_PRELOAD", "1");
+    }
+    if choices.mnk {
+        // the defaults the first time, as victory.exe does
+        let file = paths::mnk_bindings_path();
+        crate::keys::ensure_file(&file).map_err(|e| format!("Não foi possível criar {}: {e}", file.display()))?;
     }
     let dir = paths::logs_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Não foi possível criar {}: {e}", dir.display()))?;
@@ -109,6 +115,9 @@ pub fn describe(c: &Choices, framegen: &str) -> String {
     if c.mip_drop != "auto" {
         s += &format!(", mip drop {}", c.mip_drop);
     }
+    if c.mnk {
+        s += ", teclado e mouse";
+    }
     s + &format!(", build {}", c.build)
 }
 
@@ -152,6 +161,7 @@ mod tests {
             ray_tracing: false,
             mip_drop: "1".into(),
             residency_off: true,
+            mnk: false,
         };
         assert_eq!(describe(&c, "0"), "series-s, DLSS performance, sem geração de quadros, mip drop 1, build release");
         assert!(describe(&c, "2").contains("geração de quadros 2x"));

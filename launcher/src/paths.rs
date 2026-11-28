@@ -30,6 +30,12 @@ pub fn history_path() -> PathBuf {
     victory_home().join("project-alpha-history.json")
 }
 
+/// The mouse and keyboard bindings a start names (VICTORY_MNK_BINDINGS), the file victory.exe
+/// itself uses and the F1 menu's MOUSE AND KEYBOARD edits.
+pub fn mnk_bindings_path() -> PathBuf {
+    victory_home().join("bindings.ini")
+}
+
 pub fn backups_dir() -> PathBuf {
     victory_home().join("save-backups")
 }

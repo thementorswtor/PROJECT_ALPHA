@@ -12,6 +12,7 @@ pub const CONSOLES: [(&str, &str); 2] = [("series-s", "Series S (mais leve)"), (
 pub const DLSS: [(&str, &str); 5] = [("off", "Desligado"), ("dlaa", "DLAA"), ("quality", "Qualidade"), ("balanced", "Equilibrado"), ("performance", "Desempenho")];
 pub const FRAMEGEN: [(&str, &str); 6] = [("0", "Desligada"), ("2", "2x"), ("3", "3x"), ("4", "4x"), ("5", "5x"), ("6", "6x")];
 pub const MIP_DROP: [(&str, &str); 5] = [("auto", "Adaptativo"), ("0", "0 (completas)"), ("1", "1 nível"), ("2", "2 níveis"), ("3", "3 níveis")];
+#[allow(dead_code)]
 pub const BUILDS: [(&str, &str); 2] = [("release", "release (normal)"), ("diag", "diag (diagnóstico)")];
 
 pub fn label(list: &[(&str, &str)], key: &str) -> String {
@@ -81,6 +82,9 @@ pub struct Config {
     /// Shader preparation leaves half of the CPU free (`--jobs`).
     #[serde(default)]
     pub prep_light: bool,
+    /// Play with mouse and keyboard (VICTORY_MNK=1 and the bindings file).
+    #[serde(default)]
+    pub mnk: bool,
 }
 
 impl Default for Config {
@@ -102,6 +106,7 @@ impl Default for Config {
             check_updates: true,
             minimize_on_play: true,
             prep_light: false,
+            mnk: false,
         }
     }
 }
@@ -143,6 +148,7 @@ impl Config {
             ray_tracing: self.ray_tracing,
             mip_drop: self.mip_drop.clone(),
             residency_off: self.residency_off,
+            mnk: self.mnk,
         }
     }
 }
@@ -159,6 +165,8 @@ pub struct Choices {
     pub ray_tracing: bool,
     pub mip_drop: String,
     pub residency_off: bool,
+    /// Mouse and keyboard.
+    pub mnk: bool,
 }
 
 pub fn now_unix() -> u64 {
@@ -289,11 +297,12 @@ mod tests {
         let mut c = Config::default();
         c.game_dir = "D:\\Jogos\\Zoë".into();
         c.framegen = "2".into();
+        c.mnk = true;
         save(&p, &c).unwrap();
         assert_eq!(load(&p).unwrap(), c);
         std::fs::write(&p, b"{}").unwrap();
         let back = load(&p).unwrap();
-        assert!(back.check_updates && back.residency_off && back.console == "series-s", "missing fields take their defaults");
+        assert!(back.check_updates && back.residency_off && back.console == "series-s" && !back.mnk, "missing fields take their defaults");
         std::fs::write(&p, b"{ broken").unwrap();
         assert!(load(&p).is_none());
         assert!(d.join("project-alpha.json.bad").is_file());

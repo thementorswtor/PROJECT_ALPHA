@@ -162,6 +162,7 @@ mod tests {
             ray_tracing: false,
             mip_drop: "1".into(),
             residency_off: true,
+            mnk: false,
         }
     }
 
