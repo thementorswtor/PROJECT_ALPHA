@@ -52,6 +52,20 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     // A busy allocator observes the new limit on its next allocation or tick.
     if let Ok(mut pool) = TEXTURES.try_lock() {
         pool.reclaim(tick, limit, true);
+        pool.drain = drain();
+        pool.mark_draining();
+    }
+    if let Some(pct) = drain() {
+        static ASKED: AtomicU64 = AtomicU64::new(0);
+        let [marked, held, needed] = DRAIN_NOW.each_ref().map(|n| n.load(Ordering::Relaxed));
+        if marked > 0 && ASKED.fetch_add(1, Ordering::Relaxed).is_multiple_of(30) {
+            tracing::info!(
+                "texture blocks drained to {pct} % in use (VICTORY_POOL_DRAIN): {marked} blocks marked, {} MB in them, {needed} blocks would hold what all hold; since the start {} pieces put in a drained block for want of another, {} drained blocks emptied",
+                held >> 20,
+                DRAIN[0].load(Ordering::Relaxed),
+                DRAIN[1].load(Ordering::Relaxed),
+            );
+        }
     }
     if let Ok(mut pool) = STAGING.try_lock() {
         let staging_limit = if crate::residency::critical_commit() {
@@ -219,6 +233,31 @@ struct Block<B> {
     /// When that was (ms).
     #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
     since: u64,
+    /// (`VICTORY_POOL_DRAIN`) New pieces go elsewhere while another block
+    /// can take them, so that it empties and goes ([`drain`]).
+    draining: bool,
+}
+
+impl<B> Block<B> {
+    /// Which blocks a piece is cut from first while blocks are drained
+    /// ([`drain`]): 0, one that holds something and is not drained; 1, one
+    /// being drained; 2, an empty one. (Drained before empty: a piece in a
+    /// drained block takes no more of the card, one in an empty block keeps
+    /// that block from going.)
+    fn tier(&self) -> u8 {
+        if self.draining {
+            1
+        } else if self.free.whole(BLOCK) {
+            2
+        } else {
+            0
+        }
+    }
+
+    /// Bytes of it taken (pieces resting included).
+    fn held(&self) -> u64 {
+        BLOCK - self.free.0.values().sum::<u64>()
+    }
 }
 
 struct Pool<B> {
@@ -230,11 +269,78 @@ struct Pool<B> {
     spare: usize,
     most: usize,
     retry_growth_at: u64,
+    /// (`VICTORY_POOL_DRAIN`) The fill percentage blocks are drained to.
+    drain: Option<u64>,
 }
 
 impl<B: Clone> Pool<B> {
     const fn new(most: usize) -> Pool<B> {
-        Pool { blocks: Vec::new(), resting: VecDeque::new(), spare: 0, most, retry_growth_at: 0 }
+        Pool { blocks: Vec::new(), resting: VecDeque::new(), spare: 0, most, retry_growth_at: 0, drain: None }
+    }
+
+    /// The first ripe block with room for `len` bytes at a multiple of
+    /// `align`, and where in it: with blocks drained ([`drain`]) by
+    /// [`Block::tier`], else the first.
+    fn find(&mut self, len: u64, align: u64, ripe: Ripe) -> Option<(usize, u64)> {
+        let tiers: &[Option<u8>] = if self.drain.is_some() { &[Some(0), Some(1), Some(2)] } else { &[None] };
+        for &tier in tiers {
+            for (i, block) in self.blocks.iter_mut().enumerate() {
+                if let Some(block) = block
+                    && ripe.is(block)
+                    && tier.is_none_or(|t| block.tier() == t)
+                    && let Some(start) = block.free.take(len, align)
+                {
+                    if tier == Some(1) {
+                        DRAIN[0].fetch_add(1, Ordering::Relaxed);
+                    }
+                    return Some((i, start));
+                }
+            }
+        }
+        None
+    }
+
+    /// (`VICTORY_POOL_DRAIN`) Marks the sparsest blocks that hold something
+    /// as being drained: as many as the blocks holding something exceed what
+    /// their bytes in use (resting pieces included) need at the fill
+    /// percentage; the others are not. Once a second ([`room`]). After the
+    /// 3070 fork's `mark_draining` (victory-scarlett-3070-scarlett-fox,
+    /// pool.rs).
+    fn mark_draining(&mut self) {
+        let Some(pct) = self.drain else {
+            for b in self.blocks.iter_mut().flatten() {
+                b.draining = false;
+            }
+            DRAIN_NOW.iter().for_each(|n| n.store(0, Ordering::Relaxed));
+            return;
+        };
+        // Sparsest first; one being drained counts a quarter emptier, so the
+        // set stays while others thin out a little.
+        let mut used: Vec<(u64, u64, usize)> = self
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let b = b.as_ref().filter(|b| !b.free.whole(BLOCK))?;
+                let u = b.held();
+                Some((if b.draining { u - u / 4 } else { u }, u, i))
+            })
+            .collect();
+        let (excess, needed) = drain_excess(used.iter().map(|u| u.1), pct);
+        used.sort_unstable();
+        for b in self.blocks.iter_mut().flatten() {
+            b.draining = false;
+        }
+        let mut held = 0;
+        for &(_, u, i) in used.iter().take(excess) {
+            if let Some(b) = self.blocks[i].as_mut() {
+                b.draining = true;
+                held += u;
+            }
+        }
+        DRAIN_NOW[0].store(excess as u64, Ordering::Relaxed);
+        DRAIN_NOW[1].store(held, Ordering::Relaxed);
+        DRAIN_NOW[2].store(needed as u64, Ordering::Relaxed);
     }
 
     /// A piece of `len` bytes and the memory it lies in, and whether that
@@ -259,16 +365,7 @@ impl<B: Clone> Pool<B> {
             return None;
         }
         self.rested(now);
-        let mut found = None;
-        for (i, block) in self.blocks.iter_mut().enumerate() {
-            if let Some(block) = block
-                && ripe.is(block)
-                && let Some(start) = block.free.take(len, align)
-            {
-                found = Some((i, start));
-                break;
-            }
-        }
+        let mut found = self.find(len, align, ripe);
         if found.is_none() && ripe.ahead > 0 {
             // The one that has been there the longest.
             let mut unripe: Vec<(u64, usize)> =
@@ -325,7 +422,14 @@ impl<B: Clone> Pool<B> {
                 self.blocks.len() - 1
             }
         };
-        self.blocks[i] = Some(Block { memory, free: Ranges::new(BLOCK), used_to: 0, made, since: crate::host::now_ms() });
+        self.blocks[i] = Some(Block {
+            memory,
+            free: Ranges::new(BLOCK),
+            used_to: 0,
+            made,
+            since: crate::host::now_ms(),
+            draining: false,
+        });
         i
     }
 
@@ -347,7 +451,12 @@ impl<B: Clone> Pool<B> {
             self.resting.pop_front();
             if let Some(block) = self.blocks[piece.block].as_mut() {
                 block.free.give(piece.start, piece.len);
-                any |= block.free.whole(BLOCK);
+                if block.free.whole(BLOCK) {
+                    any = true;
+                    if std::mem::take(&mut block.draining) {
+                        DRAIN[1].fetch_add(1, Ordering::Relaxed);
+                    }
+                }
             }
         }
         // (Without a piece given back too, once there is less room.)
@@ -393,6 +502,55 @@ impl<B: Clone> Pool<B> {
         c
     }
 }
+
+/// (`VICTORY_POOL_DRAIN`, on by default; `=0`: off, as before) Texture
+/// blocks follow what is in them. Once a second the blocks that hold
+/// something past what their bytes need at `VICTORY_POOL_DRAIN_PCT` (90) %
+/// are marked, the sparsest ones; a new piece goes into them only when no
+/// other block that holds something can take it (counted), and always
+/// before an empty block or a new one. Their textures go as textures go
+/// (the title's turnover, idle copies let go), and a block emptied so goes
+/// back as empty blocks do. Nothing live is moved.
+///
+/// Why: 19 near-empty 64 MiB blocks held some 1.2 GB of the card on the
+/// RTX 4060 run play-vn-20261128-161158 (1.3-1.4 GB "free in texture
+/// blocks" for minutes, with the card over its budget). Ported from the
+/// 3070 fork (victory-scarlett-3070-scarlett-fox pool.rs, Fox V, where it
+/// is off by default).
+pub(crate) fn drain() -> Option<u64> {
+    static ON: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        if std::env::var_os("VICTORY_POOL_DRAIN").is_some_and(|v| v == "0") {
+            return None;
+        }
+        let pct = std::env::var("VICTORY_POOL_DRAIN_PCT")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(90u64)
+            .clamp(50, 100);
+        tracing::info!(pct, "texture blocks drained to {pct} % in use (VICTORY_POOL_DRAIN=0: not)");
+        Some(pct)
+    })
+}
+
+/// Of blocks holding `held` bytes each, how many are past what all of it
+/// needs at `pct` percent of a block, and that need.
+fn drain_excess(held: impl Iterator<Item = u64>, pct: u64) -> (usize, usize) {
+    let (mut blocks, mut live) = (0usize, 0u128);
+    for h in held {
+        blocks += 1;
+        live += u128::from(h);
+    }
+    let needed = live.div_ceil(u128::from(BLOCK) * u128::from(pct.max(1)) / 100) as usize;
+    (blocks.saturating_sub(needed), needed)
+}
+
+/// (`VICTORY_POOL_DRAIN`) Since the start: pieces put in a drained block
+/// for want of another, drained blocks that emptied.
+static DRAIN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// As of the last marking: blocks marked, their bytes in use, the blocks
+/// all bytes in use would need.
+static DRAIN_NOW: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// A pool's blocks at one moment: how many there are and how many of them
 /// are empty; the bytes free in them now, in how many ranges, the largest of
@@ -956,6 +1114,62 @@ mod tests {
         assert_eq!(spares(Some([100, 85, 0, 0]), true), SPARE);
         assert_eq!(spares(Some([100, 10, 0, 0]), false), SPARE);
         assert_eq!(spares(None, true), SPARE);
+    }
+
+    #[test]
+    fn the_blocks_past_what_their_bytes_need_are_drained() {
+        // 3/4, 1/8 and 1/2 of a block: 1.375 blocks need 2 at 90 %.
+        assert_eq!(drain_excess([BLOCK / 4 * 3, BLOCK / 8, BLOCK / 2].into_iter(), 90), (1, 2));
+        assert_eq!(drain_excess([BLOCK, BLOCK].into_iter(), 90), (0, 3));
+        assert_eq!(drain_excess(std::iter::empty(), 90), (0, 0));
+        let mut pool: Pool<u32> = Pool::new(SPARE);
+        pool.drain = Some(90);
+        for i in 0..4 {
+            pool.add(i, 0);
+        }
+        let fill = |pool: &mut Pool<u32>, i: usize, len: u64| {
+            pool.blocks[i].as_mut().unwrap().free.take(len, 1).unwrap();
+        };
+        fill(&mut pool, 0, BLOCK / 4 * 3);
+        fill(&mut pool, 1, BLOCK / 8);
+        fill(&mut pool, 2, BLOCK / 2);
+        pool.mark_draining();
+        let draining: Vec<bool> = pool.blocks.iter().flatten().map(|b| b.draining).collect();
+        assert_eq!(draining, [false, true, false, false]);
+        // A piece goes to a block holding something that is not drained,
+        // even past the drained one and before the empty one.
+        let (p, ..) = pool.take(BLOCK / 8, 1, 0, || None).unwrap();
+        assert_eq!(p.block, 0);
+        let (p, ..) = pool.take(BLOCK / 4, 1, 0, || None).unwrap();
+        assert_eq!(p.block, 2);
+        // None of those has room: the drained one, then the empty one.
+        let (p, ..) = pool.take(BLOCK / 2, 1, 0, || None).unwrap();
+        assert_eq!(p.block, 1);
+        let (p, ..) = pool.take(BLOCK / 2, 1, 0, || None).unwrap();
+        assert_eq!(p.block, 3);
+        // Off: the first with room, as before.
+        let mut off: Pool<u32> = Pool::new(SPARE);
+        off.add(0, 0);
+        off.add(1, 0);
+        off.blocks[1].as_mut().unwrap().free.take(BLOCK / 2, 1).unwrap();
+        assert_eq!(off.take(BLOCK / 8, 1, 0, || None).unwrap().0.block, 0);
+    }
+
+    #[test]
+    fn a_drained_block_that_empties_is_no_longer_drained() {
+        let mut pool: Pool<u32> = Pool::new(SPARE_KEPT);
+        pool.drain = Some(90);
+        let (a, ..) = pool.take(BLOCK / 8, 1, 0, || Some(1)).unwrap();
+        pool.blocks[0].as_mut().unwrap().draining = true;
+        let before = DRAIN[1].load(Ordering::Relaxed);
+        pool.give(a, 0);
+        pool.reclaim(REST, SPARE_KEPT, false);
+        let b = pool.blocks[0].as_ref().unwrap();
+        assert!(b.free.whole(BLOCK) && !b.draining);
+        assert!(DRAIN[1].load(Ordering::Relaxed) > before);
+        // An empty block is never marked.
+        pool.mark_draining();
+        assert!(!pool.blocks[0].as_ref().unwrap().draining);
     }
 
     #[test]
