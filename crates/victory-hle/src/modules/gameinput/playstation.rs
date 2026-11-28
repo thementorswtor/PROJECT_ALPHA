@@ -253,7 +253,7 @@ pub(super) fn rumble_report(
 }
 
 #[cfg(windows)]
-pub(super) use host::{pads, rumble, stop_rumble};
+pub(super) use host::{hid_paths, pads, rumble, stop_rumble};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -801,8 +801,9 @@ mod host {
         None
     }
 
-    /// The device paths of the HID devices present, without terminators.
-    fn hid_paths() -> Vec<Vec<u16>> {
+    /// The device paths of the HID devices present, without terminators
+    /// (also the generic pad reader's: XInput collections and hot-plug).
+    pub(in super::super) fn hid_paths() -> Vec<Vec<u16>> {
         let mut paths = Vec::new();
         // SAFETY: plain queries into buffers we own; the list is destroyed
         // before returning.

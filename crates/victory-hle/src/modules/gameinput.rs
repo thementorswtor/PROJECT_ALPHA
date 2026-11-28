@@ -1,6 +1,7 @@
 //! `gameinput.dll`: input devices from the host. Gamepads come from XInput
 //! (host slots 0-3) and, in the slots XInput leaves empty, from HID
-//! ([`playstation`]: DualShock 4, DualSense, DualSense Edge); while none is
+//! ([`playstation`]: DualShock 4, DualSense, DualSense Edge), then from
+//! WinMM ([`generic`]: DirectInput/HID pads none of those read); while none is
 //! connected, the keyboard drives one
 //! stand-in gamepad (`FALLBACK_BUTTONS`). The keyboard is a device of its own
 //! too. A poll thread turns host state into readings (a new one per change)
@@ -27,6 +28,11 @@ use crate::{HleExport, HleModule};
 // PS4 pads (DualShock 4) and rumble from FrancescoGelosoEterea/VIscosity (d8db7a0).
 #[cfg(any(windows, test))]
 mod playstation;
+
+// Generic DirectInput/HID pads through WinMM, ported from the RTX 3070 fork of
+// Op-lite/victory-scarlett (`host::winmm`).
+#[cfg(any(windows, test))]
+mod generic;
 
 /// Stops the motors of the PlayStation pads read over HID, before the
 /// process ends (XInput pads stop by themselves when it does).
@@ -1420,6 +1426,8 @@ mod host {
         /// The input snapshot for this poll and the HID connection owning each slot.
         pads: [Option<PadState>; PADS],
         hid_slots: [Option<u64>; PADS],
+        /// The generic pad ([`super::generic`]) owning each slot.
+        generic_slots: [Option<u64>; PADS],
     }
 
     impl Host {
@@ -1465,6 +1473,23 @@ mod host {
                     &mut self.hid_slots,
                     super::playstation::pads,
                 );
+                // Generic pads take the slots both leave empty
+                // (`VICTORY_PAD_GENERIC=0` or `VICTORY_DINPUT_PAD=0`: none).
+                if super::generic::enabled() {
+                    let before = self.generic_slots;
+                    self.pads = super::playstation::slots(
+                        super::playstation::Mode::Both,
+                        self.pads,
+                        &mut self.generic_slots,
+                        super::generic::pads,
+                    );
+                    for (slot, (&now, was)) in self.generic_slots.iter().zip(before).enumerate() {
+                        if let Some(id) = now.filter(|&id| Some(id) != was) {
+                            let pad = super::generic::name(id).unwrap_or_default();
+                            tracing::info!(slot, id, pad, "generic pad takes a slot");
+                        }
+                    }
+                }
             }
             #[allow(unused_mut)]
             let mut pad = self.pads[slot]?;
@@ -1520,6 +1545,10 @@ mod host {
             // A slot a HID pad has is one XInput left empty.
             if let Some(id) = self.hid_slots[slot] {
                 super::playstation::rumble(id, low, high);
+                return;
+            }
+            if let Some(id) = self.generic_slots[slot] {
+                super::generic::rumble(id, low, high);
                 return;
             }
             let speeds = XINPUT_VIBRATION {
