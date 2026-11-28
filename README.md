@@ -1,3 +1,61 @@
+# VIctory-NVIDIA 8 GB — fork for 8 GB cards and 16 GB PCs
+
+A fork of [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) (base: `9ce3cf9`) tuned for
+**8 GB NVIDIA cards with 16 GB of RAM** (tested on an RTX 4060 8 GB, 16 GB DDR5, i5-14600KF, Windows 11). Everything
+below the line further down is the upstream README. **This repository contains no game files, keys or NVIDIA files:**
+you need your own copy of the title, and `Get-NVIDIA-DLSS.cmd` fetches NVIDIA's files from NVIDIA.
+
+## Why
+
+On 8 GB / 16 GB PCs the upstream build crashes within minutes. Measured on the PC above, every crash had the same root:
+video memory over budget overflows into memory shared with the card (locked system RAM), RAM runs out, and the device
+hangs (`0x887A0006`), the NVIDIA driver faults while compiling a pipeline, or a command list fails to close
+(`0x8007000E`). Series X, the title's ray tracing and frame generation make it worse on this class of PC.
+
+## What this fork adds (each switchable)
+
+| Change | Switch (default) | Effect measured here |
+|---|---|---|
+| Active card memory budget (`QueryVideoMemoryInfo` + budget notifications): Room / Tight / Over | `VICTORY_VRAM_BUDGET` (on) | card held at its limit instead of ~0.9 GB over |
+| Texture mip drop instead of black textures (adaptive 0/1/2, or fixed) | `VICTORY_TEXTURE_MIP_DROP` (adaptive) | ~4 GB of texture memory left out at drop 1 |
+| Packed mip tail always given (levels on demand never draw black) | `VICTORY_TILES_TAIL_ALWAYS` (on) | no black textures |
+| Near-empty texture blocks drained and given back | `VICTORY_POOL_DRAIN` (on) | |
+| Texture upgrades capped per frame (as RAGE's `HDTextureSwapsPerFrame`) | `VICTORY_TEXTURE_UPGRADES_PER_FRAME` (100) | |
+| Residency priorities; empty blocks evicted when over budget | `VICTORY_RESIDENCY_PRIORITY` (on; **experimental**, the launcher turns it off) | |
+| Emergency reclaim of idle host memory, with floor and backoff, after the bury lag; list/prelude retries on `E_OUTOFMEMORY` | `VICTORY_EMERGENCY_RECLAIM`, `VICTORY_RECLAIM_BACKOFF`, `VICTORY_PRELUDE_RETRY` (on) | |
+| Pipelines made one at a time while RAM is short (protects the driver) | `VICTORY_PIPELINE_RAM_GATE` (on) | |
+| Windows of title memory in ReBAR card memory on PCs with ≤ 20 GiB RAM | `VICTORY_WINDOWS_BAR_MB` (1024 there) | ~1 GB less locked RAM |
+| Render-target reserve 1,536 MB on Series S (3,072 kept ~1.9 GB for targets that never came) | `VICTORY_CARD_ROOM_FOR_TARGETS_MB` | textures stop waiting |
+| Ray-tracing node tests all miss while the structure builder is off (no speckle from unbuilt structures) | `VICTORY_RT_MISS` (on) | speckle gone |
+| This build's own pipeline library file | `VICTORY_LIBRARY_OWN` (on) | no rebuilds every start |
+| Fast boot, save slots, frame log and press file (repeatable A/B benchmarks) | `VICTORY_FAST_BOOT`, `VICTORY_SAVE_SLOT`, `VICTORY_CAPTURE_LOG` (off) | |
+| **launcher-sp**: GUI launcher with hardware detection and automatic settings per PC | — | |
+
+Results on the RTX 4060 8 GB / 16 GB (Series S, DLSS Performance, no frame generation, no ray tracing): 26–28 fps in the
+world and cutscenes at the title's 30 fps cap with the budget on. **Known issue (being fixed):** builds from `652c9a1`
+on can end with `0x887A0001` after a few minutes; `575b2b5` with `VICTORY_TEXTURE_MIP_DROP=1` played 23 minutes.
+
+## How to play
+
+1. Build once: `cargo build --release -p victory --locked` (see the upstream README for Rust and the Agility SDK).
+2. `Get-NVIDIA-DLSS.cmd` once for DLSS.
+3. Double-click **`launcher-sp\launcher-sp.cmd`**: it detects your GPU, VRAM, RAM, CPU and HAGS, picks the console
+   profile, DLSS mode, frame generation, ray tracing and mip drop for your PC (each with its reason), warns about apps
+   holding RAM, and tells you in plain words why the game closed if it does. Every choice can be changed by hand.
+
+## Credits
+
+Base: [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) and everyone it credits.
+Ideas and code ported, with attribution in each commit: [ZigZagBoi1/ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort)
+(fast boot, bench machinery, prelude pool and retries), [crossducking/RAZDA4A-XEN](https://github.com/crossducking/RAZDA4A-XEN)
+(emergency reclaim), [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) (Series S render-target reserve),
+the RTX 3070 fork of [Op-lite/victory-scarlett](https://github.com/Op-lite/victory-scarlett) (mip drop, pool drain, RT miss),
+[fxceless/victory-fork](https://github.com/fxceless/victory-fork), [Marvisak/VIctory](https://github.com/Marvisak/VIctory).
+Rockstar's own PC renderer (RAGE) was the model for the budget, the mip fallback and the upgrade cap. GPL-3.0-or-later,
+as upstream.
+
+---
+
 # VIctory on NVIDIA
 
 > **Reporting a problem?** Please attach **both** logs from the run that went

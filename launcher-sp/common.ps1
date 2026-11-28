@@ -6,16 +6,22 @@
 # variables, the game / cache / data folders, logs under %LOCALAPPDATA%\victory\logs, the game detached.
 
 $script:VnRepo = Split-Path -Parent $PSScriptRoot
-if (-not $script:VnRepo) { $script:VnRepo = 'G:\VN-work' }
 $script:VnMenuFile = Join-Path $script:VnRepo 'victory-settings.txt'
 $script:VnPlayScript = Join-Path $PSScriptRoot 'play.ps1'
 $script:VnConfigDir = Join-Path $env:LOCALAPPDATA 'victory'
 $script:VnConfigFile = Join-Path $script:VnConfigDir 'launcher-sp.json'
 $script:VnLogDir = Join-Path $env:LOCALAPPDATA 'victory\logs'
-$script:VnDefaultGame = 'G:\MyGame_v1\PROJECT_ALPHA'
-$script:VnDefaultStreamline = 'G:\VIctory-NVIDIA\nvidia-sdk\Streamline\bin\x64'
+# The game folder: the one VILauncher knows (settings.json game_dir) if any, else none (the window asks).
+$script:VnDefaultGame = ''
+try { $script:VnDefaultGame = [string]((Get-Content (Join-Path $env:APPDATA 'VILauncher\settings.json') -Raw -ErrorAction Stop | ConvertFrom-Json).game_dir) } catch { }
+# NVIDIA's Streamline files where Get-NVIDIA-DLSS.cmd puts them (they are not in the repository).
+$script:VnDefaultStreamline = Join-Path $script:VnRepo 'nvidia-sdk\Streamline\bin\x64'
+# Shader cache and saves: VILauncher's VIctory-NVIDIA folders when they exist (same shaders, your saves), else
+# VIctory's own defaults under %LOCALAPPDATA%\victory.
 $script:VnCacheDir = Join-Path $env:LOCALAPPDATA 'VILauncher\cache\trustno1-coder_VIctory-NVIDIA'
 $script:VnDataDir = Join-Path $env:LOCALAPPDATA 'VILauncher\data\trustno1-coder_VIctory-NVIDIA'
+if (-not (Test-Path -LiteralPath $script:VnCacheDir)) { $script:VnCacheDir = Join-Path $env:LOCALAPPDATA 'victory\cache' }
+if (-not (Test-Path -LiteralPath $script:VnDataDir)) { $script:VnDataDir = Join-Path $env:LOCALAPPDATA 'victory\data' }
 $script:VnGameExe = 'game_scarlett_master.exe'
 
 # The VILauncher switches play-vn.ps1 embeds, used when settings.json has none.
