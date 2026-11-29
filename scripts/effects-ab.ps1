@@ -4,23 +4,40 @@
 # world, reads the card memory budget lines and the count of draws left out on purpose from the log,
 # and writes one summary table. Nothing is run by this file unless you start it.
 #
+# Every run goes through the Project Alpha launcher (launcher/src/headless.rs):
+#   ProjectAlpha.exe --play --wait --report --experiment <config> --exe <diag victory.exe>
+#                    --stay-in-world <s> --boot-timeout <s> --set VICTORY_...=... (one per switch)
+# so the start is the launcher's own (its saved settings: console, DLSS, mip drop, the switches it
+# always passes), the run lands in its history, and the session report reaches the project's server
+# tagged with the configuration's name (the admin's "Experimentos A/B" page; tagged sessions stay out
+# of the community numbers). --report is the consent for these runs' reports even when session
+# reports are off in the launcher; -NoReport sends none (--no-report). The bench's own switches
+# below go with --set (this run only, never saved in the launcher); those whose value is a path
+# (capture folder, press file, data and cache folders) are used here but never leave the PC.
+#
 # Needs a diagnostics build of THIS branch (VICTORY_LEAVE_OUT_NAMES, VICTORY_LEAVE_OUT_AB and the
 # bench switches VICTORY_FAST_BOOT, VICTORY_CAPTURE_LOG, VICTORY_CAPTURE_WORLD, VICTORY_PRESS_FILE,
-# VICTORY_SAVE_SLOT):
+# VICTORY_SAVE_SLOT) and the launcher:
 #   cargo build --profile diag -p victory --features diagnostics --locked
+#   cd launcher; cargo build --release
 #
 # Usage (the PC otherwise idle: no cargo, no agents, no other game; docs/effects-candidates.md):
 #   .\scripts\effects-ab.ps1 -List
-#   .\scripts\effects-ab.ps1 -Title <folder of game_scarlett_master.exe> -Only fx-base,fx-bloom-off -Repeats 3
-#   .\scripts\effects-ab.ps1 -Title <folder> -Live -Only fx-sunshadow-off     # one run, the effect on and off by turns
+#   .\scripts\effects-ab.ps1 -DryRun -Only fx-base,fx-bloom-off      # the launcher command lines only
+#   .\scripts\effects-ab.ps1 -Only fx-base,fx-bloom-off -Repeats 3
+#   .\scripts\effects-ab.ps1 -Live -Only fx-sunshadow-off              # one run, the effect on and off by turns
+#   .\scripts\effects-ab.ps1 -NoReport ...                             # no session reports
 #
-# -Live: one run per configuration; the configuration's shaders go to VICTORY_LEAVE_OUT_AB and
-# VICTORY_AB=<-PhaseSeconds>,VICTORY_LEAVE_OUT_AB_ON turns them off and on again every so many seconds
-# in the same scene. The log's "A/B phase" lines give each phase's frame times; the summary compares
-# the phases with the effect left out (bits 1) with those with it drawn (bits 0).
+# -Title: the game folder for these runs (default: the launcher's). -Live: one run per configuration;
+# the configuration's shaders go to VICTORY_LEAVE_OUT_AB and VICTORY_AB=<-PhaseSeconds>,
+# VICTORY_LEAVE_OUT_AB_ON turns them off and on again every so many seconds in the same scene. The
+# log's "A/B phase" lines give each phase's frame times; the summary compares the phases with the
+# effect left out (bits 1) with those with it drawn (bits 0). Live runs are tagged <config>.live
+# (their fps mixes both states, so they never count with the separate runs).
 param(
     [string]$Title = $env:VICTORY_GAME_DIR,
     [string]$Exe = (Join-Path $PSScriptRoot '..\target\diag\victory.exe'),
+    [string]$Launcher = (Join-Path $PSScriptRoot '..\launcher\target\release\ProjectAlpha.exe'),
     [string]$Cache = (Join-Path $env:LOCALAPPDATA 'VILauncher\cache\trustno1-coder_VIctory-NVIDIA'),
     # A data folder of the bench's own: the player's saves are never read or written.
     [string]$Data = (Join-Path $env:LOCALAPPDATA 'VILauncher\data\vn-bench'),
@@ -36,70 +53,31 @@ param(
     # A picture every so many frames in the world (VICTORY_CAPTURE_WORLD_EVERY).
     [int]$ShotEvery = 150,
     [int]$BootTimeoutS = 900,
-    [ValidateSet('series-s', 'series-x')] [string]$Console = 'series-s',
     [switch]$Live,
     [int]$PhaseSeconds = 20,
-    # More switches for every run: 'NAME=value' lines.
+    # More switches for every run: 'NAME=value' lines (each goes as --set).
     [string]$ExtraEnv = '',
+    # No session reports for these runs (the launcher's --no-report).
+    [switch]$NoReport,
+    # Print the launcher command line of every run, start nothing.
+    [Alias('WhatIf')] [switch]$DryRun,
     [switch]$List
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
-# ---- What every run gets: the launcher's switches (launcher/src/env.rs FALLBACK_SWITCHES) -----
+# ---- What every run gets on top of the launcher's own start ------------------------------------
+# The launcher passes its switches (VILauncher's settings.json, else launcher/src/env.rs
+# FALLBACK_SWITCHES) and its saved settings; its default leave-out list (heat haze, decal defrag;
+# launcher/src/graphics.rs LEAVE_OUT) is extended by the configurations' hashes.
 $defaultLeaveOut = '02384a60fda6f2d0,731a39171b568298'
-$switchesText = @"
-VICTORY_ALLOCATOR_TRIM=1
-VICTORY_AMBIENT=0.8
-VICTORY_AMBIENT_AIR=1.5
-VICTORY_AMBIENT_SPECULAR=1
-VICTORY_BUDGET_PACK=1
-VICTORY_CARD_AWAKE=1
-VICTORY_CARD_BUFFERS_MIN_KB=64
-VICTORY_CARD_REHASH_RUNS=1
-VICTORY_CARD_STEPS=2
-VICTORY_EARLY_DEPTH=1
-VICTORY_HEAP_SYNC_AT_SUBMIT=1
-VICTORY_HEAP_SYNC_FIRST=1
-VICTORY_INDIRECT_BATCH=2
-VICTORY_INDIRECT_WINDOW=1
-VICTORY_JOIN_COPIES=1
-VICTORY_JOIN_PARTS=8
-VICTORY_LEAVE_OUT=$defaultLeaveOut
-VICTORY_LEVELS_ON_DEMAND=0
-VICTORY_MAP_THREADS=1
-VICTORY_PIPELINE_BOOK=1
-VICTORY_POOL_SMALL=0
-VICTORY_PRELUDE_UPLOADS=1
-VICTORY_QUEUE_HOST_TEXTURES=0
-VICTORY_RELAY=2
-VICTORY_RELAY_COPY=1
-VICTORY_RIPE_BLOCKS=0
-VICTORY_SHOW_AFTER=1
-VICTORY_SHOW_NEW_LATER=1
-VICTORY_SLOT_EVICT=1
-VICTORY_SOFT_VIEWS=copies
-VICTORY_SPANS_QUICK=1
-VICTORY_SYNC_FINE=1
-VICTORY_SYNC_IN_PLACE=1
-VICTORY_TABLED_REREAD=1
-VICTORY_TEXTURE_CATCHUP=0
-VICTORY_TEXTURE_NO_WAIT=1
-VICTORY_TEXTURE_POOL=1
-VICTORY_TEXTURE_STAGE_MS=16
-VICTORY_THIN=1
-VICTORY_UPLOAD_AHEAD=1
-VICTORY_WC_NO_BACK=1
-VICTORY_WC_NO_BACK_MIN_KB=1024
-VICTORY_WIDE_BACK=1
-VICTORY_TEXTURE_MIP_DROP=1
-"@
 
 # ---- Configurations: what is left out, as shader hashes (16 hex digits) or parts of entry points --
 # The hashes and what they draw: docs/effects-candidates.md. Parts of names go to
 # VICTORY_LEAVE_OUT_NAMES (hashes to VICTORY_LEAVE_OUT, on top of the default); with -Live all go to
 # VICTORY_LEAVE_OUT_AB. 'Probe' marks a configuration expected to break the picture (it measures what
-# the pass costs and shows what a passthrough would have to stand in for).
+# the pass costs and shows what a passthrough would have to stand in for). The name is the session's
+# experiment tag on the server ([a-z0-9._-], up to 48); fx-base is the reference the others compare to.
 $configs = [ordered]@{
     'fx-base'             = @{ Set = @(); Note = 'the launcher default (decal defrag and indirect heat haze left out)' }
     'fx-none-left-out'    = @{ Set = @(); Env = @{ VICTORY_LEAVE_OUT = '' }; Note = 'nothing left out: what the default buys' }
@@ -139,7 +117,7 @@ function ConvertFrom-Switches([string]$text) {
 
 function Test-Hash([string]$s) { $s -match '^[0-9a-fA-F]{16}$' }
 
-# The environment of one configuration over the base.
+# The switches of one configuration.
 function Get-ConfigEnv([string]$name) {
     $c = $configs[$name]
     $e = [ordered]@{}
@@ -158,20 +136,24 @@ function Get-ConfigEnv([string]$name) {
     $e
 }
 
-$base = ConvertFrom-Switches $switchesText
-foreach ($kv in (ConvertFrom-Switches $ExtraEnv).GetEnumerator()) { $base[$kv.Key] = $kv.Value }
+# The session's experiment tag on the server.
+function Get-Tag([string]$name) { if ($Live) { "$name.live" } else { $name } }
+
+$Exe = [IO.Path]::GetFullPath($Exe)
+$Launcher = [IO.Path]::GetFullPath($Launcher)
+$extra = ConvertFrom-Switches $ExtraEnv
 $bench = [ordered]@{
     VICTORY_FAST_BOOT = '1'; VICTORY_SKIP_CUTSCENES = '1'; VICTORY_CAPTURE_LOG = '1'
     VICTORY_CAPTURE_WORLD = '1'; VICTORY_CAPTURE_WORLD_EVERY = "$ShotEvery"; VICTORY_FAST_BOOT_ESC = '0'
 }
 
 if ($List) {
-    "Base: $($base.Count) switches (launcher defaults), console $Console; bench: $(($bench.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
-    "Mode: $(if ($Live) { "live A/B, phases of $PhaseSeconds s" } else { "separate runs, $Repeats each, interleaved" })"
+    "Through the launcher ($Launcher): its saved settings and switches; bench: $(($bench.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
+    "Mode: $(if ($Live) { "live A/B, phases of $PhaseSeconds s" } else { "separate runs, $Repeats each, interleaved" }); session reports: $(if ($NoReport) { 'none (--no-report)' } else { 'sent (--report), tagged with the name' })"
     ''
     foreach ($k in $configs.Keys) {
         $env1 = Get-ConfigEnv $k
-        $text = if ($env1.Count) { ($env1.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ' } else { '(base only)' }
+        $text = if ($env1.Count) { ($env1.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ' } else { '(launcher default only)' }
         '{0,-20} {1}' -f $k, $configs[$k].Note
         '{0,-20} {1}' -f '', $text
     }
@@ -179,30 +161,28 @@ if ($List) {
 }
 
 # ---- Paths --------------------------------------------------------------------------------------
-if (-not $Title) { throw 'Give -Title <folder of game_scarlett_master.exe> (or set VICTORY_GAME_DIR).' }
-$titleExe = Join-Path $Title 'game_scarlett_master.exe'
-if (-not (Test-Path $titleExe)) { throw "No game_scarlett_master.exe in '$Title'." }
-$Exe = [IO.Path]::GetFullPath($Exe)
-if (-not (Test-Path $Exe)) { throw "No runtime at '$Exe': cargo build --profile diag -p victory --features diagnostics --locked" }
 $userData = Join-Path $env:LOCALAPPDATA 'VILauncher\data\trustno1-coder_VIctory-NVIDIA'
 if ([IO.Path]::GetFullPath($Data).TrimEnd('\') -ieq [IO.Path]::GetFullPath($userData).TrimEnd('\')) {
     throw "The bench data folder must not be the player's ($userData)."
 }
 $names = if ($Only.Count) { $Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ } } else { @($configs.Keys) }
-foreach ($n in $names) { if (-not $configs.Contains($n)) { throw "Unknown configuration '$n' (see -List)." } }
+foreach ($n in $names) {
+    if (-not $configs.Contains($n)) { throw "Unknown configuration '$n' (see -List)." }
+    if ((Get-Tag $n) -cnotmatch '^[a-z0-9._-]{1,48}$') { throw "Configuration name '$n' is not a valid experiment tag ([a-z0-9._-], up to 48)." }
+}
 if ($Live) { $Repeats = 1 }
-
-$touched = @($base.Keys) + @($bench.Keys) + @('VICTORY_LEAVE_OUT', 'VICTORY_LEAVE_OUT_NAMES', 'VICTORY_LEAVE_OUT_AB', 'VICTORY_AB',
-    'VICTORY_CAPTURE', 'VICTORY_SAVE_SLOT', 'VICTORY_PRESS_FILE', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR',
-    'VICTORY_MENU_CONSOLE', 'VICTORY_EFFECTS_MAP', 'VICTORY_EFFECTS_OFF') +
-    @($configs.Values | Where-Object { $_.Env } | ForEach-Object { $_.Env.Keys }) | Sort-Object -Unique
-$saved = @{}
-foreach ($k in $touched) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }
+if (-not $DryRun) {
+    if ($Title -and -not (Test-Path (Join-Path $Title 'game_scarlett_master.exe'))) { throw "No game_scarlett_master.exe in '$Title'." }
+    if (-not (Test-Path $Exe)) { throw "No runtime at '$Exe': cargo build --profile diag -p victory --features diagnostics --locked" }
+    if (-not (Test-Path $Launcher)) { throw "No launcher at '$Launcher': cd launcher; cargo build --release" }
+}
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $out = Join-Path $root "out\effects-ab-$stamp"
-New-Item -ItemType Directory -Force $out | Out-Null
-New-Item -ItemType Directory -Force $Data | Out-Null
+if (-not $DryRun) {
+    New-Item -ItemType Directory -Force $out | Out-Null
+    New-Item -ItemType Directory -Force $Data | Out-Null
+}
 
 # ---- Helpers ------------------------------------------------------------------------------------
 function Get-Quantile([double[]]$sorted, [double]$q) {
@@ -279,86 +259,135 @@ function Find-Slot([string]$slot) {
         ForEach-Object { Join-Path $_.FullName "slots\$slot" } | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
 
-function Set-RunEnv([string]$name, [string]$slot, [string]$dir) {
-    foreach ($k in $touched) { if ($k -notin @('VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR')) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } }
-    foreach ($k in $base.Keys) { Set-Item "env:$k" $base[$k] }
-    foreach ($k in $bench.Keys) { Set-Item "env:$k" $bench[$k] }
-    $cfg = Get-ConfigEnv $name
-    foreach ($k in $cfg.Keys) { Set-Item "env:$k" $cfg[$k] }
-    $env:VICTORY_MENU_CONSOLE = $Console
-    $env:VICTORY_SAVE_SLOT = $slot
-    $env:VICTORY_CAPTURE = $dir
-    $env:VICTORY_PRESS_FILE = Join-Path $dir 'press.txt'
-    Set-Content -Path $env:VICTORY_PRESS_FILE -Value '' -NoNewline
-    Get-ChildItem env: | Where-Object { $_.Name -like 'VICTORY_*' } | Sort-Object Name |
-        ForEach-Object { "$($_.Name)=$($_.Value)" } | Set-Content -Path (Join-Path $dir 'switches.txt')
+# One argument as the Windows command line rules want it (quotes and the backslashes before them).
+function Format-Arg([string]$a) {
+    if ($a -eq '') { return '""' }
+    if ($a -notmatch '[\s"]') { return $a }
+    '"' + (($a -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 }
 
-function Start-Boot([string]$dir, [int]$stayS) {
-    $log = Join-Path $dir 'victory.log'; $err = Join-Path $dir 'victory.err.log'
-    $p = Start-Process -FilePath $Exe -ArgumentList @('run', "`"$titleExe`"", '--execute', '--console', $Console) `
-        -WorkingDirectory (Split-Path $Exe) -RedirectStandardOutput $log -RedirectStandardError $err -PassThru -WindowStyle Normal
-    $t0 = Get-Date; $worldAt = $null; $status = 'ok'
-    while ($true) {
-        Start-Sleep -Seconds 2
-        if ($p.HasExited) { $status = "exited $($p.ExitCode)"; break }
-        if (-not $worldAt) {
-            $hit = Select-String -Path $log, $err -Pattern 'fast boot: in world after .*\((render targets|frame limit|time limit)\)' -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($hit) {
-                if ($hit.Matches[0].Groups[1].Value -ne 'render targets') { $status = 'no world'; break }
-                $worldAt = Get-Date
-            } elseif (((Get-Date) - $t0).TotalSeconds -gt $BootTimeoutS) { $status = 'boot timeout'; break }
-        } elseif (((Get-Date) - $worldAt).TotalSeconds -ge $stayS) { break }
+# The launcher's arguments for one run.
+function Get-LauncherArgs([string]$name, [string]$slot, [string]$dir, [int]$stayS) {
+    $sets = [ordered]@{}
+    foreach ($k in $extra.Keys) { $sets[$k] = $extra[$k] }
+    foreach ($k in $bench.Keys) { $sets[$k] = $bench[$k] }
+    $cfg = Get-ConfigEnv $name
+    foreach ($k in $cfg.Keys) { $sets[$k] = $cfg[$k] }
+    $sets['VICTORY_CACHE_DIR'] = $Cache
+    $sets['VICTORY_DATA_DIR'] = $Data
+    $sets['VICTORY_SAVE_SLOT'] = $slot
+    $sets['VICTORY_CAPTURE'] = $dir
+    $sets['VICTORY_PRESS_FILE'] = Join-Path $dir 'press.txt'
+    $a = @('--play', '--wait', $(if ($NoReport) { '--no-report' } else { '--report' }), '--experiment', (Get-Tag $name), '--exe', $Exe,
+        '--stay-in-world', "$stayS", '--boot-timeout', "$BootTimeoutS")
+    if ($Title) { $a += @('--game', $Title) }
+    foreach ($k in $sets.Keys) { $a += @('--set', "$k=$($sets[$k])") }
+    $a
+}
+
+# Runs the launcher and waits for it; its JSON lines (started, finished) and stderr are kept in $dir.
+function Invoke-Launcher([string[]]$launcherArgs, [string]$dir) {
+    $outFile = Join-Path $dir 'launcher.jsonl'; $errFile = Join-Path $dir 'launcher.err.txt'
+    $line = ($launcherArgs | ForEach-Object { Format-Arg $_ }) -join ' '
+    Set-Content -Path (Join-Path $dir 'launcher-command.txt') -Value "$(Format-Arg $Launcher) $line"
+    $p = Start-Process -FilePath $Launcher -ArgumentList $line -WorkingDirectory (Split-Path $Launcher) `
+        -RedirectStandardOutput $outFile -RedirectStandardError $errFile -PassThru -NoNewWindow
+    $null = $p.Handle  # keeps the exit code readable after the end
+    $p.WaitForExit()
+    $events = @(Get-Content $outFile -ErrorAction SilentlyContinue | Where-Object { $_.TrimStart().StartsWith('{') } | ForEach-Object {
+        try { $_ | ConvertFrom-Json } catch { $null }
+    } | Where-Object { $_ })
+    [pscustomobject]@{
+        code = $p.ExitCode
+        started = $events | Where-Object { $_.event -eq 'started' } | Select-Object -Last 1
+        finished = $events | Where-Object { $_.event -eq 'finished' } | Select-Object -Last 1
+        error = ($events | Where-Object { $_.event -eq 'error' } | Select-Object -Last 1).error
     }
-    if (-not $p.HasExited) { & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null; Start-Sleep -Seconds 3 }
-    @{ status = $status; world = [bool]$worldAt; boot_s = $(if ($worldAt) { [math]::Round(($worldAt - $t0).TotalSeconds) }) }
+}
+
+# The bench's status of a run from the launcher's summary.
+function Get-RunStatus($f, $launch) {
+    if (-not $f) { return "launcher failed (exit $($launch.code)$(if ($launch.error) { ": $($launch.error)" }))" }
+    switch ($f.stopped_by) {
+        'stay' { 'ok' }
+        'boot_timeout' { 'boot timeout' }
+        'no_world' { 'no world' }
+        default { "exited $($f.exit_code) ($($f.exit_reason))" }
+    }
+}
+
+# ---- Dry run: the command lines only ------------------------------------------------------------
+$stay = if ($Live) { [math]::Max($WorldSeconds, 8 * $PhaseSeconds) } else { $WorldSeconds }
+if ($DryRun) {
+    "# Effects A/B dry run: $($names.Count) configuration(s) x $Repeats; nothing is started."
+    "# Outputs would go to $out\<config>-<repeat>; runtime $Exe$(if (-not (Test-Path $Exe)) { ' (NOT BUILT)' }); launcher $Launcher$(if (-not (Test-Path $Launcher)) { ' (NOT BUILT)' })"
+    foreach ($rep in 1..$Repeats) {
+        foreach ($name in $names) {
+            $tag = "$name-$rep"
+            $a = Get-LauncherArgs $name "fx-$stamp-$tag" (Join-Path $out $tag) $stay
+            ''
+            "# $tag : $($configs[$name].Note)"
+            "$(Format-Arg $Launcher) $(($a | ForEach-Object { Format-Arg $_ }) -join ' ')"
+        }
+    }
+    exit 0
 }
 
 # ---- Runs ---------------------------------------------------------------------------------------
 $results = New-Object System.Collections.Generic.List[object]
-try {
-    $env:VICTORY_GAME_DIR = $Title; $env:VICTORY_CACHE_DIR = $Cache; $env:VICTORY_DATA_DIR = $Data
-    $basePath = Find-Slot $BaseSlot
-    if (-not $basePath) { throw "No save slot '$BaseSlot' under ${Data}: make it once with bench-vn.ps1 (it makes 'bench-base')." }
-    foreach ($rep in 1..$Repeats) {
-        foreach ($name in $names) {
-            $tag = "$name-$rep"; $dir = Join-Path $out $tag
-            New-Item -ItemType Directory -Force $dir | Out-Null
-            $slot = "fx-$stamp-$tag"
-            Set-RunEnv $name $slot $dir
-            Copy-Item $basePath (Join-Path (Split-Path $basePath) $slot) -Recurse -Force
-            Write-Host ("==> [{0}] {1}: {2}" -f (Get-Date -Format 'HH:mm:ss'), $tag, $configs[$name].Note) -ForegroundColor Cyan
-            $stay = if ($Live) { [math]::Max($WorldSeconds, 8 * $PhaseSeconds) } else { $WorldSeconds }
-            $b = Start-Boot $dir $stay
-            $logs = @((Join-Path $dir 'victory.log'), (Join-Path $dir 'victory.err.log'))
-            $m = if ($b.world) { Measure-Frames (Join-Path $dir 'frames.csv') } else { $null }
-            $g = Measure-Log $logs
-            $ph = if ($Live) { Measure-Phases $logs } else { $null }
-            if ($m) { Copy-Shots $dir $m.anchor }
-            $status = $b.status
-            if ($m -and $m.draws -eq -1) { $status = 'window not reached' } elseif ($m -and $m.draws -lt 500) { $status = "not gameplay ($($m.draws) draws)" }
-            $row = [ordered]@{
-                config = $name; repeat = $rep; status = $status; boot_s = $b.boot_s; draws = $m.draws; fps = $m.fps
-                median_ms = $m.median_ms; p95_ms = $m.p95_ms; p99_ms = $m.p99_ms
-                vram_max_mb = $g.vram_max_mb; vram_state = $g.vram_last_state; left_out_per_frame = $g.left_out_per_frame
-                live_drawn_ms = $ph.median_drawn_ms; live_left_out_ms = $ph.median_left_out_ms; live_phases = if ($ph) { "$($ph.phases_drawn)/$($ph.phases_left_out)" }
-            }
-            $results.Add([pscustomobject]$row)
-            Write-Host ("    {0} fps, median {1} ms, p95 {2} ms; VRAM max {3} MB ({4}); left out/frame {5}{6}" -f $m.fps, $m.median_ms, $m.p95_ms,
-                $g.vram_max_mb, $g.vram_last_state, $g.left_out_per_frame, $(if ($ph) { "; live: drawn $($ph.median_drawn_ms) ms vs left out $($ph.median_left_out_ms) ms" })) -ForegroundColor Green
-            $s = Find-Slot $slot
-            if ($s) { Remove-Item $s -Recurse -Force -ErrorAction SilentlyContinue }
-            $results | Export-Csv (Join-Path $out 'summary.csv') -NoTypeInformation
+$basePath = Find-Slot $BaseSlot
+if (-not $basePath) { throw "No save slot '$BaseSlot' under ${Data}: make it once with bench-vn.ps1 (it makes 'bench-base')." }
+foreach ($rep in 1..$Repeats) {
+    foreach ($name in $names) {
+        $tag = "$name-$rep"; $dir = Join-Path $out $tag
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $slot = "fx-$stamp-$tag"
+        Copy-Item $basePath (Join-Path (Split-Path $basePath) $slot) -Recurse -Force
+        Set-Content -Path (Join-Path $dir 'press.txt') -Value '' -NoNewline
+        $a = Get-LauncherArgs $name $slot $dir $stay
+        Write-Host ("==> [{0}] {1}: {2}" -f (Get-Date -Format 'HH:mm:ss'), $tag, $configs[$name].Note) -ForegroundColor Cyan
+        $launch = Invoke-Launcher $a $dir
+        $f = $launch.finished
+        # the run's logs beside its pictures (the launcher keeps them in %LOCALAPPDATA%\victory\logs)
+        $logs = @((Join-Path $dir 'victory.log'), (Join-Path $dir 'victory.err.log'))
+        if ($f) {
+            if ($f.log -and (Test-Path $f.log)) { Copy-Item $f.log $logs[0] -Force }
+            if ($f.err_log -and (Test-Path $f.err_log)) { Copy-Item $f.err_log $logs[1] -Force }
+            if ($f.switches -and (Test-Path $f.switches)) { Copy-Item $f.switches (Join-Path $dir 'switches.txt') -Force }
         }
+        $m = if ($f -and $f.world) { Measure-Frames (Join-Path $dir 'frames.csv') } else { $null }
+        $g = Measure-Log $logs
+        $ph = if ($Live) { Measure-Phases $logs } else { $null }
+        if ($m) { Copy-Shots $dir $m.anchor }
+        $status = Get-RunStatus $f $launch
+        if ($m -and $m.draws -eq -1) { $status = 'window not reached' } elseif ($m -and $m.draws -lt 500) { $status = "not gameplay ($($m.draws) draws)" }
+        $rp = if ($f) { $f.report } else { $null }
+        $row = [ordered]@{
+            config = $name; repeat = $rep; status = $status; boot_s = $(if ($f) { $f.boot_s }); draws = $m.draws; fps = $m.fps
+            median_ms = $m.median_ms; p95_ms = $m.p95_ms; p99_ms = $m.p99_ms
+            vram_max_mb = $g.vram_max_mb; vram_state = $g.vram_last_state; left_out_per_frame = $g.left_out_per_frame
+            live_drawn_ms = $ph.median_drawn_ms; live_left_out_ms = $ph.median_left_out_ms; live_phases = $(if ($ph) { "$($ph.phases_drawn)/$($ph.phases_left_out)" })
+            exit_reason = $(if ($f) { $f.exit_reason }); session_fps = $(if ($f) { $f.fps.avg }); report = $(if ($rp) { $rp.status }); session_id = $(if ($rp) { $rp.id })
+            experiment = (Get-Tag $name); setup = $(if ($f) { $f.setup }); runtime = $(if ($f) { $f.runtime_commit })
+        }
+        $results.Add([pscustomobject]$row)
+        Write-Host ("    {0} fps, median {1} ms, p95 {2} ms; VRAM max {3} MB ({4}); left out/frame {5}{6}; {7}; report {8} {9}" -f $m.fps, $m.median_ms, $m.p95_ms,
+            $g.vram_max_mb, $g.vram_last_state, $g.left_out_per_frame, $(if ($ph) { "; live: drawn $($ph.median_drawn_ms) ms vs left out $($ph.median_left_out_ms) ms" }),
+            $status, $row.report, $row.session_id) -ForegroundColor Green
+        $s = Find-Slot $slot
+        if ($s) { Remove-Item $s -Recurse -Force -ErrorAction SilentlyContinue }
+        $results | Export-Csv (Join-Path $out 'summary.csv') -NoTypeInformation
     }
-} finally {
-    foreach ($k in $touched) { if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } else { Set-Item "env:$k" $saved[$k] } }
 }
 
 # ---- Summary: mean of the repeats per configuration, against fx-base -----------------------------
 $ok = $results | Where-Object { $_.status -eq 'ok' -and $_.fps }
 $ref = ($ok | Where-Object { $_.config -eq 'fx-base' } | Measure-Object -Property fps -Average).Average
-$md = @("# Effects A/B $stamp", '', "Runtime: $Exe ($((Get-Item $Exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm')))",
+$first = $results | Where-Object { $_.setup } | Select-Object -First 1
+$sent = @($results | Where-Object { $_.report -eq 'sent' }).Count
+$md = @("# Effects A/B $stamp", '', "Runtime: $Exe ($((Get-Item $Exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))$(if ($first) { ", $($first.runtime)" }))",
+    "Started by: $Launcher$(if ($first) { " ($($first.setup))" })",
+    "Session reports: $(if ($NoReport) { 'none (-NoReport)' } else { "$sent of $($results.Count) sent, tagged with the configuration (admin: Experimentos A/B)" })",
     "Window: frames $FrameFrom to $FrameTo after the first 1,000-draw frame; pictures every $ShotEvery frames in each run's shots\",
     '', '| config | runs ok | fps (mean) | vs fx-base | median ms | p95 ms | VRAM max MB | left out/frame | live drawn ms | live left out ms | note |',
     '|---|---|---|---|---|---|---|---|---|---|---|')
