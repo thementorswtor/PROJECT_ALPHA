@@ -41,6 +41,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("launcher/assets/resource_480.png", "the Project Alpha launcher art (owner's decision, 2026-11-28): window icon, header and splash"),
     ("launcher/assets/resource_splash.png", "the Project Alpha launcher art (owner's decision, 2026-11-28): window icon, header and splash"),
     ("launcher/assets/resource_store.png", "the Project Alpha launcher art (owner's decision, 2026-11-28): window icon, header and splash"),
+    (
+        ".signpath/artifact-configuration.xml",
+        "SignPath's artifact configuration for the release workflow: a small XML file we wrote, in the format SignPath requires",
+    ),
 ];
 
 /// Signatures of formats that must never be committed.
