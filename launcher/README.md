@@ -40,7 +40,23 @@ machine-learning model (`Trojan:Win32/Wacatac.C!ml`) and SmartScreen; a signatur
 publisher's reputation from one release to the next. SignPath (free for open source, signpath.org)
 is turned on with the secret `SIGNPATH_API_TOKEN` and the variables `SIGNPATH_ORGANIZATION_ID`,
 `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` (and optionally
-`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`, for `.signpath/artifact-configuration.xml`).
+`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`). The workflow uploads a GitHub artifact holding only the
+two programs at its root (a zip); paste this artifact configuration into the SignPath project
+(it lives here, not as an .xml file, because the asset policy allows no .xml in the repository):
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="ProjectAlpha.exe">
+      <authenticode-sign description="Project Alpha Launcher" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+    <pe-file path="victory.exe">
+      <authenticode-sign description="Project Alpha runtime (victory.exe)" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
+```
 
 A standalone crate (its own `[workspace]` and `Cargo.lock`), not a member of the repository's
 workspace. It finds the repository from its own place (it is built in `<repo>\launcher\target\release`),
