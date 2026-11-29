@@ -242,6 +242,12 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
         set.set("VICTORY_VSYNC", "1");
     }
     set.set("VICTORY_LEAVE_OUT", if c.heat_decals { "" } else { crate::graphics::LEAVE_OUT });
+    // Gráficos: the optional effects left out, by their shaders (apart from VICTORY_LEAVE_OUT,
+    // which the F1 menu's HEAT HAZE AND DECAL DEFRAG writes)
+    let names = crate::graphics::leave_out_names(&c.effects_off);
+    if !names.is_empty() {
+        set.set("VICTORY_LEAVE_OUT_NAMES", names);
+    }
     set.set("VICTORY_MENU_FPS", menu_fps(&c.fps_limit));
     set.set("VICTORY_MENU_CONSOLE", c.console.clone());
     set.set("VICTORY_MENU_DLSS", dlss);
@@ -280,6 +286,7 @@ mod tests {
             fps_limit: String::new(),
             vsync: false,
             heat_decals: false,
+            effects_off: Vec::new(),
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,

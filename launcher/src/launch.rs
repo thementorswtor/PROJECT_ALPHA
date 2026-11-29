@@ -221,6 +221,9 @@ pub fn describe(c: &Choices, framegen: &str) -> String {
     if c.heat_decals {
         s += t!(", calor e decalques", ", heat haze and decals");
     }
+    if !c.effects_off.is_empty() {
+        s += &tf!(", efeitos desligados: {}", ", effects off: {}", c.effects_off.join(" "));
+    }
     if c.mnk {
         s += t!(", teclado e mouse", ", keyboard and mouse");
     }
@@ -271,6 +274,7 @@ mod tests {
             fps_limit: String::new(),
             vsync: false,
             heat_decals: false,
+            effects_off: Vec::new(),
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,

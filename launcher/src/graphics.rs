@@ -16,6 +16,65 @@ use crate::rules::Recommendation;
 /// also the built-in switches' (env::FALLBACK_SWITCHES).
 pub const LEAVE_OUT: &str = "02384a60fda6f2d0,731a39171b568298";
 
+/// An optional effect the page can leave out: its shaders go to VICTORY_LEAVE_OUT_NAMES (hashes
+/// of 16 hex digits; the runtime drops their draws). Only effects whose absence left the picture
+/// intact in the overnight A/B of 2026-11-29 (48 runs, RTX 4060 8 GB; docs/effects-candidates.md)
+/// are offered; the ones that broke it (sun shadows, volumetric gathers, the bloom chain) are not.
+pub struct Effect {
+    pub key: &'static str,
+    pub shaders: &'static [&'static str],
+}
+
+impl Effect {
+    pub fn title(&self) -> &'static str {
+        match self.key {
+            "ao" => t!("Oclusão de ambiente", "Ambient occlusion"),
+            "volbeams" => t!("Feixes de luz", "Light beams"),
+            "glare" => t!("Brilho intenso", "Glare"),
+            "heathaze" => t!("Distorção de calor (direta)", "Heat haze (direct)"),
+            "farshadow" => t!("Sombras distantes (ray tracing)", "Distant shadows (ray tracing)"),
+            "rtshadow" => t!("Sombras de luzes locais (ray tracing)", "Local light shadows (ray tracing)"),
+            _ => t!("Luz na água", "Light on water"),
+        }
+    }
+
+    pub fn text(&self) -> &'static str {
+        match self.key {
+            "ao" => t!("Sombra suave nos cantos e frestas iluminados pela luz indireta. Desligar ganhou 0,5 a 0,8 ms por quadro (cerca de 2%) numa RTX 4060, sem estragar a imagem.", "Soft shadow in corners and gaps lit by indirect light. Turning it off saved 0.5 to 0.8 ms a frame (about 2%) on an RTX 4060, with the picture intact."),
+            "volbeams" => t!("Os feixes visíveis do sol e das lanternas no ar. Desligar não mudou o fps numa RTX 4060 (dentro do ruído); pode ajudar em placas mais fracas.", "The visible beams of the sun and of lamps in the air. Turning it off did not change the fps on an RTX 4060 (within noise); it may help on weaker cards."),
+            "glare" => t!("O borrão de brilho em volta de luzes fortes. Desligar não mudou o fps numa RTX 4060 (dentro do ruído).", "The glow blur around bright lights. Turning it off did not change the fps on an RTX 4060 (within noise)."),
+            "heathaze" => t!("A parte da distorção de calor que o item \"Calor/distorção e decalques\" não cobre. Desligar não mudou o fps numa RTX 4060 (dentro do ruído).", "The part of the heat haze the \"Heat haze and decals\" item does not cover. Turning it off did not change the fps on an RTX 4060 (within noise)."),
+            "farshadow" => t!("Sombras do sol ao longe por ray tracing. Com o ray tracing desligado os raios não acertam nada, então desligar só tira trabalho; com ele ligado, some a sombra ao longe.", "Distant sun shadows by ray tracing. With ray tracing off its rays hit nothing, so turning it off only removes work; with it on, the far shadow goes."),
+            "rtshadow" => t!("Sombras por ray tracing das luzes próximas. Com o ray tracing desligado os raios não acertam nada, então desligar só tira trabalho.", "Ray-traced shadows of nearby lights. With ray tracing off its rays hit nothing, so turning it off only removes work."),
+            _ => t!("A luz das lâmpadas refletida na água (o mesmo que VICTORY_WATER_LIGHT=0). Não aparece em todas as cenas; o ganho ainda não foi medido perto da água.", "Lamp light reflected on water (the same as VICTORY_WATER_LIGHT=0). It is not in every scene; the gain is not measured near water yet."),
+        }
+    }
+}
+
+pub const EFFECTS: [Effect; 7] = [
+    Effect { key: "ao", shaders: &["117143a278e9a631", "3811b0734e389cd6"] },
+    Effect { key: "volbeams", shaders: &["15c34c906ac8b908", "5034b73086ccafec", "758649b5598455c8"] },
+    Effect { key: "glare", shaders: &["d141233c6ef29641"] },
+    Effect { key: "heathaze", shaders: &["2c2075d881142585", "0ae87df57872cddb", "a9f81cb27f8acf70"] },
+    Effect { key: "farshadow", shaders: &["a1b20bc47e3c9597", "e8c962358d862e3f", "17829ac71aab4e8d", "afeea48bbb9913ad"] },
+    Effect { key: "rtshadow", shaders: &["0873f80dd84a3c5c", "559d9f0184e15fe3"] },
+    Effect { key: "waterlight", shaders: &["5dc3b25986622949", "6f225b641c5b0708"] },
+];
+
+/// The effects Low leaves out: the measured gain (ambient occlusion), the beams, and the ray
+/// traced shadows, which do nothing without ray tracing (Low has it off).
+const LOW_OFF: [&str; 4] = ["ao", "farshadow", "rtshadow", "volbeams"];
+
+/// The keys in table order, unknown ones dropped (a saved list compares equal however it was made).
+pub fn tidy(keys: &[String]) -> Vec<String> {
+    EFFECTS.iter().filter(|e| keys.iter().any(|k| k == e.key)).map(|e| e.key.to_string()).collect()
+}
+
+/// VICTORY_LEAVE_OUT_NAMES for the effects left out ("" for none).
+pub fn leave_out_names(keys: &[String]) -> String {
+    EFFECTS.iter().filter(|e| keys.iter().any(|k| k == e.key)).flat_map(|e| e.shaders.iter().copied()).collect::<Vec<_>>().join(",")
+}
+
 /// The choices of the page (a part of the saved configuration).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gfx {
@@ -31,6 +90,8 @@ pub struct Gfx {
     pub vsync: bool,
     /// Heat haze and decal defrag run (false: left out, as the F1 menu's default).
     pub heat_decals: bool,
+    /// The optional effects left out ([`EFFECTS`] keys, in table order).
+    pub effects_off: Vec<String>,
 }
 
 impl Gfx {
@@ -45,6 +106,7 @@ impl Gfx {
             fps_limit: c.fps_limit.clone(),
             vsync: c.vsync,
             heat_decals: c.heat_decals,
+            effects_off: tidy(&c.effects_off),
         }
     }
 
@@ -58,6 +120,7 @@ impl Gfx {
         c.fps_limit = self.fps_limit.clone();
         c.vsync = self.vsync;
         c.heat_decals = self.heat_decals;
+        c.effects_off = tidy(&self.effects_off);
     }
 }
 
@@ -141,10 +204,19 @@ pub fn preset(p: Preset, hw: &Hardware, rec: &Recommendation) -> Gfx {
         fps_limit: String::new(),
         vsync: false,
         heat_decals: false,
+        effects_off: Vec::new(),
     };
     match p {
         Preset::Balanced => base,
-        Preset::Low => Gfx { console: "series-s".into(), mip_drop: "3".into(), dlss: if c.dlss { "performance".into() } else { "off".into() }, framegen: "0".into(), ray_tracing: false, ..base },
+        Preset::Low => Gfx {
+            console: "series-s".into(),
+            mip_drop: "3".into(),
+            dlss: if c.dlss { "performance".into() } else { "off".into() },
+            framegen: "0".into(),
+            ray_tracing: false,
+            effects_off: tidy(&LOW_OFF.map(String::from)),
+            ..base
+        },
         Preset::High => Gfx {
             mip_drop: (if v <= 6 { "2" } else if v <= 8 { "1" } else { "0" }).into(),
             dlss: sharper(&s.dlss).into(),
@@ -459,7 +531,7 @@ mod tests {
 
     #[test]
     fn auto_textures_take_the_level_that_fits() {
-        let g = Gfx { console: "series-s".into(), mip_drop: "auto".into(), dlss: "performance".into(), framegen: "0".into(), ray_tracing: false, anisotropy: String::new(), fps_limit: String::new(), vsync: false, heat_decals: false };
+        let g = Gfx { console: "series-s".into(), mip_drop: "auto".into(), dlss: "performance".into(), framegen: "0".into(), ray_tracing: false, anisotropy: String::new(), fps_limit: String::new(), vsync: false, heat_decals: false, effects_off: Vec::new() };
         assert_eq!(estimate(&g, budget_gb(16.0)).auto_mip, Some(0));
         assert_eq!(estimate(&g, budget_gb(8.0)).auto_mip, Some(1));
         assert_eq!(estimate(&g, budget_gb(6.0)).auto_mip, Some(2));
@@ -534,6 +606,32 @@ mod tests {
         assert_eq!(read_cache(&p, "u", 100 + CACHE_SECS), Some(("{}".into(), false)), "stale: shown, asked again");
         assert_eq!(read_cache(&p, "other", 100), None, "another class");
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn effects_left_out() {
+        let keys = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(leave_out_names(&[]), "");
+        assert_eq!(leave_out_names(&keys(&["glare"])), "d141233c6ef29641");
+        assert_eq!(leave_out_names(&keys(&["glare", "ao"])), "117143a278e9a631,3811b0734e389cd6,d141233c6ef29641", "in table order");
+        assert_eq!(tidy(&keys(&["waterlight", "nope", "ao"])), keys(&["ao", "waterlight"]), "unknown keys dropped, table order");
+        for e in &EFFECTS {
+            assert!(e.shaders.iter().all(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit())), "{}", e.key);
+        }
+        // Low leaves out its effects; the other presets keep them all
+        let hw = pc(8, 16, 40);
+        let rec = recommend(&hw);
+        assert_eq!(preset(Preset::Low, &hw, &rec).effects_off, keys(&["ao", "volbeams", "farshadow", "rtshadow"]));
+        assert!([Preset::Balanced, Preset::High, Preset::Ultra].iter().all(|p| preset(*p, &hw, &rec).effects_off.is_empty()));
+        // an effect turned off makes the choices Custom, and the config keeps it
+        let g = Gfx { effects_off: keys(&["glare"]), ..preset(Preset::Balanced, &hw, &rec) };
+        assert_eq!(which(&g, &hw, &rec), None);
+        let mut c = Config::from_recommendation(&rec, &hw);
+        g.apply(&mut c);
+        assert_eq!(c.choices().effects_off, keys(&["glare"]));
+        assert!(!c.is_recommended(&rec));
+        c.apply_recommendation(&rec);
+        assert!(c.effects_off.is_empty() && c.is_recommended(&rec));
     }
 
     #[test]
