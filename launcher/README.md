@@ -14,17 +14,19 @@ cargo build --release          # -> launcher\target\release\ProjectAlpha.exe
 cargo test
 ```
 
-**Portable mode (the release zip).** Without a repository, the launcher uses its own folder:
+**Portable mode (the release zip).** The zip holds `ProjectAlpha.exe`, `victory.exe` and the
+players' guide in `release/`: `LEIA-ME.txt` (Portuguese) and `README.txt` (English), kept in step
+with each other. Without a repository, the launcher uses its own folder:
 `victory.exe` beside `ProjectAlpha.exe` (or in `bin\`), the F1 menu's `victory-settings.txt` beside
 them (in `%LOCALAPPDATA%\victory\` when the folder cannot be written, e.g. under Program Files). A
 repository, when found, takes precedence. Nothing is built there and no Rust is needed: the
 "victory.exe" card says "Incluído na versão" with `victory.exe --version`; missing pieces are fetched
 by victory.exe itself, on an explicit click with the size and source shown first (`get-dlss`: NVIDIA's
 GitHub, ~70 MB, to `%LOCALAPPDATA%\victory\nvidia-sdk`; `get-d3d12`: nuget.org, ~22 MB, to `D3D12\`
-beside victory.exe, or a message to move the folder when it cannot be written). New versions: GitHub
-Releases of thementorswtor/PROJECT_ALPHA, at most once a day (User-Agent `ProjectAlpha-Launcher`,
-nothing about the PC), shown as a notice that opens the release page; nothing is downloaded or
-replaced. Session reports name the runtime by `victory.exe --version` when its log has no commit.
+beside victory.exe, or a message to move the folder when it cannot be written). New versions: the launcher
+releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once a day (User-Agent
+`ProjectAlpha-Launcher`, nothing about the PC), shown at the top as "Atualizar launcher"; nothing
+is downloaded or replaced. Session reports name the runtime by `victory.exe --version` when its log has no commit.
 
 A standalone crate (its own `[workspace]` and `Cargo.lock`), not a member of the repository's
 workspace. It finds the repository from its own place (it is built in `<repo>\launcher\target\release`),
@@ -41,7 +43,14 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lan
 ```
 
 `--play` is what the F1 menu's SAVE AND RESTART runs (`VICTORY_MENU_PLAY` = this program,
-`VICTORY_MENU_ARGS` = `--play`; with PRELOAD SHADERS it passes `VICTORY_PRELOAD=1` on).
+`VICTORY_MENU_ARGS` = `--play`). With PRELOAD SHADERS the menu sets `VICTORY_PRELOAD=1`; `victory
+run` does not read it (only `victory play` does), so `--play` runs `victory.exe preload <game>`
+itself first, with the start's environment, in a console window of its own (closing it stops it;
+the next preload goes on from there), and starts the game when it ends.
+
+The first-run wizard has a Shaders step (after Verificação): "Preparar agora" runs `preload`
+(on a fresh install that is `shaders`, since no session has noted pipelines yet), recommended and
+skippable.
 
 ## What it does
 
@@ -110,11 +119,14 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lan
   the runtime's format; that pad's earlier line replaced). A start sets `VICTORY_PAD_MAPPINGS` to
   it when it exists, `VICTORY_PAD_GENERIC=0` when "Controles genéricos" is off, `VICTORY_DINPUT_PAD`
   for "Estilo Xbox" and `VICTORY_PAD_DEADZONE` when the slider is off the default 0.04.
-- **Configurar com IA** (`src/ai.rs`): a recommendation from Claude, applied only item by item
-  after the player ticks it. By default through the project's server (`server/` in the
+- **Configurar com IA** (`src/ai.rs`): a recommendation from Claude. On the page it is applied
+  only item by item after the player ticks it; in the wizard's Seu PC step ("Configurar com IA")
+  the items within this PC's rules (settings and `VICTORY_*` switches) are applied as the answer
+  arrives, risky and experimental ones are listed but not applied, and "Desfazer" puts the old
+  values back. By default through the project's server (`server/` in the
   repository; `POST <server>/v1/recommend` with `X-Project-Alpha: <version>`; the API key lives
-  there; the address is set on the page, default the project's deployment, or
-  `PROJECT_ALPHA_SERVER`). As an advanced option, the player's own Anthropic key (raw HTTP to the
+  there; the address is never shown: the project's deployment, or `server_url` in
+  project-alpha.json, or `PROJECT_ALPHA_SERVER`). As an advanced option, the player's own Anthropic key (raw HTTP to the
   Messages API, `anthropic-version: 2026-10-21`, Opus 5.5 by default or Sonnet 5.5 / Haiku 5.5,
   structured JSON output, the instructions and the switch catalog in a cached system block,
   server-side refusal fallbacks unless turned off); the key is stored encrypted for the Windows user
@@ -172,9 +184,16 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lan
 - **Saves** (`src/saves.rs`): zips of each title's `saves` and `storage` in the data folder
   (`%LOCALAPPDATA%\victory\save-backups`); a restore backs up what is there first and writes only
   those folders.
-- **Updates** (`src/update.rs`): the newest release and the commits on GitHub
-  (github.com/thementorswtor/PROJECT_ALPHA) that the local repository lacks; only a notice and
-  "Abrir página", nothing is downloaded. Can be turned off.
+- **Updates** (`src/update.rs`), on github.com/thementorswtor/PROJECT_ALPHA, shown as a chip at the
+  top and a row on the home page; nothing is downloaded by itself. Can be turned off.
+  - From source (a repository): the commits of its branch (else the default branch) it lacks:
+    "Atualizar código · N commit(s)", which opens Instalação ("Atualizar código-fonte": git pull
+    --ff-only and build). Asked at start and every hour while open.
+  - The release zip: the newest launcher release newer than this version: "Atualizar launcher ·
+    vX", which opens the release page. A launcher release is one whose assets hold
+    `ProjectAlpha-<version>.zip` and whose tag is the launcher's version (`v0.2.0`); releases of
+    victory.exe alone (date tags) are skipped. Asked at most once a day; the release found is kept
+    in project-alpha.json (`update_release`) so the notice stays until then.
 - **Exportar logs** (`src/report.rs`): a zip of the last run's logs and switches, the hardware,
   the recommendation, the settings and the history, with the folders and the user name replaced.
 

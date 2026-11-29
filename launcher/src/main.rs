@@ -111,14 +111,18 @@ fn play() -> i32 {
         cfg.game_dir = game;
         cfg.saved_at = None;
     }
-    match launch::start(&cfg, &install, preload) {
+    // F1's PRELOAD SHADERS: `victory run` ignores VICTORY_PRELOAD, so the preload runs here first.
+    let prepared = preload.then(|| launch::preload(&cfg, &install));
+    match launch::start(&cfg, &install) {
         Ok(s) => {
             let mut line = format!("Jogo iniciado (pid {}): {}", s.pid, launch::describe(&s.choices, &s.framegen));
             if !s.from_menu.is_empty() {
                 line += &format!("\nDo menu F1 (victory-settings.txt): {}", s.from_menu.join(", "));
             }
-            if preload {
-                line += "\nCom PRELOAD SHADERS (VICTORY_PRELOAD=1).";
+            match &prepared {
+                Some(Ok(min)) => line += &format!("\nPRELOAD SHADERS antes do início: {min:.1} min."),
+                Some(Err(e)) => line += &format!("\nPRELOAD SHADERS: {e}; o jogo começou mesmo assim."),
+                None => {}
             }
             line += &format!("\nLogs: {}", s.err_log.display());
             print(&line);
