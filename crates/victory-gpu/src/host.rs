@@ -11013,6 +11013,20 @@ impl Host {
                 list.ResourceBarrier(&pre);
                 list.CopyResource(&back, texture);
             }
+            // F8 (`crate::shot::ask_shot`): this frame read back whole for `report\`, in every
+            // build, before the panel, the notice and the menu are drawn on it.
+            let shot = crate::shot::shot_wanted()
+                .then(|| {
+                    if composed {
+                        list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                        let res = crate::shot::read_back(&self.device, list, &back);
+                        list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                        res
+                    } else {
+                        crate::shot::read_back(&self.device, list, texture)
+                    }
+                })
+                .flatten();
             #[cfg(feature = "diagnostics")]
             let capture = crate::capture::wanted(frame)
                 .then(|| {
@@ -11098,6 +11112,17 @@ impl Host {
             }
             #[cfg(not(feature = "diagnostics"))]
             let _ = flown;
+            if let Some((buffer, footprint)) = shot {
+                // A list sent ahead is not waited for: its copy is read once the flights in the
+                // air have landed (one frame waits; a screenshot is rare).
+                if slot.is_some() {
+                    settle_now(WHY_SYNC);
+                }
+                match crate::shot::save_shot(&buffer, &footprint) {
+                    Ok(name) => p.notice.say(format!("Screenshot saved: report/{name}")),
+                    Err(e) => tracing::warn!(error = %e, "F8: screenshot not saved"),
+                }
+            }
             #[cfg(feature = "diagnostics")]
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);
