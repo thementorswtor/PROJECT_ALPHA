@@ -596,14 +596,14 @@ fn emit_once(
         matches!(r, Err(ShaderError::Unsupported { what, .. }) if *what == "no wave32 lowering for this wave64 program")
             && lower::host_max_wave() == 32
     };
-    // First the wave-wide form ([`widen`]), which the listed scene kernels already take: tried
+    // Then the wave-wide form ([`widen`]), which the listed scene kernels already take: tried
     // only for a program that would be dropped, so none that translates changes.
-    let strict = if refused(&strict) && wide_fallback_on() && std::env::var_os("VICTORY_WAVE_WIDE").is_none() {
+    if refused(&strict) && wide_fallback_on() && std::env::var_os("VICTORY_WAVE_WIDE").is_none() {
         let wide = with_wide_fallback(|| emit_strict(c, native, p, st, io, res));
-        if wide.is_ok() { wide } else { strict }
-    } else {
-        strict
-    };
+        if wide.is_ok() {
+            return wide;
+        }
+    }
     strict
 }
 
