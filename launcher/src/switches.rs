@@ -121,6 +121,12 @@ fn from_comment(name: &str, text: &str, kind: &str, default: Option<&str>) -> (S
         kind = "onoff".into();
         default = Some(if says("0") && !says("1") { "1" } else { "0" }.into());
     }
+    // `NAME=<1..16>`: a number from one to the other in that place
+    let placeholder = format!("{name}=<");
+    let range = |t: &str| t.split_once('>').and_then(|(r, _)| r.split_once("..")).is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok());
+    if kind == "text" && text.split(placeholder.as_str()).nth(1).is_some_and(range) {
+        kind = "number".into();
+    }
     if lower.contains("on by default") || lower.contains("default on") {
         default = Some("1".into());
     } else if lower.contains("off by default") || lower.contains("default off") {
@@ -155,13 +161,21 @@ fn group_of(rel: &str) -> String {
 pub fn scan_text(rel: &str, text: &str) -> Vec<Switch> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
-    let mut in_tests = false;
+    // a test module: until the `}` at its indentation (code after it is read again)
+    let mut tests_end: Option<String> = None;
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
-        if t == "#[cfg(test)]" && lines.get(i + 1).is_some_and(|n| n.trim_start().starts_with("mod ")) {
-            in_tests = true;
+        if let Some(end) = &tests_end {
+            if line.trim_end() == end {
+                tests_end = None;
+            }
+            continue;
         }
-        if in_tests || t.starts_with("//") {
+        if t == "#[cfg(test)]" && lines.get(i + 1).is_some_and(|n| n.trim_start().starts_with("mod ") && n.trim_end().ends_with('{')) {
+            tests_end = Some(format!("{}}}", &line[..line.len() - line.trim_start().len()]));
+            continue;
+        }
+        if t.starts_with("//") {
             continue;
         }
         for (name, callee) in reads(line) {
@@ -282,18 +296,32 @@ fn other() {
 /// Off unless asked.
 fn asked() -> bool { crate::asked_for!("VICTORY_ASKED") }
 
+/// `VICTORY_RANGE=<1..16>`: how many.
+fn range() -> Option<u32> {
+    let spec = std::env::var("VICTORY_RANGE").ok()?;
+    of(&spec)
+}
+
 #[cfg(test)]
 mod tests {
     fn t() { std::env::var("VICTORY_TEST_ONLY"); }
 }
+
+/// `VICTORY_HEX=<16 hex digits>`: not a number.
+fn hex() -> Option<String> { std::env::var("VICTORY_HEX").ok() }
+
+/// After the test module: read again (`VICTORY_LATER=1`).
+fn later() -> bool { crate::asked_for!("VICTORY_LATER") }
 "#;
 
     #[test]
     fn scans_reads_with_their_comments() {
         let v = scan_text("crates/victory-gpu/src/draw.rs", SAMPLE);
         let names: Vec<&str> = v.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["VICTORY_LIST_VIEWS", "VICTORY_LEVEL", "VICTORY_PIECES", "VICTORY_DUMP", "VICTORY_LOG_FILE", "VICTORY_ASKED"]);
+        assert_eq!(names, ["VICTORY_LIST_VIEWS", "VICTORY_LEVEL", "VICTORY_PIECES", "VICTORY_DUMP", "VICTORY_LOG_FILE", "VICTORY_ASKED", "VICTORY_RANGE", "VICTORY_HEX", "VICTORY_LATER"]);
         let get = |n: &str| v.iter().find(|s| s.name == n).unwrap();
+        assert_eq!(get("VICTORY_RANGE").kind, "number", "`NAME=<1..16>` names a number");
+        assert_eq!(get("VICTORY_HEX").kind, "text");
         let lv = get("VICTORY_LIST_VIEWS");
         assert_eq!((lv.kind.as_str(), lv.default.as_deref()), ("onoff", Some("1")));
         assert!(lv.description.starts_with("Whether a list makes a view once"));

@@ -211,6 +211,129 @@ pub fn fingerprint() -> String {
     h.finalize().to_hex()[..16].to_owned()
 }
 
+/// A pipeline of the book, as `victory pipelines` lists it.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    /// As the early list (`early-pipelines.txt`) names it.
+    pub key: String,
+    pub shaders: Vec<ListedShader>,
+    /// None for a compute pipeline.
+    pub graphics: Option<ListedGraphics>,
+}
+
+/// A shader of a [`Listed`] pipeline.
+#[derive(Debug, Clone)]
+pub struct ListedShader {
+    pub stage: &'static str,
+    /// The 16 digits a run's log and `VICTORY_LEAVE_OUT` name it by.
+    pub hash: String,
+    /// The whole BLAKE3 of its container, for [`containers`].
+    pub full: [u8; 32],
+}
+
+/// The graphics state of a [`Listed`] pipeline in plain numbers (D3D12's).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListedGraphics {
+    /// The render targets' DXGI formats.
+    pub targets: Vec<u32>,
+    pub depth_format: u32,
+    pub depth_test: bool,
+    pub depth_write: bool,
+    pub depth_func: u32,
+    pub stencil: bool,
+    /// Per render target: its blend (source, destination, operation) if on.
+    pub blend: Vec<Option<(u32, u32, u32)>>,
+    pub write_masks: Vec<u8>,
+    pub topology: u32,
+    /// The input elements' semantic names (none: positions made in the shader).
+    pub inputs: Vec<String>,
+    pub cull: u32,
+    pub depth_bias: i32,
+    pub samples: u32,
+    /// A pass over the screen as the pipeline queue counts one
+    /// (`GraphicsState::screen_pass`, not a mesh pipeline).
+    pub screen_pass: bool,
+}
+
+impl ListedGraphics {
+    fn of(g: &GraphicsState, mesh: bool) -> ListedGraphics {
+        let n = (g.targets.NumRenderTargets as usize).min(8);
+        let target = |i: usize| &g.blend.RenderTarget[if g.blend.IndependentBlendEnable.as_bool() { i } else { 0 }];
+        ListedGraphics {
+            targets: g.targets.RTFormats[..n].iter().map(|f| f.0 as u32).collect(),
+            depth_format: g.depth_format.0 as u32,
+            depth_test: g.depth.DepthEnable.as_bool(),
+            depth_write: g.depth.DepthEnable.as_bool() && g.depth.DepthWriteMask.0 != 0,
+            depth_func: g.depth.DepthFunc.0 as u32,
+            stencil: g.depth.StencilEnable.as_bool(),
+            blend: (0..n.max(1))
+                .map(|i| {
+                    let t = target(i);
+                    t.BlendEnable.as_bool().then_some((t.SrcBlend.0 as u32, t.DestBlend.0 as u32, t.BlendOp.0 as u32))
+                })
+                .collect(),
+            write_masks: (0..n).map(|i| target(i).RenderTargetWriteMask).collect(),
+            topology: g.topology.0 as u32,
+            inputs: g.names.iter().map(|n| n.to_string_lossy().into_owned()).collect(),
+            cull: g.rasterizer.CullMode.0 as u32,
+            depth_bias: g.rasterizer.DepthBias,
+            samples: g.samples.Count,
+            screen_pass: g.screen_pass() && !mesh,
+        }
+    }
+}
+
+/// Every pipeline of the book in `dir`, in the order they were written down.
+/// Reads only `known-pipelines.bin`; the containers are in [`containers`].
+pub fn list(dir: &Path) -> Vec<Listed> {
+    let mut all = Vec::new();
+    walk_pipelines(dir, |_, entry| all.extend(listed(entry)));
+    all
+}
+
+fn listed(entry: &[u8]) -> Option<Listed> {
+    let key = entry.get(..16)?.iter().map(|b| format!("{b:02x}")).collect();
+    let mut rest = entry.get(16..)?;
+    let (&count, after) = rest.split_first()?;
+    rest = after;
+    let mut shaders = Vec::new();
+    for _ in 0..count {
+        let (head, after) = rest.split_first_chunk::<33>()?;
+        rest = after;
+        let mut full = [0; 32];
+        full.copy_from_slice(&head[1..]);
+        let hash = full[..8].iter().map(|b| format!("{b:02x}")).collect();
+        shaders.push(ListedShader { stage: STAGES.get(usize::from(head[0]))?, hash, full });
+    }
+    let (&graphics, rest) = rest.split_first()?;
+    let mesh = shaders.iter().any(|s| s.stage == "mesh");
+    let graphics = match graphics {
+        0 => None,
+        _ => Some(ListedGraphics::of(&GraphicsState::get(rest)?, mesh)),
+    };
+    Some(Listed { key, shaders, graphics })
+}
+
+/// Calls `f` with the full hash and the container of each shader of the
+/// book in `dir` whose full hash is in `wanted` (all of them if `wanted` is
+/// empty).
+pub fn containers(dir: &Path, wanted: &HashSet<[u8; 32]>, mut f: impl FnMut(&[u8; 32], &[u8])) {
+    let mut places = Vec::new();
+    walk_shaders(dir, |_, hash, at, len| {
+        if wanted.is_empty() || wanted.contains(&hash) {
+            places.push((hash, at, len));
+        }
+    });
+    let Ok(mut file) = std::fs::File::open(dir.join(SHADERS)) else { return };
+    let mut bytes = Vec::new();
+    for (hash, at, len) in places {
+        bytes.resize(len as usize, 0);
+        if file.seek(SeekFrom::Start(at)).is_ok() && file.read_exact(&mut bytes).is_ok() {
+            f(&hash, &bytes);
+        }
+    }
+}
+
 /// The translations of earlier runs are in `dir` (the pipeline library is
 /// not used: what is made here is the driver's to keep).
 pub fn use_translations(dir: PathBuf) {
@@ -468,6 +591,58 @@ mod tests {
         assert_eq!(back.describe(), g.describe());
         assert!(GraphicsState::get(&bytes[..bytes.len() - 1]).is_none());
         assert!(GraphicsState::get(&bytes[..9]).is_none());
+    }
+
+    #[test]
+    fn the_book_lists_its_pipelines_in_plain_numbers() {
+        let dir = std::env::temp_dir().join(format!("victory-known-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = GraphicsState::default();
+        g.targets.NumRenderTargets = 1;
+        g.targets.RTFormats[0] = DXGI_FORMAT_R11G11B10_FLOAT;
+        g.topology = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        g.depth.DepthEnable = false.into();
+        g.blend.RenderTarget[0].BlendEnable = true.into();
+        g.blend.RenderTarget[0].DestBlend = D3D12_BLEND_ONE;
+        let mut entry = vec![0xab; 16];
+        entry.push(2);
+        for (stage, byte) in [(0u8, 1u8), (1, 2)] {
+            entry.push(stage);
+            entry.extend([byte; 32]);
+        }
+        entry.push(1);
+        g.put(&mut entry);
+        let mut compute = vec![0xcd; 16];
+        compute.extend([1, 5]);
+        compute.extend([3; 32]);
+        compute.push(0);
+        let mut bytes = Vec::new();
+        for e in [&entry, &compute] {
+            bytes.extend((e.len() as u32).to_le_bytes());
+            bytes.extend(e.iter());
+        }
+        std::fs::write(dir.join(PIPELINES), &bytes).unwrap();
+        let all = list(&dir);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].key, "ab".repeat(16));
+        let stages: Vec<_> = all[0].shaders.iter().map(|s| (s.stage, s.hash.as_str())).collect();
+        assert_eq!(stages, [("vertex", "0101010101010101"), ("pixel", "0202020202020202")]);
+        let shown = all[0].graphics.as_ref().expect("graphics");
+        assert_eq!(shown.targets, [DXGI_FORMAT_R11G11B10_FLOAT.0 as u32]);
+        let one = D3D12_BLEND_ONE.0 as u32;
+        assert_eq!(shown.blend, [Some((one, one, D3D12_BLEND_OP_ADD.0 as u32))]);
+        assert!(shown.screen_pass && !shown.depth_test && shown.inputs.is_empty());
+        assert_eq!((all[1].shaders[0].stage, all[1].graphics.is_none()), ("compute", true));
+        let mut shader = vec![5u8];
+        shader.extend([3; 32]);
+        shader.extend(2u32.to_le_bytes());
+        shader.extend([7, 8]);
+        std::fs::write(dir.join(SHADERS), &shader).unwrap();
+        let mut seen = Vec::new();
+        containers(&dir, &HashSet::from([[3; 32]]), |h, c| seen.push((h[0], c.to_vec())));
+        containers(&dir, &HashSet::from([[4; 32]]), |h, c| seen.push((h[0], c.to_vec())));
+        assert_eq!(seen, [(3, vec![7, 8])]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

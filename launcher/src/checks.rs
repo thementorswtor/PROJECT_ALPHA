@@ -142,9 +142,11 @@ pub fn run(i: &Inputs) -> Vec<Check> {
         v.push(check(Warn, t!("Arquivo de paginação", "Page file"), tf!("{:.1} GB (< 16 GB): aumente para evitar falta de memória (Sistema > Avançado > Desempenho > Memória virtual).", "{:.1} GB (< 16 GB): raise it to avoid running out of memory (System > Advanced > Performance > Virtual memory).", hw.pagefile.total_gb), Fix::OpenPagefileSettings, t!("Abrir", "Open")));
     }
 
-    if !hw.victory_running.is_empty() {
-        let pids: Vec<String> = hw.victory_running.iter().map(u32::to_string).collect();
+    if !hw.game_running.is_empty() {
+        let pids: Vec<String> = hw.game_running.iter().map(u32::to_string).collect();
         v.push(check(Warn, t!("Jogo já aberto", "Game already open"), tf!("victory.exe já está rodando (pid {}). Iniciar outro pode esgotar a memória.", "victory.exe is already running (pid {}). Starting another can run out of memory.", pids.join(", ")), Fix::None, ""));
+    } else if !hw.victory_running.is_empty() {
+        v.push(check(Warn, t!("Preparação de shaders rodando", "Shader preparation running"), t!("Uma preparação de shaders está rodando. Jogar ao mesmo tempo pode esgotar a memória: espere ela terminar (ou pare-a).", "A shader preparation is running. Playing at the same time can run out of memory: wait for it to finish (or stop it)."), Fix::None, ""));
     }
     v
 }
@@ -168,6 +170,10 @@ mod tests {
             ray_tracing: false,
             mip_drop: "1".into(),
             residency_off: true,
+            anisotropy: String::new(),
+            fps_limit: String::new(),
+            vsync: false,
+            heat_decals: false,
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,
@@ -251,6 +257,7 @@ mod tests {
         hw.pagefile.total_gb = 8.;
         hw.heavy_apps = vec![crate::hw::HeavyApp { name: "chrome".into(), count: 3, ram_mb: 900 }, crate::hw::HeavyApp { name: "Code".into(), count: 1, ram_mb: 40 }];
         hw.victory_running = vec![7];
+        hw.game_running = vec![7];
         let c = choices("", "off", "0");
         let v = run(&inputs(&hw, &c));
         let get = |t: &str| v.iter().find(|c| c.title == t).unwrap().clone();
@@ -258,6 +265,12 @@ mod tests {
         assert_eq!(get("Apps pesados abertos").detail, "chrome ~900 MB");
         assert_eq!(get("Arquivo de paginação").fix, Fix::OpenPagefileSettings);
         assert!(get("Jogo já aberto").detail.contains("pid 7"));
+        // only a preparation running: no "game open", a preparation warning instead
+        let mut prep = hw.clone();
+        prep.game_running.clear();
+        let v2 = run(&inputs(&prep, &c));
+        assert!(v2.iter().all(|c| c.title != "Jogo já aberto"));
+        assert!(v2.iter().any(|c| c.title == "Preparação de shaders rodando" && c.level == Level::Warn));
         hw.cpu.avx2 = Some(false);
         assert!(run(&inputs(&hw, &c)).iter().any(|c| c.title == "CPU" && c.level == Level::Bad));
     }

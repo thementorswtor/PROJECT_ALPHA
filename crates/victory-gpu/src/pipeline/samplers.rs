@@ -135,15 +135,23 @@ fn aniso_point_mip(device: &ID3D12Device) -> bool {
     })
 }
 
+/// The filter and anisotropy a static sampler is made with: its filter in
+/// the form the device supports, with `VICTORY_ANISOTROPY` when set
+/// (`crate::sampler::anisotropy`).
+pub(crate) fn host_filter(s: &StaticSampler, aniso_point_mip_supported: bool) -> (u32, u32) {
+    crate::sampler::with_anisotropy(s.filter_for_host(aniso_point_mip_supported), s.max_anisotropy, crate::sampler::anisotropy())
+}
+
 fn words(s: &StaticSampler, aniso_point_mip_supported: bool) -> Words {
     let [u, v, w] = s.address;
+    let (filter, anisotropy) = host_filter(s, aniso_point_mip_supported);
     [
-        s.filter_for_host(aniso_point_mip_supported),
+        filter,
         u,
         v,
         w,
         s.mip_lod_bias.to_bits(),
-        s.max_anisotropy,
+        anisotropy,
         s.comparison,
         s.border,
         s.min_lod.to_bits(),

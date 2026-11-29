@@ -24,6 +24,7 @@ const JOB_LINES: usize = 400;
 pub enum Page {
     Play,
     Pc,
+    Gfx,
     Checks,
     Prep,
     Saves,
@@ -44,6 +45,7 @@ impl Page {
         Some(match name.trim().to_ascii_lowercase().as_str() {
             "home" | "play" | "jogar" | "inicio" => Page::Play,
             "pc" | "seu-pc" | "hardware" => Page::Pc,
+            "graphics" | "graficos" | "gfx" | "video" => Page::Gfx,
             "checks" | "verificacao" => Page::Checks,
             "prep" | "shaders" => Page::Prep,
             "saves" => Page::Saves,
@@ -100,6 +102,8 @@ pub enum Msg {
     Prereqs(crate::setup::Prereqs),
     Upscaler(String),
     SourceZip(Result<usize, String>, PathBuf),
+    /// Gráficos: the server's measurements for this PC's class (the query, the answer).
+    Insights(String, Option<String>),
 }
 
 /// What runs after the Instalação queue ends well.
@@ -297,6 +301,15 @@ pub struct App {
     pub pad_wizard: Option<PadWizard>,
     pub toast: Option<(String, Instant, bool)>,
     pub pad_note: (String, Level),
+    /// The layout the Teste ao vivo card shows while no pad is connected (its chips), and the
+    /// hidden screenshot switches: `--pad-preview xbox|playstation|generic|none` (no hardware
+    /// read, that layout picked), `--pad-demo` (one demo pad of each kind, the one
+    /// `--pad-preview` names selected, showing `pad::State::demo`).
+    pub pad_preview: crate::pad::Kind,
+    pub pad_demo: bool,
+    /// `--pad-scroll`: the page scrolled to the live test (screenshots).
+    pub pad_scroll: bool,
+    pads_fixed: bool,
     /// Session reports: the last run's report as it would be sent (built on request), a note.
     pub report_preview: Option<String>,
     pub sessions_note: (String, Level),
@@ -315,6 +328,13 @@ pub struct App {
     pub setup_note: (String, Level),
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
+    /// Gráficos: `--gfx-preset` (screenshots: that preset shown once the PC is read, not saved),
+    /// the server's measurements for this PC's class, and whether they were asked for.
+    pub gfx_shot: Option<crate::graphics::Preset>,
+    pub insight: Option<crate::graphics::Insight>,
+    pub insight_asked: bool,
+    /// `--scroll <px>` (screenshots): the scrolling pages drawn scrolled that far.
+    pub shot_scroll: Option<f32>,
 }
 
 fn texture(ctx: &egui::Context, name: &str, bytes: &[u8], max_w: u32) -> Option<egui::TextureHandle> {
@@ -437,6 +457,10 @@ impl App {
             pad_wizard: None,
             toast: None,
             pad_note: (String::new(), Level::Ok),
+            pad_preview: crate::pad::Kind::Generic,
+            pad_demo: false,
+            pad_scroll: false,
+            pads_fixed: false,
             report_preview: None,
             sessions_note: (String::new(), Level::Ok),
             setup_queue: Default::default(),
@@ -451,6 +475,10 @@ impl App {
             build_total: 0,
             setup_note: (String::new(), Level::Ok),
             checks_cache: std::cell::RefCell::new(None),
+            gfx_shot: opt("--gfx-preset").and_then(|p| crate::graphics::Preset::from_name(&p)),
+            insight: None,
+            insight_asked: false,
+            shot_scroll: opt("--scroll").and_then(|v| v.parse().ok()),
         };
         if fresh {
             // marks the settings as not yet decided: the recommendation fills them in
@@ -460,7 +488,7 @@ impl App {
         // this launcher runs `victory.exe --help` itself, which would look like a game). Not in
         // a screenshot run, which must leave the history alone.
         if app.shot.is_none() {
-            if let Some(pid) = hw::victory_running().into_iter().next() {
+            if let Some(pid) = hw::game_running().into_iter().next() {
                 app.attach(pid, launch::newest_log_since(SystemTime::UNIX_EPOCH), false);
             }
         }
@@ -497,10 +525,34 @@ impl App {
             let _ = config::save(&paths::config_path(), &app.cfg);
         }
         app.ai_show_preview = args.iter().any(|a| a == "--ai-preview");
-        app.use_source = args.iter().any(|a| a == "--setup-source");
         // the language: --lang, else the saved one, else Windows' (saved on the first start)
         let lang = opt("--lang").and_then(|l| crate::i18n::Lang::from_code(&l)).or_else(|| crate::i18n::Lang::from_code(&app.cfg.lang)).unwrap_or_else(crate::i18n::Lang::from_windows);
         crate::i18n::set(lang);
+        // after the language: the demo pads' names are translated
+        let preview = opt("--pad-preview");
+        app.pad_demo = args.iter().any(|a| a == "--pad-demo");
+        app.pad_scroll = args.iter().any(|a| a == "--pad-scroll");
+        if preview.is_some() || app.pad_demo {
+            app.pads_fixed = true;
+            app.pad_preview = match preview.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                Some("xbox") => crate::pad::Kind::Xbox,
+                Some("playstation" | "ps" | "ps5") => crate::pad::Kind::PlayStation,
+                _ => crate::pad::Kind::Generic,
+            };
+            if app.pad_demo {
+                app.pads = crate::pad::Pad::demos();
+                app.pad_sel = app.pads.iter().position(|p| p.kind == app.pad_preview).unwrap_or(0);
+                // `--pad-wizard N`: the mapping wizard on that pad, at step N
+                if let Some(n) = opt("--pad-wizard").and_then(|n| n.parse::<usize>().ok()) {
+                    let p = app.pads[app.pad_sel].clone();
+                    app.wizard_start(p);
+                    if let Some(w) = &mut app.pad_wizard {
+                        w.step = n.min(crate::pad::STEPS.len());
+                    }
+                }
+            }
+        }
+        app.use_source = args.iter().any(|a| a == "--setup-source");
         if app.cfg.lang.is_empty() && app.shot.is_none() {
             app.cfg.lang = lang.code().into();
             let _ = config::save(&paths::config_path(), &app.cfg);
@@ -591,10 +643,13 @@ impl App {
     }
 
     /// Time to ask GitHub again: a repository every hour (its commits; a few of GitHub's 60
-    /// requests an hour), a release folder once a day (kept across starts).
+    /// requests an hour), a release folder once an hour too (kept across starts).
     pub fn update_due(&self) -> bool {
+        // A release folder once asked at most once a day: a release published after that ask
+        // went unnoticed for up to a day (0.2.1 did not see 0.2.2). One request an hour is still
+        // far under GitHub's 60, and carries nothing about the PC.
         if self.install.as_ref().is_some_and(|i| i.portable()) {
-            config::now_unix().saturating_sub(self.cfg.update_checked_at) >= 86_400
+            config::now_unix().saturating_sub(self.cfg.update_checked_at) >= 3600
         } else {
             self.update_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600))
         }
@@ -672,9 +727,7 @@ impl App {
     /// The project's server: PROJECT_ALPHA_SERVER, else `server_url` from project-alpha.json,
     /// else the built-in one. Never shown in the UI.
     pub fn ai_server(&self) -> String {
-        let env = std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty());
-        let saved = Some(self.cfg.server_url.trim().to_string()).filter(|s| !s.is_empty());
-        env.or(saved).unwrap_or_else(|| config::DEFAULT_SERVER.to_string()).trim_end_matches('/').to_string()
+        server_for(&self.cfg)
     }
 
     pub fn ai_key(&self) -> Option<String> {
@@ -1070,7 +1123,7 @@ impl App {
             let gz = crate::sessions::gzip(report.to_string().as_bytes());
             let dir = crate::sessions::outbox_dir();
             match if server.is_empty() { Err(crate::sessions::SendError::Later(String::new())) } else { crate::sessions::send(&server, &gz) } {
-                Ok(()) => {
+                Ok(_) => {
                     crate::sessions::flush(&server, &dir);
                 }
                 // 429, 5xx, no connection: kept for the next start
@@ -1107,7 +1160,7 @@ impl App {
     /// Looks at the connected pads once a second; a generic pad not seen before (and not
     /// mapped) gets a notice with a way to the wizard.
     pub fn pads_poll(&mut self) {
-        if self.pads_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if self.pads_fixed || self.pads_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
         let first = self.pads_at.is_none();
@@ -1299,6 +1352,40 @@ impl App {
         self.recheck();
         self.ai_preview = None;
         self.save();
+    }
+
+    /// Gráficos: what the server measured for this PC's class, from the cache (asked again in
+    /// the background when it is older than 6 h; never in a screenshot run). Once per run.
+    pub fn insight_ask(&mut self) {
+        let Some(hw) = &self.hw else { return };
+        if self.insight_asked {
+            return;
+        }
+        self.insight_asked = true;
+        let server = self.ai_server();
+        if server.is_empty() {
+            return;
+        }
+        let url = crate::graphics::insights_url(&server, hw);
+        let cached = crate::graphics::read_cache(&crate::graphics::cache_path(), &url, config::now_unix());
+        let fresh = cached.as_ref().is_some_and(|(_, fresh)| *fresh);
+        if let Some((body, _)) = cached {
+            self.insight = crate::graphics::parse_insight(&body);
+        }
+        if fresh || self.shot.is_some() {
+            return;
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let body = crate::graphics::fetch(&url);
+            let _ = tx.send(Msg::Insights(url, body));
+        });
+    }
+
+    /// Gráficos: the page's choices changed (a preset or one item): saved for the next start.
+    pub fn set_gfx(&mut self, g: &crate::graphics::Gfx) {
+        g.apply(&mut self.cfg);
+        self.save_choices();
     }
 
     pub fn restore_recommended(&mut self) {
@@ -1619,6 +1706,28 @@ impl App {
         }
     }
 
+    /// The quick preparation: the shaders translated, then only the pipelines earlier sessions
+    /// drew with (`warm --used`, the list in early-pipelines.txt), instead of every pipeline
+    /// the title ever created. Two steps in the task queue: stopping or failing the first
+    /// drops the second. On a PC no session has played on yet the second finds nothing.
+    pub fn start_prep_quick(&mut self) {
+        let (Some(install), Some(exe)) = (self.install.clone(), self.exe().filter(|e| e.is_file())) else { return };
+        if self.job.is_some() {
+            self.set_status(t!("Já há uma tarefa rodando; espere ela terminar.", "A task is already running; wait for it to finish."), Level::Warn);
+            return;
+        }
+        if !hw::victory_running().is_empty() {
+            self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.", "Close the game before preparing shaders: both together run out of memory."));
+            return;
+        }
+        let shaders = launch::prep(&self.cfg, &install, "shaders");
+        let mut warm = launch::prep(&self.cfg, &install, "warm");
+        warm.args.push("--used".into());
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (1 de 2): traduzindo os shaders", "Quick preparation (1 of 2): translating the shaders").into(), program: exe.clone(), args: shaders.args, cwd: shaders.dir, env: shaders.env, clear_victory: true });
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (2 de 2): pipelines que o jogo já usou", "Quick preparation (2 of 2): the pipelines the game has used").into(), program: exe, args: warm.args, cwd: warm.dir, env: warm.env, clear_victory: true });
+        self.next_step();
+    }
+
     /// victory.exe preload / shaders / warm over the game folder, with the start's environment.
     pub fn start_prep(&mut self, cmd: &str) {
         let (Some(install), Some(exe)) = (self.install.clone(), self.exe().filter(|e| e.is_file())) else { return };
@@ -1771,7 +1880,7 @@ impl App {
                 self.restart_watch = None;
                 self.set_status(t!("Reiniciado pelo menu F1, mas a nova sessão não foi encontrada.", "Restarted from the F1 menu, but the new session was not found."), Level::Warn);
             } else if since.elapsed().as_millis() % 1000 < 300 {
-                if let Some(pid) = hw::victory_running().into_iter().find(|p| *p != old) {
+                if let Some(pid) = hw::game_running().into_iter().find(|p| *p != old) {
                     if let Some(log) = launch::newest_log_since(from) {
                         self.restart_watch = None;
                         self.attach(pid, Some(log), true);
@@ -1932,6 +2041,10 @@ impl App {
                         self.cfg.game_dir = game;
                         self.sl_edit = self.cfg.streamline_dir.clone();
                     }
+                    if let Some(p) = self.gfx_shot.take() {
+                        // a screenshot of a preset: shown, never saved
+                        crate::graphics::preset(p, &hw, &rec).apply(&mut self.cfg);
+                    }
                     self.hw = Some(*hw);
                     self.rec = Some(rec);
                     self.recheck();
@@ -2030,6 +2143,12 @@ impl App {
                     self.prereqs_busy = false;
                     self.prereqs = Some(p);
                 }
+                Msg::Insights(url, body) => {
+                    if let Some(body) = body {
+                        crate::graphics::write_cache(&crate::graphics::cache_path(), &url, &body, config::now_unix());
+                        self.insight = crate::graphics::parse_insight(&body);
+                    }
+                }
                 Msg::Upscaler(out) => {
                     self.upscaler_busy = false;
                     self.upscaler = Some(crate::setup::upscaler_verdict(&out));
@@ -2100,6 +2219,14 @@ impl App {
 }
 
 /// `--name value` or `--name=value`.
+/// The project's server for a configuration: PROJECT_ALPHA_SERVER, else its `server_url`, else the
+/// built-in one.
+pub fn server_for(cfg: &Config) -> String {
+    let env = std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty());
+    let saved = Some(cfg.server_url.trim().to_string()).filter(|s| !s.is_empty());
+    env.or(saved).unwrap_or_else(|| config::DEFAULT_SERVER.to_string()).trim_end_matches('/').to_string()
+}
+
 pub fn arg_value(args: &[String], name: &str) -> Option<String> {
     let eq = format!("{name}=");
     args.iter().enumerate().find_map(|(k, a)| {

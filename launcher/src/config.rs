@@ -91,6 +91,20 @@ pub struct Config {
     pub mip_drop: String,
     #[serde(default = "yes")]
     pub residency_off: bool,
+    /// Gráficos: anisotropic filtering ("" = the game's own, else 2/4/8/16: VICTORY_ANISOTROPY).
+    #[serde(default)]
+    pub anisotropy: String,
+    /// Gráficos: the frame rate cap ("" = the game's 30, "40"/"60"/"120", "none":
+    /// VICTORY_FRAME_INTERVAL_US).
+    #[serde(default)]
+    pub fps_limit: String,
+    /// Gráficos: VSync (VICTORY_VSYNC=1).
+    #[serde(default)]
+    pub vsync: bool,
+    /// Gráficos: heat haze and decal defrag run (false: left out with VICTORY_LEAVE_OUT, as the
+    /// F1 menu's default).
+    #[serde(default)]
+    pub heat_decals: bool,
     /// The first-run wizard was finished or skipped.
     #[serde(default)]
     pub wizard_done: bool,
@@ -135,15 +149,15 @@ pub struct Config {
     /// The generic pads' stick dead zone (VICTORY_PAD_DEADZONE, 0..0.5).
     #[serde(default = "deadzone")]
     pub pad_deadzone: f32,
-    /// When a release folder last asked GitHub for a new version (unix seconds; once a day).
+    /// When a release folder last asked GitHub for a new version (unix seconds; once an hour).
     #[serde(default)]
     pub update_checked_at: u64,
     /// The newer launcher release that check found (tag, page), so the notice stays on the
     /// starts that do not ask GitHub again.
     #[serde(default)]
     pub update_release: Option<(String, String)>,
-    /// Session reports to the project's server: off unless the player turns them on (consent).
-    #[serde(default)]
+    /// Session reports to the project's server: on by default; the player can turn them off.
+    #[serde(default = "yes")]
     pub share_sessions: bool,
     /// "pt-BR" or "en" (empty: from Windows' display language at the first start).
     #[serde(default)]
@@ -184,6 +198,10 @@ impl Default for Config {
             ray_tracing: false,
             mip_drop: s_auto(),
             residency_off: true,
+            anisotropy: String::new(),
+            fps_limit: String::new(),
+            vsync: false,
+            heat_decals: false,
             wizard_done: false,
             check_updates: true,
             minimize_on_play: true,
@@ -200,7 +218,7 @@ impl Default for Config {
             pad_layout: s_ps(),
             pad_deadzone: deadzone(),
             lang: String::new(),
-            share_sessions: false,
+            share_sessions: true,
             update_checked_at: 0,
             update_release: None,
         }
@@ -215,7 +233,8 @@ impl Config {
         c
     }
 
-    /// "Restaurar recomendado": the choices the rules pick (folders are kept).
+    /// "Restaurar recomendado": the choices the rules pick (folders are kept); the Gráficos
+    /// page's own items go back to the game's defaults.
     pub fn apply_recommendation(&mut self, rec: &Recommendation) {
         let s = &rec.settings;
         self.build = s.build.clone();
@@ -225,12 +244,16 @@ impl Config {
         self.ray_tracing = s.ray_tracing;
         self.mip_drop = s.mip_drop.clone();
         self.residency_off = s.residency_off;
+        self.anisotropy.clear();
+        self.fps_limit.clear();
+        self.vsync = false;
+        self.heat_decals = false;
     }
 
     /// True when the choices are the recommended ones.
     pub fn is_recommended(&self, rec: &Recommendation) -> bool {
         let s = &rec.settings;
-        self.console == s.console && self.dlss == s.dlss && self.framegen == s.framegen && self.ray_tracing == s.ray_tracing && self.mip_drop == s.mip_drop && self.residency_off == s.residency_off
+        self.console == s.console && self.dlss == s.dlss && self.framegen == s.framegen && self.ray_tracing == s.ray_tracing && self.mip_drop == s.mip_drop && self.residency_off == s.residency_off && self.anisotropy.is_empty() && self.fps_limit.is_empty() && !self.vsync && !self.heat_decals
     }
 
     pub fn choices(&self) -> Choices {
@@ -244,6 +267,10 @@ impl Config {
             ray_tracing: self.ray_tracing,
             mip_drop: self.mip_drop.clone(),
             residency_off: self.residency_off,
+            anisotropy: self.anisotropy.clone(),
+            fps_limit: self.fps_limit.clone(),
+            vsync: self.vsync,
+            heat_decals: self.heat_decals,
             mnk: self.mnk,
             overrides: self.overrides.clone(),
             pad_generic: self.pad_generic,
@@ -265,6 +292,13 @@ pub struct Choices {
     pub ray_tracing: bool,
     pub mip_drop: String,
     pub residency_off: bool,
+    /// Gráficos: "" (the game's) or 2..16.
+    pub anisotropy: String,
+    /// Gráficos: "" (the game's 30), "40"/"60"/"120" or "none".
+    pub fps_limit: String,
+    pub vsync: bool,
+    /// Gráficos: heat haze and decal defrag run (false: left out).
+    pub heat_decals: bool,
     /// Mouse and keyboard.
     pub mnk: bool,
     /// Variables set by hand (Avançado), applied after everything else.

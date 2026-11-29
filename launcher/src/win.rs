@@ -221,6 +221,41 @@ pub fn processes() -> Vec<Proc> {
     out
 }
 
+/// The command line a process was started with (NtQueryInformationProcess,
+/// ProcessCommandLineInformation; Windows 8.1 and later). None when it cannot be read.
+pub fn command_line(pid: u32) -> Option<String> {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: a handle closed below; the call fills `buf` with a UNICODE_STRING whose Buffer
+    // points inside `buf` (u64s, so the struct is aligned), its length checked before reading.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u64; 512];
+        let mut len = 0u32;
+        let mut status = NtQueryInformationProcess(h, ProcessCommandLineInformation, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut len);
+        if status < 0 && len as usize > buf.len() * 8 {
+            buf = vec![0u64; (len as usize).div_ceil(8)];
+            status = NtQueryInformationProcess(h, ProcessCommandLineInformation, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut len);
+        }
+        CloseHandle(h);
+        if status < 0 {
+            return None;
+        }
+        let s = &*(buf.as_ptr() as *const UNICODE_STRING);
+        let start = buf.as_ptr() as usize;
+        let end = start + buf.len() * 8;
+        let at = s.Buffer as usize;
+        if s.Buffer.is_null() || at < start || at + s.Length as usize > end {
+            return None;
+        }
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(s.Buffer, s.Length as usize / 2)))
+    }
+}
+
 /// A process's working set in bytes (0 when it cannot be read).
 pub fn working_set(pid: u32) -> u64 {
     use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
@@ -433,6 +468,17 @@ pub fn ui_language_is_portuguese() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_a_process_command_line() {
+        // this test's own process: Windows hands back the program it was started as
+        let own = super::command_line(std::process::id()).expect("own command line");
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_stem().unwrap().to_string_lossy().to_lowercase();
+        assert!(own.to_lowercase().contains(&name), "{own}");
+        // a process that is not there
+        assert_eq!(super::command_line(0xFFFF_FFF0), None);
+    }
+
     #[test]
     fn dpapi_round_trip() {
         let secret = b"sk-ant-test-0123456789";

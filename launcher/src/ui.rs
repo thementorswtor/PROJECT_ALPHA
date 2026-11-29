@@ -84,7 +84,12 @@ fn cover(ui: &mut Ui, tex: &egui::TextureHandle, rect: Rect, radius: f32, tint: 
 /// shadows are not cut; `f` gets the column's width.
 fn scrolled(me: &mut App, ui: &mut Ui, rect: Rect, id: &str, f: impl FnOnce(&mut App, &mut Ui, f32)) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect.expand2(vec2(14., 0.))), |ui| {
-        egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]);
+        if let Some(y) = me.shot_scroll {
+            // `--scroll <px>` (screenshots): the page scrolled that far
+            area = area.vertical_scroll_offset(y);
+        }
+        area.show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin { left: 14, right: 14, top: 6, bottom: 28 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0., 14.);
                 let w = ui.available_width().max(100.);
@@ -176,6 +181,7 @@ impl App {
             let title = match self.page {
                 Page::Play => "Project Alpha",
                 Page::Pc => t!("Seu PC", "Your PC"),
+                Page::Gfx => t!("Gráficos", "Graphics"),
                 Page::Checks => t!("Verificação", "Checks"),
                 Page::Prep => t!("Shaders e pipelines", "Shaders and pipelines"),
                 Page::Saves => "Saves",
@@ -206,6 +212,7 @@ impl App {
             match self.page {
                 Page::Play => self.play_page(ui, area),
                 Page::Pc => scrolled(self, ui, area, "pc", |me, ui, w| me.pc_page(ui, w)),
+                Page::Gfx => scrolled(self, ui, area, "gfx", |me, ui, w| me.gfx_page(ui, w)),
                 Page::Checks => scrolled(self, ui, area, "checks", |me, ui, w| me.checks_page(ui, w)),
                 Page::Prep => scrolled(self, ui, area, "prep", |me, ui, w| me.prep_page(ui, w)),
                 Page::Saves => scrolled(self, ui, area, "saves", |me, ui, w| me.saves_page(ui, w)),
@@ -287,7 +294,7 @@ impl App {
         }
         let bad = self.hw.is_some() && crate::checks::worst(&self.checks()) == Level::Bad;
         let setup_warn = self.hw.is_some() && self.gpu_needs().iter().any(|n| n.required && !n.present);
-        let mut entries = vec![(Page::Play, Icon::Play, t!("Jogar", "Play"), false), (Page::Pc, Icon::Server, t!("Seu PC", "Your PC"), false), (Page::Setup, Icon::Folder, t!("Instalação", "Setup"), setup_warn), (Page::Checks, Icon::Shield, t!("Verificação", "Checks"), bad)];
+        let mut entries = vec![(Page::Play, Icon::Play, t!("Jogar", "Play"), false), (Page::Pc, Icon::Server, t!("Seu PC", "Your PC"), false), (Page::Gfx, Icon::Display, t!("Gráficos", "Graphics"), false), (Page::Setup, Icon::Folder, t!("Instalação", "Setup"), setup_warn), (Page::Checks, Icon::Shield, t!("Verificação", "Checks"), bad)];
         if !self.prep_commands().is_empty() {
             entries.push((Page::Prep, Icon::Download, t!("Shaders e pipelines", "Shaders and pipelines"), false));
         }
@@ -833,6 +840,265 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------------ graphics
+
+    /// Gráficos: the VRAM estimate, the presets, then one row per item.
+    fn gfx_page(&mut self, ui: &mut Ui, w: f32) {
+        use crate::graphics::{self as gx, Gfx, Preset, PRESETS};
+        let w = w.min(1000.);
+        let (Some(hw), Some(rec)) = (self.hw.clone(), self.rec.clone()) else {
+            glass_card(ui, w, |ui, iw| para(ui, iw, t!("As opções aparecem quando a detecção terminar.", "The options show once the detection finishes."), 13.5, TEXT_MUTED));
+            return;
+        };
+        self.insight_ask();
+        let g = Gfx::of(&self.cfg);
+        let caps = gx::caps(&hw, &rec);
+        let idle = self.running.is_none();
+        self.vram_card(ui, w, &g, &hw);
+
+        // presets
+        ui.add_space(2.);
+        let r = heading(ui, w, t!("Nível predefinido", "Preset"));
+        let recommended = self.cfg.is_recommended(&rec);
+        if button(ui, Rect::from_min_size(pos2(r.max.x - 226., r.center().y - 18.), vec2(226., 36.)), "gfx-restore", t!("Restaurar recomendado", "Restore recommended"), Kind::Secondary, !recommended && idle, Some(Icon::Refresh)) {
+            self.restore_recommended();
+        }
+        let current = gx::which(&g, &hw, &rec);
+        let mut picked = None;
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            let labels = [PRESETS[0].label(), PRESETS[1].label(), PRESETS[2].label(), PRESETS[3].label(), "Custom"];
+            let sel = current.and_then(|p| PRESETS.iter().position(|q| *q == p)).unwrap_or(4);
+            let seg = take(ui, iw, 40.);
+            if let Some(k) = segmented(ui, seg, "gfx-preset", &labels, Some(sel), idle) {
+                picked = PRESETS.get(k).copied();
+            }
+            // the recommendation under its segment
+            let row = take(ui, iw, 24.);
+            let sw = (seg.width() - 6.) / labels.len() as f32;
+            let rec_label = t!("Recomendado", "Recommended");
+            let cw = glass::chip_width(ui, rec_label, true);
+            glass::chip(ui.painter(), pos2(seg.min.x + 3. + sw + (sw - cw) / 2., row.center().y), rec_label, Some(SUCCESS));
+            para(ui, iw, &tf!("Balanced é o que as regras do launcher escolhem para este PC (VRAM {} GB / RAM {} GB), as mesmas da página Seu PC. Mudar qualquer item abaixo vira Custom. Vale no próximo início do jogo; o que estiver em Avançado vale por último.", "Balanced is what the launcher's rules pick for this PC (VRAM {} GB / RAM {} GB), the same as on the Your PC page. Changing any item below makes it Custom. Applies at the next game start; anything set in Advanced applies last.", hw.gpu.vram_class_gb, hw.ram.class_gb), 12.5, TEXT_MUTED);
+        });
+        if let Some(p) = picked {
+            self.set_gfx(&gx::preset(p, &hw, &rec));
+            self.set_status(tf!("Gráficos: {} (vale no próximo início).", "Graphics: {} (applies at the next start).", p.label()), Level::Ok);
+            return;
+        }
+        if let Some(install) = self.install.clone() {
+            let (_, from, _, _) = crate::launch::plan(&self.cfg, &install);
+            let ours = ["console", "dlss", "framegen", "ray_tracing", "mip_drop", "fps_limit", "heat_decals"];
+            let mine: Vec<&str> = from.iter().copied().filter(|f| ours.contains(f)).collect();
+            if !mine.is_empty() {
+                para(ui, w, &tf!("O menu F1 do jogo salvou depois do launcher: no próximo início valem os valores dele para {}. Mudar algo aqui volta a valer o launcher.", "The game's F1 menu saved after the launcher: at the next start its values for {} apply. Changing something here makes the launcher's apply again.", mine.join(", ")), 13., WARNING);
+            }
+        }
+
+        // the items
+        heading(ui, w, t!("Itens", "Items"));
+        let balanced = gx::preset(Preset::Balanced, &hw, &rec);
+        let big = (t!("VRAM: grande", "VRAM: large"), DANGER);
+        let mid = (t!("VRAM: média", "VRAM: medium"), WARNING);
+        let none = (t!("VRAM: nenhuma", "VRAM: none"), SUCCESS);
+        let perf_high = (t!("Desempenho: alto", "Performance: high"), DANGER);
+        let perf_low = (t!("Desempenho: baixo", "Performance: low"), SUCCESS);
+        let mut next = g.clone();
+        let mut changed = false;
+
+        let consoles = [("series-s", "Series S"), ("series-x", "Series X")];
+        let row = GfxRow { id: "gfx-console", title: t!("Perfil de console", "Console profile"), list: &consoles, value: &g.console, rec: &balanced.console, bw: 100., enabled: idle, vram: big, perf: perf_high, text: t!("O jogo escolhe a qualidade pelo console: o Series X desenha mais detalhes em 1440p; o Series S, em 1080p, é o perfil que rodou estável em 8 GB.", "The game picks its quality by console: Series X draws more detail at 1440p; Series S, at 1080p, is the profile that ran stable on 8 GB.").into(), note: self.gfx_overridden(&[]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.console = v.into();
+            changed = true;
+        }
+
+        let textures = [("auto", t!("Auto", "Auto")), ("3", t!("Baixo", "Low")), ("2", t!("Médio", "Medium")), ("1", t!("Alto", "High")), ("0", "Ultra")];
+        let row = GfxRow { id: "gfx-tex", title: t!("Qualidade das texturas", "Texture quality"), list: &textures, value: &g.mip_drop, rec: &balanced.mip_drop, bw: 80., enabled: idle, vram: big, perf: perf_low, text: t!("Ultra usa as texturas completas; cada nível abaixo começa as texturas grandes um mip menor (VICTORY_TEXTURE_MIP_DROP 0 a 3). Auto: o runtime escolhe 0, 1 ou 2 pelo orçamento da placa.", "Ultra uses the full textures; each level below starts the big textures one mip smaller (VICTORY_TEXTURE_MIP_DROP 0 to 3). Auto: the runtime picks 0, 1 or 2 from the card's budget.").into(), note: self.gfx_overridden(&["VICTORY_TEXTURE_MIP_DROP", "VICTORY_TEXTURE_DROP_MIPS"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.mip_drop = v.into();
+            changed = true;
+        }
+
+        let upscalers = [("dlaa", "DLAA"), ("quality", t!("Qualidade", "Quality")), ("balanced", t!("Equilibrado", "Balanced")), ("performance", t!("Desempenho", "Performance")), ("off", t!("FSR do jogo", "Game's FSR"))];
+        let mut text = t!("O DLSS renderiza menos pixels e reconstrói a imagem (NVIDIA RTX); o DLAA reconstrói sem reduzir. Sem DLSS, o FSR do próprio jogo amplia a imagem do console. (Nitidez: o DLSS atual ignora esse ajuste e o runtime não tem um.)", "DLSS renders fewer pixels and rebuilds the picture (NVIDIA RTX); DLAA rebuilds it without reducing. Without DLSS the game's own FSR scales the console's picture up. (Sharpness: current DLSS ignores that setting and the runtime has none.)").to_string();
+        if !caps.dlss {
+            text = format!("{text} {}", rec.reasons.dlss);
+        }
+        let row = GfxRow { id: "gfx-up", title: "Upscaler", list: &upscalers, value: &g.dlss, rec: &balanced.dlss, bw: 96., enabled: idle && caps.dlss, vram: mid, perf: perf_high, text, note: self.gfx_overridden(&["VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_FSR_PATH"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.dlss = v.into();
+            if v == "off" {
+                next.framegen = "0".into();
+            }
+            changed = true;
+        }
+
+        let fg_all = [("0", t!("Desligada", "Off")), ("2", "2x"), ("3", "3x"), ("4", "4x")];
+        let fg_list: &[(&str, &str)] = if caps.fg_max == 2 { &fg_all[..2] } else { &fg_all };
+        let fg_on = caps.fg_max >= 2 && g.dlss != "off";
+        let mut text = t!("Gera quadros entre os renderizados (DLSS Frame Generation: 2x nas RTX 40, até 4x nas RTX 50). Custa 1,5 a 2 GB de VRAM, precisa do DLSS ligado e aumenta a latência.", "Makes frames between the rendered ones (DLSS Frame Generation: 2x on RTX 40, up to 4x on RTX 50). Costs 1.5 to 2 GB of VRAM, needs DLSS on and adds latency.").to_string();
+        if rec.settings.framegen == "0" {
+            text = format!("{text} {}", rec.reasons.framegen);
+        }
+        let row = GfxRow { id: "gfx-fg", title: t!("Geração de quadros", "Frame generation"), list: fg_list, value: &g.framegen, rec: &balanced.framegen, bw: 84., enabled: idle && fg_on, vram: big, perf: (t!("Desempenho: +fps", "Performance: +fps"), SUCCESS), text, note: self.gfx_overridden(&["VICTORY_FRAMEGEN", "VICTORY_FRAMEGEN_X", "VICTORY_FSR_FRAMEGEN"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.framegen = v.into();
+            changed = true;
+        }
+
+        let onoff = [("0", t!("Desligado", "Off")), ("1", t!("Ligado", "On"))];
+        let rt = if g.ray_tracing { "1" } else { "0" };
+        let rt_rec = if balanced.ray_tracing { "1" } else { "0" };
+        let row = GfxRow { id: "gfx-rt", title: "Ray tracing", list: &onoff, value: rt, rec: rt_rec, bw: 100., enabled: idle, vram: big, perf: perf_high, text: tf!("Constrói as estruturas de ray tracing (VICTORY_BVH_BUILDER=1). {}", "Builds the ray tracing structures (VICTORY_BVH_BUILDER=1). {}", rec.reasons.ray_tracing), note: self.gfx_overridden(&["VICTORY_BVH_BUILDER"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.ray_tracing = v == "1";
+            changed = true;
+        }
+
+        let aniso = [("", t!("Do jogo", "Game's")), ("2", "2x"), ("4", "4x"), ("8", "8x"), ("16", "16x")];
+        let row = GfxRow { id: "gfx-af", title: t!("Filtro anisotrópico", "Anisotropic filter"), list: &aniso, value: &g.anisotropy, rec: &balanced.anisotropy, bw: 80., enabled: idle, vram: none, perf: perf_low, text: t!("Deixa nítidas ao longe as texturas vistas de lado (chão, ruas). Do jogo: o filtro que o próprio jogo escolheu. Novo no runtime (VICTORY_ANISOTROPY): o efeito no jogo ainda não foi medido.", "Keeps textures seen at an angle (floors, streets) sharp in the distance. Game's: the filter the game itself chose. New in the runtime (VICTORY_ANISOTROPY): its effect in the game is not measured yet.").into(), note: self.gfx_overridden(&["VICTORY_ANISOTROPY"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.anisotropy = v.into();
+            changed = true;
+        }
+
+        let fps = [("", t!("30 (jogo)", "30 (game)")), ("40", "40"), ("60", "60"), ("120", "120"), ("none", t!("Sem limite", "No cap"))];
+        let row = GfxRow { id: "gfx-fps", title: t!("Limite de fps", "Frame rate cap"), list: &fps, value: &g.fps_limit, rec: &balanced.fps_limit, bw: 86., enabled: idle, vram: none, perf: (t!("Desempenho: só o teto", "Performance: the ceiling only"), TEXT_MUTED), text: t!("O jogo se limita a 30 fps. Os outros valores dão ao runtime esse intervalo de quadros (VICTORY_FRAME_INTERVAL_US, como o FRAME RATE CAP do menu F1); só ajudam se a placa passar de 30.", "The game holds itself to 30 fps. The other values give the runtime that frame interval (VICTORY_FRAME_INTERVAL_US, as the F1 menu's FRAME RATE CAP does); they only help if the card goes past 30.").into(), note: self.gfx_overridden(&["VICTORY_FRAME_INTERVAL_US", "VICTORY_FRAME_INTERVAL_MS", "VICTORY_TITLE_FPS"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.fps_limit = v.into();
+            changed = true;
+        }
+
+        let yesno = [("0", t!("Não", "No")), ("1", t!("Sim", "Yes"))];
+        let row = GfxRow { id: "gfx-vsync", title: "VSync", list: &yesno, value: if g.vsync { "1" } else { "0" }, rec: if balanced.vsync { "1" } else { "0" }, bw: 90., enabled: idle, vram: none, perf: (t!("Desempenho: baixo (latência)", "Performance: low (latency)"), SUCCESS), text: t!("Cada quadro espera a atualização do monitor: sem tearing, mas o fps fica preso à taxa do monitor ou a frações dela. Com geração de quadros fica desligado (VICTORY_VSYNC, novo no runtime).", "Each frame waits for the monitor's refresh: no tearing, but the frame rate is held to the monitor's rate or fractions of it. Stays off with frame generation (VICTORY_VSYNC, new in the runtime).").into(), note: self.gfx_overridden(&["VICTORY_VSYNC"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.vsync = v == "1";
+            changed = true;
+        }
+
+        let heat = [("0", t!("Desligados", "Off")), ("1", t!("Ligados", "On"))];
+        let row = GfxRow { id: "gfx-heat", title: t!("Calor/distorção e decalques", "Heat haze and decals"), list: &heat, value: if g.heat_decals { "1" } else { "0" }, rec: if balanced.heat_decals { "1" } else { "0" }, bw: 104., enabled: idle, vram: none, perf: (t!("Desempenho: alto (11,85 ms)", "Performance: high (11.85 ms)"), DANGER), text: t!("Os shaders de distorção de calor e de desfragmentação de decalques custaram 11,85 ms por quadro e borram a imagem: por padrão ficam de fora, com o mesmo valor do HEAT HAZE AND DECAL DEFRAG do menu F1 (VICTORY_LEAVE_OUT).", "The heat haze and decal defrag shaders cost 11.85 ms a frame and smear the picture: by default they are left out, with the same value as the F1 menu's HEAT HAZE AND DECAL DEFRAG (VICTORY_LEAVE_OUT).").into(), note: self.gfx_overridden(&["VICTORY_LEAVE_OUT"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.heat_decals = v == "1";
+            changed = true;
+        }
+
+        if changed {
+            self.set_gfx(&next);
+        }
+    }
+
+    /// The Avançado overrides of an item's variables, as a note (None: none).
+    fn gfx_overridden(&self, vars: &[&str]) -> Option<String> {
+        let set: Vec<String> = vars.iter().filter_map(|k| self.cfg.overrides.get(*k).map(|v| format!("{k}={}", if v.is_empty() { t!("(removida)", "(removed)") } else { v }))).collect();
+        (!set.is_empty()).then(|| tf!("Avançado substitui este item: {} (vale por último).", "Advanced overrides this item: {} (it applies last).", set.join(", ")))
+    }
+
+    /// The VRAM estimate: the total against the card's budget, a bar by part, the verdict, and
+    /// what the community measured.
+    fn vram_card(&mut self, ui: &mut Ui, w: f32, g: &crate::graphics::Gfx, hw: &crate::hw::Hardware) {
+        use crate::graphics::{self as gx, dec1, Fill};
+        let budget = gx::budget_gb(hw.gpu.vram_gb);
+        let e = gx::estimate(g, budget);
+        let total = e.total();
+        let (tone, verdict) = match e.fill() {
+            Fill::Room => (SUCCESS, t!("Cabe com folga.", "Fits with room to spare.")),
+            Fill::Tight => (WARNING, t!("No limite: a guarda de VRAM reduz mips quando aperta.", "At the limit: the VRAM guard trims mips when it gets tight.")),
+            Fill::Over => (DANGER, t!("Acima do orçamento: o excesso vai para a memória compartilhada (RAM travada) e o jogo pode travar.", "Over the budget: the rest goes to shared memory (locked RAM) and the game may hang.")),
+        };
+        let insight = self.insight.clone();
+        glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(tone), |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 10.;
+            let r = take(ui, iw, 26.);
+            let p = ui.painter().clone();
+            icon(&p, Icon::Display, pos2(r.min.x + 10., r.center().y), 18., tone);
+            p.text(pos2(r.min.x + 30., r.center().y), Align2::LEFT_CENTER, t!("Memória de vídeo", "Video memory"), font(15.5, "semibold"), TEXT);
+            let head = tf!("Estimativa: ~{} GB de {} GB (orçamento da placa)", "Estimate: ~{} GB of {} GB (the card's budget)", dec1(total), dec1(budget));
+            let hf = font(14.5, "semibold");
+            let title_w = text_width(ui, t!("Memória de vídeo", "Video memory"), font(15.5, "semibold")) + 50.;
+            p.text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, fit(ui, &head, hf.clone(), iw - title_w), hf, mix(tone, TEXT, 0.35));
+            // the bar: a part per colour, the budget as a line, what is over it tinted
+            let bar = take(ui, iw, 22.);
+            let scale = total.max(budget) * 1.06;
+            let x_of = |gb: f32| bar.min.x + bar.width() * (gb / scale).clamp(0., 1.);
+            p.rect_filled(bar, 11., black(0.32));
+            let mut at = 0.;
+            let n = e.parts.len();
+            for (k, (part, gb)) in e.parts.iter().enumerate() {
+                let seg = Rect::from_min_max(pos2(x_of(at), bar.min.y), pos2(x_of(at + gb), bar.max.y));
+                let cr = egui::CornerRadius { nw: if k == 0 { 11 } else { 0 }, sw: if k == 0 { 11 } else { 0 }, ne: if k + 1 == n { 11 } else { 0 }, se: if k + 1 == n { 11 } else { 0 } };
+                p.rect_filled(seg, cr, part_color(*part));
+                at += gb;
+            }
+            if total > budget {
+                let over = Rect::from_min_max(pos2(x_of(budget), bar.min.y), pos2(x_of(total), bar.max.y));
+                p.rect_filled(over, egui::CornerRadius { nw: 0, sw: 0, ne: 11, se: 11 }, fade(DANGER, 0.45));
+            }
+            p.rect_stroke(bar, 11., Stroke::new(1.0_f32, white(0.14)), egui::StrokeKind::Inside);
+            let bx = x_of(budget);
+            p.line_segment([pos2(bx, bar.min.y - 5.), pos2(bx, bar.max.y + 5.)], Stroke::new(2.0_f32, TEXT));
+            // the legend
+            let lf = font(12.5, "regular");
+            let items: Vec<(egui::Color32, String)> = e
+                .parts
+                .iter()
+                .map(|(part, gb)| {
+                    let name = match (part, e.auto_mip) {
+                        (crate::graphics::Part::Textures, Some(m)) => tf!("{} (auto ≈ mip {m})", "{} (auto ≈ mip {m})", part.label()),
+                        _ => part.label().to_string(),
+                    };
+                    (part_color(*part), format!("{name} {} GB", dec1(*gb)))
+                })
+                .chain(std::iter::once((TEXT, tf!("orçamento {} GB", "budget {} GB", dec1(budget)))))
+                .collect();
+            let mut rows: Vec<Vec<(egui::Color32, String, f32)>> = vec![Vec::new()];
+            let mut x = 0.;
+            for (c, t) in items {
+                let tw = text_width(ui, &t, lf.clone()) + 18.;
+                if x + tw > iw && x > 0. {
+                    rows.push(Vec::new());
+                    x = 0.;
+                }
+                x += tw + 14.;
+                if let Some(last) = rows.last_mut() {
+                    last.push((c, t, tw));
+                }
+            }
+            for row in rows {
+                let r = take(ui, iw, 18.);
+                let mut x = r.min.x;
+                for (c, t, tw) in row {
+                    if c == TEXT {
+                        p.line_segment([pos2(x + 5., r.min.y + 3.), pos2(x + 5., r.max.y - 3.)], Stroke::new(2.0_f32, c));
+                    } else {
+                        p.rect_filled(Rect::from_center_size(pos2(x + 5., r.center().y), vec2(10., 10.)), 3., c);
+                    }
+                    p.text(pos2(x + 16., r.center().y), Align2::LEFT_CENTER, t, lf.clone(), TEXT_MUTED);
+                    x += tw + 14.;
+                }
+            }
+            para(ui, iw, verdict, 13.5, tone);
+            para(ui, iw, t!("É uma estimativa do launcher, não uma medição: os números vêm das medições do projeto numa RTX 4060 8 GB (Series S + mip 1 + DLSS Desempenho fica no orçamento de ~7,1 GB; Series X, geração de quadros ou ray tracing o esgotaram). O uso real muda com a cena; o filtro anisotrópico, o limite de fps e o VSync não pesam na VRAM.", "This is the launcher's estimate, not a measurement: the numbers come from the project's measurements on an RTX 4060 8 GB (Series S + mip 1 + DLSS Performance sits at the ~7.1 GB budget; Series X, frame generation or ray tracing ran out of it). Real use changes with the scene; the anisotropic filter, the frame rate cap and VSync do not weigh on VRAM."), 12.5, TEXT_FAINT);
+            if let Some(i) = &insight {
+                let console = if i.console == "series-x" { "Series X" } else { "Series S" };
+                let fg = if i.framegen != "0" && !i.framegen.is_empty() { tf!(" · geração {}x", " · frame generation {}x", i.framegen) } else { String::new() };
+                let fps = i.median_fps.map(|f| tf!(", {} fps de mediana", ", {} fps median", dec1(f as f32))).unwrap_or_default();
+                let line = tf!(
+                    "Medido pela comunidade ({} sessões em PCs com VRAM {} GB / RAM {} GB): a combinação mais estável é {console} · DLSS {} · mip {}{fg}{fps}, {}% das sessões terminaram em falha.",
+                    "Measured by the community ({} sessions on PCs with VRAM {} GB / RAM {} GB): the most stable combination is {console} · DLSS {} · mip {}{fg}{fps}, {}% of the sessions ended in a failure.",
+                    i.sessions,
+                    i.vram_class,
+                    i.ram_class,
+                    config::label(&DLSS, &i.dlss),
+                    i.mip_drop,
+                    dec1((i.crash_rate * 100.) as f32)
+                );
+                para(ui, iw, &line, 12.5, ACCENT);
+            }
+        });
+    }
+
     // ------------------------------------------------------------------ checks
 
     pub(crate) fn check_cards(&mut self, ui: &mut Ui, w: f32) {
@@ -971,9 +1237,16 @@ impl App {
         }
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let idle = self.job.is_none() && self.running.is_none() && game_ok;
-        for (k, cmd) in cmds.iter().enumerate() {
+        // the quick preparation first (it needs both commands), then victory.exe's own
+        let mut options: Vec<&str> = Vec::new();
+        if cmds.contains(&"shaders") && cmds.contains(&"warm") {
+            options.push("quick");
+        }
+        options.extend(cmds.iter().copied());
+        for (k, cmd) in options.iter().enumerate() {
             let (title, desc) = match *cmd {
-                "preload" => (t!("Preparar tudo (preload)", "Prepare everything (preload)"), t!("shaders e depois warm sobre a pasta do jogo, mais as pipelines do carregamento guardadas na biblioteca que os inícios usam. O mesmo que o PRELOAD SHADERS do menu F1. Pode demorar.", "shaders and then warm over the game folder, plus the loading pipelines kept in the library the starts use. The same as the F1 menu's PRELOAD SHADERS. It can take a while.")),
+                "quick" => (t!("Preparação rápida (recomendado)", "Quick preparation (recommended)"), t!("Traduz os shaders e monta só as pipelines que o jogo já usou nas suas sessões. Leva uns 6 minutos (medido numa RTX 4060; depende do processador) e cobre o que você já jogou; lugares novos compilam na primeira vez que aparecem.", "Translates the shaders and builds only the pipelines the game has used in your sessions. It takes about 6 minutes (measured on an RTX 4060; it depends on the processor) and covers what you have played; new places compile the first time they show up.")),
+                "preload" => (t!("Preparação completa (preload)", "Full preparation (preload)"), t!("Shaders e todas as pipelines que o jogo já criou (dezenas de milhares), mais as do carregamento na biblioteca que os inícios usam. O mesmo que o PRELOAD SHADERS do menu F1. Pode levar meia hora ou mais.", "Shaders and every pipeline the game has ever created (tens of thousands), plus the loading ones in the library the starts use. The same as the F1 menu's PRELOAD SHADERS. It can take half an hour or more.")),
                 "shaders" => (t!("Só os shaders", "Only the shaders"), t!("Traduz todos os shaders do jogo para o cache: alguns minutos, uma vez por mudança do tradutor.", "Translates all of the game's shaders into the cache: a few minutes, once per translator change.")),
                 _ => (t!("Só as pipelines (warm)", "Only the pipelines (warm)"), t!("Cria no cache do driver as pipelines que as sessões anteriores anotaram (VICTORY_PIPELINE_BOOK=1). Continua de onde parou.", "Creates in the driver's cache the pipelines earlier sessions noted (VICTORY_PIPELINE_BOOK=1). Continues where it stopped.")),
             };
@@ -986,7 +1259,11 @@ impl App {
             para_at(&p, pos2(r.min.x + 22., r.min.y + 42.), text_w, desc, 13., TEXT_MUTED);
             let b = Rect::from_min_size(pos2(r.max.x - 20. - 156., r.center().y - 20.), vec2(156., 40.));
             if button(ui, b, ("prep", k), t!("Iniciar", "Start"), if k == 0 { Kind::Primary } else { Kind::Secondary }, idle, Some(Icon::Play)) {
-                self.start_prep(cmd);
+                if *cmd == "quick" {
+                    self.start_prep_quick();
+                } else {
+                    self.start_prep(cmd);
+                }
             }
         }
         if !game_ok {
@@ -1504,7 +1781,7 @@ impl App {
 
     // ------------------------------------------------------------------ session reports
 
-    /// The consent switch (off by default), what is sent, the preview, "Apagar meus dados".
+    /// The session-report switch (on by default), what is sent, the preview, "Apagar meus dados".
     fn sessions_card(&mut self, ui: &mut Ui, w: f32) {
         let mut on = self.cfg.share_sessions;
         let mut act = None;
@@ -1517,8 +1794,8 @@ impl App {
                 &mut on,
                 t!("Enviar relatórios das sessões para ajudar a otimizar o Project Alpha", "Send session reports to help optimize Project Alpha"),
                 t!(
-                    "Desligado até você ligar. Depois de cada sessão vai para o servidor do projeto: o hardware (GPU, VRAM, RAM, CPU, Windows), as configurações usadas, o tipo de controle, a duração, o motivo do fim, o FPS, a VRAM usada e um trecho do log (avisos, erros e o final). Sem nome de usuário, nome do PC, pastas ou e-mails: são trocados por marcadores antes de sair.",
-                    "Off until you turn it on. After each session it goes to the project's server: the hardware (GPU, VRAM, RAM, CPU, Windows), the settings used, the controller type, the duration, why it ended, the FPS, the VRAM used and part of the log (warnings, errors and the end). No user name, PC name, folders or e-mails: they are replaced by placeholders before anything leaves."
+                    "Ligado por padrão; desligue quando quiser. Depois de cada sessão vai para o servidor do projeto: o hardware (GPU, VRAM, RAM, CPU, Windows), as configurações usadas, o tipo de controle, a duração, o motivo do fim, o FPS, a VRAM usada e um trecho do log (avisos, erros e o final). Sem nome de usuário, nome do PC, pastas ou e-mails: são trocados por marcadores antes de sair.",
+                    "On by default; turn it off any time. After each session it goes to the project's server: the hardware (GPU, VRAM, RAM, CPU, Windows), the settings used, the controller type, the duration, why it ended, the FPS, the VRAM used and part of the log (warnings, errors and the end). No user name, PC name, folders or e-mails: they are replaced by placeholders before anything leaves."
                 ),
             ) {
                 act = Some(0);
@@ -2135,9 +2412,23 @@ impl App {
         }
     }
 
+    /// Controle: the pads and the live test first (or the mapping wizard), the options after.
     fn pad_page(&mut self, ui: &mut Ui, w: f32) {
         let w = w.min(1000.);
-        // options
+        if !self.pad_note.0.is_empty() {
+            let (t, l) = self.pad_note.clone();
+            para(ui, w, &t, 13., level_color(l));
+        }
+        if self.pad_wizard.is_some() {
+            self.wizard_card(ui, w);
+        } else {
+            self.pad_live(ui, w);
+        }
+        heading(ui, w, t!("Opções", "Options"));
+        self.pad_options(ui, w);
+    }
+
+    fn pad_options(&mut self, ui: &mut Ui, w: f32) {
         let mut generic = self.cfg.pad_generic;
         let layout_now = self.cfg.pad_layout.clone();
         let mut dz = self.cfg.pad_deadzone;
@@ -2149,7 +2440,23 @@ impl App {
             ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, t!("Botões sem mapeamento", "Buttons without a mapping"), font(14., "semibold"), TEXT);
             let sel = if layout_now == "xbox" { 1 } else { 0 };
             let pick = segmented(ui, Rect::from_min_size(pos2(r.max.x - 360f32.min(iw * 0.6), r.min.y), vec2(360f32.min(iw * 0.6), 36.)), "pad-layout", &[t!("Estilo PlayStation", "PlayStation style"), t!("Estilo Xbox", "Xbox style")], Some(sel), generic);
-            para(ui, iw, t!("Estilo PlayStation: botão 1 = Y, 2 = B, 3 = A, 4 = X (o comum em controles genéricos). Estilo Xbox: 1 = A, 2 = B, 3 = X, 4 = Y. Um controle mapeado no assistente usa o mapeamento.", "PlayStation style: button 1 = Y, 2 = B, 3 = A, 4 = X (the usual on generic controllers). Xbox style: 1 = A, 2 = B, 3 = X, 4 = Y. A controller mapped in the wizard uses its mapping."), 12.5, TEXT_MUTED);
+            // which game button each numbered button presses, in the game's (Xbox) glyphs
+            let r = take(ui, iw, 34.);
+            let order: [&'static str; 4] = if layout_now == "xbox" { ["a", "b", "x", "y"] } else { ["y", "b", "a", "x"] };
+            let alpha = if generic { 1. } else { 0.45 };
+            let mut x = r.min.x;
+            for (k, target) in order.iter().enumerate() {
+                let f = font(13., "semibold");
+                let label = tf!("Botão {}", "Button {}", k + 1);
+                let lw = text_width(ui, &label, f.clone());
+                ui.painter().text(pos2(x, r.center().y), Align2::LEFT_CENTER, &label, f, fade(TEXT_MUTED, alpha));
+                icon(ui.painter(), Icon::Chevron, pos2(x + lw + 12., r.center().y), 11., fade(TEXT_FAINT, alpha));
+                if let Some(g) = crate::padart::glyph_for(crate::pad::Kind::Xbox, target) {
+                    crate::padart::glyph_tinted(ui, g, pos2(x + lw + 34., r.center().y), 28., fade(TEXT, alpha), false);
+                }
+                x += lw + 70.;
+            }
+            para(ui, iw, t!("O botão do jogo que cada botão numerado de um controle genérico aperta. O estilo PlayStation é o comum em controles genéricos; um controle mapeado no assistente usa o mapeamento.", "The game button each numbered button of a generic controller presses. PlayStation style is the usual one on generic controllers; a controller mapped in the wizard uses its mapping."), 12.5, TEXT_MUTED);
             hairline(ui, iw);
             let r = take(ui, iw, 24.);
             ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Zona morta dos analógicos", "Stick dead zone"), font(14., "semibold"), TEXT);
@@ -2171,19 +2478,34 @@ impl App {
             self.cfg.pad_deadzone = (dz * 100.).round() / 100.;
             self.save_choices();
         }
-        if !self.pad_note.0.is_empty() {
-            let (t, l) = self.pad_note.clone();
-            para(ui, w, &t, 13., level_color(l));
-        }
-        if self.pad_wizard.is_some() {
-            self.wizard_card(ui, w);
-            return;
-        }
+    }
 
-        // the pads
+    /// The connected pads and the live test (the controllers it knows when none is connected).
+    fn pad_live(&mut self, ui: &mut Ui, w: f32) {
         heading(ui, w, t!("Controles conectados", "Connected controllers"));
         if self.pads.is_empty() {
             glass_card(ui, w, |ui, iw| para(ui, iw, t!("Nenhum controle encontrado. Conecte um controle (a lista se atualiza sozinha a cada segundo).", "No controller found. Connect one (the list refreshes itself every second)."), 13.5, TEXT_MUTED));
+            // the controllers it knows, to look at until one is connected
+            heading(ui, w, t!("Teste ao vivo", "Live test"));
+            let mut kind = self.pad_preview;
+            let top = ui.cursor().min.y;
+            glass_card(ui, w, |ui, iw| {
+                ui.spacing_mut().item_spacing.y = 10.;
+                let r = take(ui, iw, 36.);
+                let sw = 420f32.min(iw);
+                let kinds = [crate::pad::Kind::Xbox, crate::pad::Kind::PlayStation, crate::pad::Kind::Generic];
+                let sel = kinds.iter().position(|k| *k == kind);
+                if let Some(k) = segmented(ui, Rect::from_center_size(r.center(), vec2(sw, 36.)), "pad-preview", &["Xbox", "PlayStation", t!("Genérico", "Generic")], sel, true) {
+                    kind = kinds[k];
+                }
+                let area = take(ui, iw, live_height(iw));
+                let s = if self.pad_demo { crate::pad::State::demo() } else { crate::pad::State::default() };
+                crate::padart::controller(ui, area, kind, &s, ui.id().with("pad-art"));
+                let r = take(ui, iw, 20.);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, t!("Conecte um controle para ver os botões acenderem aqui.", "Connect a controller to see its buttons light up here."), font(13., "regular"), TEXT_MUTED);
+            });
+            self.pad_preview = kind;
+            self.live_scroll(ui, top);
             return;
         }
         let pads = self.pads.clone();
@@ -2197,7 +2519,7 @@ impl App {
             let meta = match p.kind {
                 crate::pad::Kind::Xbox => t!("Lido pelo XInput do jogo; não precisa de mapeamento.", "Read by the game's XInput; no mapping needed.").to_string(),
                 crate::pad::Kind::PlayStation => tf!("{} · lido pelo leitor de PlayStation (HID) do jogo.", "{} · read by the game's PlayStation (HID) reader.", p.id()),
-                crate::pad::Kind::Generic => format!("{} · GUID SDL {} · {}", p.id(), crate::pad::sdl_guid(p.vendor, p.product), if mapped { t!("mapeado no assistente", "mapped in the wizard") } else { t!("sem mapeamento (usa o estilo acima)", "no mapping (uses the style above)") }),
+                crate::pad::Kind::Generic => format!("{} · GUID SDL {} · {}", p.id(), crate::pad::sdl_guid(p.vendor, p.product), if mapped { t!("mapeado no assistente", "mapped in the wizard") } else { t!("sem mapeamento (usa o estilo em Opções)", "no mapping (uses the style in Options)") }),
             };
             let r = take(ui, w, 70.);
             let id = ui.id().with(("pad", k));
@@ -2207,7 +2529,10 @@ impl App {
             let style = if sel { Style::CARD.hovered(1.).rimmed(ACCENT) } else { Style::CARD.hovered(h) };
             let pnt = ui.painter().clone();
             glass::paint(&pnt, r, RADIUS_CARD, &style);
-            icon_tile(&pnt, pos2(r.min.x + 36., r.center().y), 40., Icon::Gamepad, TEXT, if sel { 1. } else { h });
+            let tc = pos2(r.min.x + 36., r.center().y);
+            let glow = if sel { 1. } else { h };
+            glass::paint(&pnt, Rect::from_center_size(tc, vec2(44., 44.)), RADIUS_MD, &Style { fill: 0.06 + 0.04 * glow, rim: 0.14 + 0.08 * glow, ..Style::GLASS });
+            crate::padart::controller_icon(ui, p.kind, tc + vec2(0., 1.), 30., if sel { TEXT } else { mix(TEXT_MUTED, TEXT, h) });
             let chip_w = glass::chip_width(ui, kind, true);
             glass::chip(&pnt, pos2(r.max.x - 18. - chip_w, r.center().y), kind, Some(tone));
             let tw = r.width() - 68. - chip_w - 40.;
@@ -2225,13 +2550,14 @@ impl App {
         let Some(p) = pads.get(self.pad_sel).cloned() else { return };
         heading(ui, w, t!("Teste ao vivo", "Live test"));
         ui.ctx().request_repaint();
-        let state = self.pad_state(&p);
+        let state = if self.pad_demo { Some((crate::pad::State::demo(), None)) } else { self.pad_state(&p) };
         let generic = p.kind == crate::pad::Kind::Generic;
         let mut start = false;
+        let top = ui.cursor().min.y;
         glass_card(ui, w, |ui, iw| {
-            let r = take(ui, iw, 250.);
+            let area = take(ui, iw, live_height(iw));
             let s = state.map(|(s, _)| s).unwrap_or_default();
-            pad_diagram(ui.painter(), Rect::from_center_size(r.center(), vec2(r.width().min(520.), 240.)), &s);
+            crate::padart::controller(ui, area, p.kind, &s, ui.id().with("pad-art"));
             if let Some((_, Some(info))) = state {
                 let pressed: Vec<String> = (0..32).filter(|b| info.buttons & (1 << b) != 0).map(|b| format!("b{b}")).collect();
                 let axes: Vec<String> = ["x", "y", "z", "r", "u", "v"].iter().zip(info.axes).map(|(n, v)| format!("{n} {v}")).collect();
@@ -2243,8 +2569,17 @@ impl App {
                 start = button(ui, Rect::from_min_size(r.min, vec2(260., 42.)), "pad-map", if self.pad_mapped(&p).is_some() { t!("Mapear de novo", "Map again") } else { t!("Mapear este controle", "Map this controller") }, Kind::Primary, true, Some(Icon::Gamepad));
             }
         });
+        self.live_scroll(ui, top);
         if start {
             self.wizard_start(p);
+        }
+    }
+
+    /// `--pad-scroll` (screenshots): keeps the live test card, from `top` to here, in view.
+    fn live_scroll(&self, ui: &mut Ui, top: f32) {
+        if self.pad_scroll {
+            let r = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().min.y);
+            ui.scroll_to_rect(r, Some(egui::Align::Max));
         }
     }
 
@@ -2253,6 +2588,7 @@ impl App {
         let total = crate::pad::STEPS.len();
         let step = wz.step;
         let name = wz.pad.name.clone();
+        let kind = wz.pad.kind;
         let done = step >= total;
         let settle = wz.settle;
         let got = wz.got.clone();
@@ -2266,13 +2602,18 @@ impl App {
                 para(ui, iw, t!("Pronto. Confira e salve: a linha vai para gamepad-mappings.txt e o jogo a usa no próximo início (VICTORY_PAD_MAPPINGS).", "Done. Check and save: the line goes into gamepad-mappings.txt and the game uses it at the next start (VICTORY_PAD_MAPPINGS)."), 14., TEXT);
             } else {
                 let target = crate::pad::STEPS[step];
-                let prompt = crate::pad::prompt(target);
-                let r = take(ui, iw, 40.);
-                ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, tf!("Passo {} de {total}", "Step {} of {total}", step + 1), font(13., "semibold"), TEXT_MUTED);
+                let prompt = crate::pad::prompt(target, kind);
+                let r = take(ui, iw, 72.);
+                // the button's glyph in a glass tile, the step and the prompt beside it
+                let tc = pos2(r.min.x + 36., r.center().y);
+                glass::paint(ui.painter(), Rect::from_center_size(tc, vec2(72., 72.)), RADIUS_CARD, &Style { fill: 0.06, rim: 0.20, shadow: 0.3, ..Style::GLASS });
+                crate::padart::prompt_glyph(ui, kind, target, tc, 50.);
+                ui.painter().text(pos2(r.min.x + 92., r.center().y - 15.), Align2::LEFT_CENTER, tf!("Passo {} de {total}", "Step {} of {total}", step + 1), font(13., "semibold"), TEXT_MUTED);
                 let t = ui.input(|i| i.time) as f32;
                 let pulse = 0.6 + 0.4 * (t * 3.).sin().abs();
                 let pf = font(22., "bold");
-                ui.painter().text(pos2(r.min.x + 120., r.center().y), Align2::LEFT_CENTER, format!("{prompt}…"), pf, fade(TEXT, if settle { 0.5 } else { pulse }));
+                let shown = fit(ui, &format!("{prompt}…"), pf.clone(), iw - 96.);
+                ui.painter().text(pos2(r.min.x + 92., r.center().y + 11.), Align2::LEFT_CENTER, shown, pf, fade(TEXT, if settle { 0.5 } else { pulse }));
                 para(ui, iw, if settle { t!("Solte o controle…", "Let go of the controller…") } else { t!("Esperando o controle (as teclas não contam). Se ele não tiver esse botão, pule.", "Waiting for the controller (keys do not count). If it has no such button, skip.") }, 12.5, TEXT_MUTED);
                 let _ = target;
             }
@@ -2655,6 +2996,8 @@ impl App {
             glass_card(ui, w, |ui, iw| para(ui, iw, t!("Este victory.exe não tem o comando de preparação: o jogo vai traduzir os shaders enquanto roda (as primeiras sessões travam mais). Pode seguir.", "This victory.exe has no preparation command: the game will translate the shaders while it runs (the first sessions stutter more). You can go on."), 13.5, WARNING));
             return;
         }
+        // the quick preparation when this victory.exe has both of its commands
+        let quick = cmds.contains(&"shaders") && cmds.contains(&"warm");
         let cmd = if cmds.contains(&"preload") { "preload" } else { "shaders" };
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let idle = self.job.is_none() && self.running.is_none() && game_ok;
@@ -2663,7 +3006,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.;
             let r = take(ui, iw, 24.);
             ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Preparar os shaders agora (recomendado)", "Prepare the shaders now (recommended)"), font(15.5, "semibold"), TEXT);
-            para(ui, iw, t!("Leva alguns minutos (depende mais do processador) e só precisa de novo depois de atualizar o tradutor ou o driver de vídeo. Pode parar quando quiser: da próxima vez continua de onde parou. Dá para avançar no assistente enquanto prepara; só não abra o jogo junto.", "It takes a few minutes (mostly up to the processor) and is only needed again after updating the translator or the graphics driver. You can stop whenever you want: next time it goes on from where it stopped. You can move on in the wizard while it prepares; just do not open the game at the same time."), 13., TEXT_MUTED);
+            para(ui, iw, t!("Traduz os shaders e monta as pipelines que o jogo já usou nas suas sessões: leva uns 6 minutos (depende do processador) e só precisa de novo depois de atualizar o tradutor ou o driver de vídeo. Pode parar quando quiser: da próxima vez continua de onde parou. Dá para avançar no assistente enquanto prepara; só não abra o jogo junto.", "Translates the shaders and builds the pipelines the game has used in your sessions: it takes about 6 minutes (it depends on the processor) and is only needed again after updating the translator or the graphics driver. You can stop whenever you want: next time it goes on from where it stopped. You can move on in the wizard while it prepares; just do not open the game at the same time."), 13., TEXT_MUTED);
             let r = take(ui, iw, 44.);
             let start = button(ui, Rect::from_min_size(r.min, vec2(230., 44.)), "wiz-prep", t!("Preparar agora", "Prepare now"), Kind::Primary, idle, Some(Icon::Play));
             let flip = toggle_row(ui, iw, "wiz-prep-light", &mut light, t!("Deixar metade da CPU livre", "Leave half of the CPU free"), t!("Demora mais, mas o PC continua usável enquanto prepara.", "Takes longer, but the PC stays usable while it prepares."));
@@ -2674,12 +3017,16 @@ impl App {
             self.save();
         }
         if start {
-            self.start_prep(cmd);
+            if quick {
+                self.start_prep_quick();
+            } else {
+                self.start_prep(cmd);
+            }
         }
         if !game_ok {
             para(ui, w, t!("Escolha a pasta do jogo primeiro (passo 1).", "Choose the game folder first (step 1)."), 13., WARNING);
         }
-        para(ui, w, t!("Depois de jogar uma ou duas vezes, rode \"Preparar tudo\" em Shaders e pipelines: aí ele também monta as pipelines que as sessões anotaram, e o início fica ainda mais liso.", "After playing once or twice, run \"Prepare everything\" in Shaders and pipelines: then it also builds the pipelines the sessions noted, and the start gets smoother still."), 12.5, TEXT_FAINT);
+        para(ui, w, t!("Depois de jogar uma ou duas vezes, rode a preparação rápida de novo em Shaders e pipelines: ela passa a montar também o que essas sessões usaram. A preparação completa, com todas as pipelines, fica lá para quando houver tempo.", "After playing once or twice, run the quick preparation again in Shaders and pipelines: it then also builds what those sessions used. The full preparation, with every pipeline, is there for when there is time."), 12.5, TEXT_FAINT);
         if self.job.is_some() || self.job_result.is_some() {
             self.job_panel(ui, w);
         }
@@ -2725,10 +3072,10 @@ impl App {
             (
                 t!("O jeito mais liso de jogar", "The smoothest way to play"),
                 &[
-                    t!("1. Antes da primeira vez: clique em Preparar agora, aqui. Leva alguns minutos. Não abra o jogo ao mesmo tempo (os dois juntos esgotam a memória). Se precisar parar, pode: da próxima vez continua de onde parou.", "1. Before the first time: click Prepare now, here. It takes a few minutes. Do not open the game at the same time (both together run out of memory). If you need to stop, you can: next time it goes on from where it stopped."),
+                    t!("1. Antes da primeira vez: clique em Preparar agora, aqui. Leva uns 6 minutos. Não abra o jogo ao mesmo tempo (os dois juntos esgotam a memória). Se precisar parar, pode: da próxima vez continua de onde parou.", "1. Before the first time: click Prepare now, here. It takes about 6 minutes. Do not open the game at the same time (both together run out of memory). If you need to stop, you can: next time it goes on from where it stopped."),
                     t!("2. Jogue uma ou duas sessões. Durante o jogo, o Project Alpha anota quais pipelines o jogo realmente usa.", "2. Play once or twice. While you play, Project Alpha notes which pipelines the game really uses."),
-                    t!("3. Depois rode \"Preparar tudo\" em Shaders e pipelines. Ele monta antes as pipelines anotadas, e o começo das próximas sessões fica bem mais liso.", "3. Then run \"Prepare everything\" in Shaders and pipelines. It builds the noted pipelines ahead of time, and the start of the next sessions gets much smoother."),
-                    t!("4. Depois de atualizar o Project Alpha ou o driver de vídeo: rode \"Preparar tudo\" de novo, pelo launcher ou no jogo com F1 → PRELOAD SHADERS (o jogo fecha, prepara numa janela e abre de novo sozinho).", "4. After updating Project Alpha or the graphics driver: run \"Prepare everything\" again, from the launcher or in the game with F1 → PRELOAD SHADERS (the game closes, prepares in a window and opens again by itself)."),
+                    t!("3. Depois rode a \"Preparação rápida\" de novo em Shaders e pipelines. Ela monta antes as pipelines que essas sessões usaram, em uns 6 minutos, e o começo das próximas sessões fica bem mais liso. A \"Preparação completa\" monta todas as que o jogo já criou (dezenas de milhares): bom para deixar rodando quando houver tempo.", "3. Then run the \"Quick preparation\" again in Shaders and pipelines. It builds ahead of time the pipelines those sessions used, in about 6 minutes, and the start of the next sessions gets much smoother. The \"Full preparation\" builds every one the game has created (tens of thousands): good to leave running when there is time."),
+                    t!("4. Depois de atualizar o Project Alpha ou o driver de vídeo: rode a preparação de novo, pelo launcher ou no jogo com F1 → PRELOAD SHADERS (essa é a completa: o jogo fecha, prepara numa janela e abre de novo sozinho).", "4. After updating Project Alpha or the graphics driver: run the preparation again, from the launcher or in the game with F1 → PRELOAD SHADERS (that one is the full one: the game closes, prepares in a window and opens again by itself)."),
                     t!("Dicas: com 16 GB de RAM, feche o navegador e outros programas pesados antes de preparar e antes de jogar. Para usar o PC enquanto prepara, ligue \"Deixar metade da CPU livre\": demora mais, mas o PC não fica lento.", "Tips: with 16 GB of RAM, close the browser and other heavy programs before preparing and before playing. To use the PC while it prepares, turn on \"Leave half of the CPU free\": it takes longer, but the PC does not slow down."),
                 ],
             ),
@@ -2874,59 +3221,72 @@ impl App {
     }
 }
 
-/// A glass controller lighting what is pressed.
-fn pad_diagram(p: &egui::Painter, r: Rect, s: &crate::pad::State) {
-    let c = r.center();
-    let lit = |on: bool| if on { ACCENT_A } else { white(0.10) };
-    // the body: one glass capsule
-    let body = Rect::from_center_size(c + vec2(0., 14.), vec2(r.width() * 0.8, r.height() * 0.7));
-    glass::paint(p, body, body.height() * 0.5, &Style { fill: 0.12, shadow: 0.5, ..Style::GLASS });
-    // triggers and shoulders
-    for (gx, tv, sh) in [(-1f32, s.lt, s.pressed("leftshoulder")), (1., s.rt, s.pressed("rightshoulder"))] {
-        let x = c.x + gx * r.width() * 0.27;
-        let tr = Rect::from_center_size(pos2(x, r.min.y + 14.), vec2(64., 18.));
-        p.rect_filled(tr, 9., white(0.08));
-        p.rect_stroke(tr, 9., Stroke::new(1.0_f32, white(0.25)), egui::StrokeKind::Inside);
-        if tv > 0.02 {
-            glass::accent_fill(p, Rect::from_min_size(tr.min, vec2(tr.width() * tv.clamp(0., 1.), tr.height())), 9., Color32::WHITE);
+/// One item of the Gráficos page: its choices (value, label), the value now and the
+/// recommended one, the impact badges, the explanation and a note (Avançado).
+struct GfxRow<'a> {
+    id: &'static str,
+    title: &'a str,
+    list: &'a [(&'a str, &'a str)],
+    value: &'a str,
+    rec: &'a str,
+    /// The width of one choice.
+    bw: f32,
+    enabled: bool,
+    vram: (&'a str, Color32),
+    perf: (&'a str, Color32),
+    text: String,
+    note: Option<String>,
+}
+
+/// Draws a [`GfxRow`]; the value picked, if one was.
+fn gfx_row<'a>(ui: &mut Ui, w: f32, row: &GfxRow<'a>) -> Option<&'a str> {
+    let seg_w = (row.list.len() as f32 * row.bw + 6.).min(w * 0.58);
+    let text_w = w - 44.;
+    let note_h = row.note.as_ref().map_or(0., |n| text_height(ui, n, 12.5, text_w) + 6.);
+    let text_h = text_height(ui, &row.text, 13., text_w);
+    let r = take(ui, w, 96. + text_h + note_h);
+    let p = ui.painter().clone();
+    glass::panel(&p, r);
+    let tf = font(15.5, "semibold");
+    p.text(pos2(r.min.x + 22., r.min.y + 30.), Align2::LEFT_CENTER, fit(ui, row.title, tf.clone(), r.width() - seg_w - 60.), tf, TEXT);
+    // the badges, then the recommendation when the value is another
+    let mut x = r.min.x + 22.;
+    let y = r.min.y + 62.;
+    let label_of = |v: &str| row.list.iter().find(|(k, _)| *k == v).map(|(_, l)| *l);
+    let rec_chip = (row.value != row.rec).then(|| label_of(row.rec).map(|l| tf!("recomendado: {l}", "recommended: {l}"))).flatten();
+    for (text, tone) in [(row.vram.0.to_string(), row.vram.1), (row.perf.0.to_string(), row.perf.1)].into_iter().chain(rec_chip.map(|c| (c, WARNING))) {
+        let cw = glass::chip_width(ui, &text, true);
+        if x + cw > r.max.x - 18. {
+            break;
         }
-        p.text(tr.center(), Align2::CENTER_CENTER, if gx < 0. { "LT" } else { "RT" }, font(10.5, "bold"), TEXT);
-        let sr = Rect::from_center_size(pos2(x, r.min.y + 40.), vec2(84., 14.));
-        p.rect_filled(sr, 7., lit(sh));
-        p.rect_stroke(sr, 7., Stroke::new(1.0_f32, white(0.3)), egui::StrokeKind::Inside);
-        p.text(sr.center(), Align2::CENTER_CENTER, if gx < 0. { "LB" } else { "RB" }, font(9.5, "bold"), TEXT);
+        glass::chip(&p, pos2(x, y), &text, Some(tone));
+        x += cw + 8.;
     }
-    // face buttons
-    let fc = pos2(c.x + r.width() * 0.25, c.y - 6.);
-    for (name, off, label) in [("y", vec2(0., -26.), "Y"), ("a", vec2(0., 26.), "A"), ("x", vec2(-26., 0.), "X"), ("b", vec2(26., 0.), "B")] {
-        let on = s.pressed(name);
-        p.circle_filled(fc + off, 13., lit(on));
-        p.circle_stroke(fc + off, 13., Stroke::new(1.0_f32, white(if on { 0.7 } else { 0.3 })));
-        p.text(fc + off, Align2::CENTER_CENTER, label, font(12., "bold"), TEXT);
+    para_at(&p, pos2(r.min.x + 22., r.min.y + 84.), text_w, &row.text, 13., TEXT_MUTED);
+    if let Some(n) = &row.note {
+        para_at(&p, pos2(r.min.x + 22., r.min.y + 90. + text_h), text_w, n, 12.5, WARNING);
     }
-    // d-pad
-    let dc = pos2(c.x - r.width() * 0.25, c.y - 6.);
-    for (name, off) in [("dpup", vec2(0., -20.)), ("dpdown", vec2(0., 20.)), ("dpleft", vec2(-20., 0.)), ("dpright", vec2(20., 0.))] {
-        let rr = Rect::from_center_size(dc + off, vec2(20., 20.));
-        p.rect_filled(rr, 5., lit(s.pressed(name)));
-        p.rect_stroke(rr, 5., Stroke::new(1.0_f32, white(0.3)), egui::StrokeKind::Inside);
+    let labels: Vec<&str> = row.list.iter().map(|(_, l)| *l).collect();
+    let sel = row.list.iter().position(|(k, _)| *k == row.value);
+    let seg = Rect::from_min_size(pos2(r.max.x - 18. - seg_w, r.min.y + 13.), vec2(seg_w, 34.));
+    segmented(ui, seg, (row.id, "seg"), &labels, sel, row.enabled).map(|k| row.list[k].0)
+}
+
+/// The colour of a part of the VRAM estimate.
+fn part_color(part: crate::graphics::Part) -> Color32 {
+    use crate::graphics::Part;
+    match part {
+        Part::Base => Color32::from_rgb(0x8a, 0x82, 0xa8),
+        Part::Textures => ACCENT_B,
+        Part::Upscaler => ACCENT_A,
+        Part::FrameGen => Color32::from_rgb(0x4f, 0xc3, 0xf7),
+        Part::RayTracing => Color32::from_rgb(0xff, 0x9f, 0x43),
     }
-    // view / menu
-    for (name, gx) in [("back", -1f32), ("start", 1.)] {
-        let rr = Rect::from_center_size(pos2(c.x + gx * 26., c.y - 22.), vec2(26., 12.));
-        p.rect_filled(rr, 6., lit(s.pressed(name)));
-        p.rect_stroke(rr, 6., Stroke::new(1.0_f32, white(0.3)), egui::StrokeKind::Inside);
-    }
-    // sticks
-    for (gx, x, y, name) in [(-1f32, s.lx, s.ly, "leftstick"), (1., s.rx, s.ry, "rightstick")] {
-        let sc = pos2(c.x + gx * r.width() * 0.11, c.y + r.height() * 0.17);
-        p.circle_filled(sc, 26., black(0.3));
-        p.circle_stroke(sc, 26., Stroke::new(1.0_f32, white(0.25)));
-        let knob = sc + vec2(x, -y) * 14.;
-        let on = s.pressed(name);
-        p.circle_filled(knob, 15., if on { ACCENT_A } else { white(0.22) });
-        p.circle_stroke(knob, 15., Stroke::new(1.0_f32, white(0.5)));
-    }
+}
+
+/// The height of the Teste ao vivo drawing for a card `w` wide.
+fn live_height(w: f32) -> f32 {
+    (w * 0.40).clamp(250., 340.)
 }
 
 impl eframe::App for App {

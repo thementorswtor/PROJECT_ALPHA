@@ -4,7 +4,13 @@
 
 Privacy: the install_id is stored as SHA-256 with a secret salt kept in a file under /data (stable,
 so one install's sessions group together; never the daily-rotating limiter salt). No IP is stored
-here. Rows older than RETENTION_DAYS are deleted."""
+here. Rows older than RETENTION_DAYS are deleted.
+
+Experiments: a report may carry an A/B experiment tag (the launcher's `--experiment <tag>`), as the
+optional top-level `experiment` field or, from launchers that talk to an older server, as the
+override VICTORY_AB_TAG=<tag>. Tagged sessions are kept out of the community numbers (the
+dashboard's stats unless asked, /v1/insights and the recommend prompt): runs with effects left out
+on purpose say nothing about what is stable for players. They have their own admin page."""
 
 from __future__ import annotations
 
@@ -31,6 +37,12 @@ from . import schemas
 from .schemas import Strict
 
 CONTROLLERS = ("xbox", "playstation", "generic", "keyboard", "none")
+# An A/B experiment tag (launcher `--experiment`): lower-case letters, digits, '.', '_' and '-'.
+EXPERIMENT = re.compile(r"^[a-z0-9._\-]{1,48}$")
+# The override older launchers' reports carry the tag in (a VICTORY_* switch the runtime ignores).
+EXPERIMENT_SWITCH = "VICTORY_AB_TAG"
+# The experiments page's default reference tag.
+EXPERIMENT_BASELINE = "fx-base"
 # Ended in a problem (the "crash rate"); closed / menu_restart / suspended / unknown are not.
 CRASH_KINDS = frozenset({"crash", "gpu_hung", "out_of_ram", "gpu_command"})
 
@@ -155,6 +167,21 @@ class SessionReport(Strict):
     settings: SessionSettings
     session: SessionInfo
     log: SessionLog = SessionLog()
+    experiment: Annotated[str, Field(pattern=EXPERIMENT.pattern)] | None = None
+
+
+def experiment_of(experiment: str | None, overrides: dict[str, str] | None) -> str | None:
+    """The report's experiment tag: the field, else a valid VICTORY_AB_TAG override, else None."""
+    if experiment and EXPERIMENT.match(experiment):
+        return experiment
+    tag = (overrides or {}).get(EXPERIMENT_SWITCH, "")
+    return tag if isinstance(tag, str) and EXPERIMENT.match(tag) else None
+
+
+def experiment_prefix(tag: str) -> str:
+    """The family a tag belongs to: up to and including its first '-' (`fx-bloom-off` -> `fx-`)."""
+    i = tag.find("-")
+    return tag[: i + 1] if 0 < i < len(tag) - 1 else tag
 
 
 class DeleteMine(Strict):
@@ -169,7 +196,7 @@ COLUMNS = (
     "id", "created_at", "day", "install_hash", "launcher_version", "runtime_commit", "lang",
     "gpu_name", "gpu_vendor", "vram_gb", "vram_class", "rtx_generation", "driver", "ram_gb", "ram_class", "pagefile_gb",
     "cpu_name", "cpu_cores", "cpu_logical", "avx2", "windows_build", "hags", "rebar",
-    "console", "dlss", "framegen", "ray_tracing", "mip_drop", "residency", "keyboard_mouse", "controller", "combo", "overrides",
+    "console", "dlss", "framegen", "ray_tracing", "mip_drop", "residency", "keyboard_mouse", "controller", "combo", "experiment", "overrides",
     "started_at", "duration_s", "exit_reason", "exit_code", "avg_fps", "min_fps", "max_fps", "p1_low_fps", "frames",
     "vram_budget_mb", "vram_peak_mb", "ram_free_min_mb", "budget_lines", "device_removed_code", "log_lines", "log_truncated",
 )  # fmt: skip
@@ -212,8 +239,26 @@ class SessionStore:
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.execute(f"CREATE TABLE IF NOT EXISTS sessions ({cols})")
             self.db.execute("CREATE TABLE IF NOT EXISTS session_logs (id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, gz BLOB NOT NULL)")
-            for c in ("gpu_name", "vram_class", "ram_class", "combo", "exit_reason", "avg_fps", "runtime_commit", "launcher_version", "created_at", "install_hash"):
+            self._migrate()
+            for c in ("gpu_name", "vram_class", "ram_class", "combo", "exit_reason", "avg_fps", "runtime_commit", "launcher_version", "created_at", "install_hash", "experiment"):
                 self.db.execute(f"CREATE INDEX IF NOT EXISTS ix_sessions_{c} ON sessions ({c})")
+
+    def _migrate(self) -> None:
+        """Databases made before a column existed: the column added (ALTER TABLE), then filled.
+        `experiment` is filled from the stored overrides' VICTORY_AB_TAG (reports sent before the
+        server knew the field)."""
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(sessions)").fetchall()}
+        for c in COLUMNS:
+            if c not in have:
+                self.db.execute(f"ALTER TABLE sessions ADD COLUMN {c}")
+        todo = self.db.execute("SELECT id, overrides FROM sessions WHERE experiment IS NULL AND overrides LIKE ?", (f"%{EXPERIMENT_SWITCH}%",)).fetchall()
+        for sid, raw in todo:
+            try:
+                tag = experiment_of(None, json.loads(raw or "{}"))
+            except (ValueError, TypeError):
+                tag = None
+            if tag:
+                self.db.execute("UPDATE sessions SET experiment = ? WHERE id = ?", (tag, sid))
 
     def install_hash(self, install_id: str) -> str:
         return hashlib.sha256(self.salt + b"session-install\0" + str(install_id).lower().encode()).hexdigest()
@@ -256,6 +301,7 @@ class SessionStore:
             "keyboard_mouse": st.keyboard_mouse,
             "controller": st.controller,
             "combo": combo_of(st.console, st.dlss, st.framegen, st.mip_drop),
+            "experiment": experiment_of(r.experiment, st.overrides),
             "overrides": json.dumps(st.overrides, sort_keys=True),
             "started_at": se.started_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
             "duration_s": se.duration_s,
@@ -322,6 +368,11 @@ class SessionStore:
         with self.lock:
             return [dict(r) for r in self.db.execute(q, args).fetchall()]
 
+    def count(self, f: "Filters | None" = None) -> int:
+        where, args = (f or Filters()).sql()
+        with self.lock:
+            return int(self.db.execute(f"SELECT COUNT(*) FROM sessions {where}", args).fetchone()[0])
+
     def distinct(self, col: str) -> list[str]:
         assert col in COLUMNS
         with self.lock:
@@ -334,7 +385,10 @@ class Filters:
     _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
     _SAFE = re.compile(r"^[0-9A-Za-z.+_\- ]{1,64}$")
 
-    def __init__(self, date_from: str = "", date_to: str = "", vendor: str = "", vram: str = "", ram: str = "", version: str = "", commit: str = ""):
+    # Experiment sessions: left out (the default: community numbers), included, or the only ones.
+    EXPERIMENTS = ("exclude", "include", "only")
+
+    def __init__(self, date_from: str = "", date_to: str = "", vendor: str = "", vram: str = "", ram: str = "", version: str = "", commit: str = "", experiments: str = "exclude"):
         self.date_from = date_from if self._DATE.match(date_from or "") else ""
         self.date_to = date_to if self._DATE.match(date_to or "") else ""
         self.vendor = vendor if self._SAFE.match(vendor or "") else ""
@@ -342,11 +396,12 @@ class Filters:
         self.ram = ram if ram in RAM_CLASSES else ""
         self.version = version if self._SAFE.match(version or "") else ""
         self.commit = commit if self._SAFE.match(commit or "") else ""
+        self.experiments = experiments if experiments in self.EXPERIMENTS else "exclude"
 
     @classmethod
     def from_query(cls, q: Any) -> "Filters":
         g = lambda k: (q.get(k) or "").strip()  # noqa: E731
-        return cls(g("from"), g("to"), g("vendor"), g("vram"), g("ram"), g("version"), g("commit"))
+        return cls(g("from"), g("to"), g("vendor"), g("vram"), g("ram"), g("version"), g("commit"), "include" if g("exp") == "1" else "exclude")
 
     def sql(self) -> tuple[str, list]:
         conds, args = [], []
@@ -357,10 +412,21 @@ class Filters:
             if val:
                 conds.append(f"{col} {op} ?")
                 args.append(val)
+        if self.experiments == "exclude":
+            conds.append("experiment IS NULL")
+        elif self.experiments == "only":
+            conds.append("experiment IS NOT NULL")
         return ("WHERE " + " AND ".join(conds) if conds else ""), args
 
     def query(self) -> dict[str, str]:
-        return {k: v for k, v in (("from", self.date_from), ("to", self.date_to), ("vendor", self.vendor), ("vram", self.vram), ("ram", self.ram), ("version", self.version), ("commit", self.commit)) if v}
+        q = {k: v for k, v in (("from", self.date_from), ("to", self.date_to), ("vendor", self.vendor), ("vram", self.vram), ("ram", self.ram), ("version", self.version), ("commit", self.commit)) if v}
+        if self.experiments == "include":
+            q["exp"] = "1"
+        return q
+
+    def but(self, experiments: str) -> "Filters":
+        """The same filters with another experiments mode."""
+        return Filters(self.date_from, self.date_to, self.vendor, self.vram, self.ram, self.version, self.commit, experiments)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -465,3 +531,44 @@ def insights(rows: list[dict], min_sessions: int = 20) -> list[dict]:
         clean = [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in x.items() if k not in ("combo", "crashes")} for x in eligible]
         out.append({"vram_class": c["vram_class"], "ram_class": c["ram_class"], "sessions": c["sessions"], "best": clean[0], "combos": clean})
     return out
+
+
+def quantile(values: Iterable[float | None], q: float) -> float | None:
+    """The nearest-rank q-quantile (p5: q=0.05) of the values that are there."""
+    v = sorted(x for x in values if x is not None)
+    if not v:
+        return None
+    return v[min(len(v) - 1, max(0, math.ceil(q * len(v)) - 1))]
+
+
+def experiments_data(rows: list[dict], baseline: str = EXPERIMENT_BASELINE) -> dict:
+    """Per experiment tag (rows without one are ignored): sessions, median and p5 of the sessions'
+    average fps, the change of the median against `baseline`'s, crash rate and its Wilson upper
+    bound, median duration, median VRAM peak, the runtimes and the session ids; grouped by the
+    tags' prefix (`fx-`)."""
+    tagged = [r for r in rows if r.get("experiment")]
+    tags = []
+    for tag, v in group(tagged, lambda r: r["experiment"]).items():
+        s = summarize(v)
+        tags.append({
+            "tag": tag,
+            "prefix": experiment_prefix(tag),
+            **s,
+            "crash_upper": wilson_upper(s["crashes"], s["sessions"]),
+            "p5_fps": quantile((r["avg_fps"] for r in v), 0.05),
+            "median_p1_low_fps": median(r.get("p1_low_fps") for r in v),
+            "median_vram_peak_mb": median(r["vram_peak_mb"] for r in v),
+            "runtimes": sorted({r["runtime_commit"] for r in v}),
+            "last": max(r["created_at"] for r in v),
+            "ids": [r["id"] for r in sorted(v, key=lambda r: -r["created_at"])],
+        })  # fmt: skip
+    base = next((t for t in tags if t["tag"] == baseline), None)
+    ref = base["median_fps"] if base else None
+    for t in tags:
+        t["delta"] = (t["median_fps"] / ref - 1) if ref and t["median_fps"] is not None else None
+    groups = []
+    for prefix, items in sorted(group(tags, lambda t: t["prefix"]).items()):
+        # the baseline first, then by name
+        items.sort(key=lambda t: (t["tag"] != baseline, t["tag"]))
+        groups.append({"prefix": prefix, "sessions": sum(t["sessions"] for t in items), "tags": items})
+    return {"baseline": baseline, "baseline_found": base is not None, "tags": sorted(t["tag"] for t in tags), "groups": groups, "sessions": len(tagged)}

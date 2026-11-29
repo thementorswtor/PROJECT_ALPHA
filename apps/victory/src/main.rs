@@ -6,6 +6,8 @@
 mod census;
 mod inspect;
 #[cfg(windows)]
+mod pipelines;
+#[cfg(windows)]
 mod play;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
@@ -292,6 +294,50 @@ enum Command {
         #[arg(long, hide = true)]
         these: Option<String>,
     },
+    /// List the pipelines runs with `VICTORY_PIPELINE_BOOK=1` wrote down,
+    /// one each, with what tells one effect from another: the shaders' entry
+    /// points and hashes (as `VICTORY_LEAVE_OUT` takes them), render targets,
+    /// depth, blend, passes over the screen, and what the console code reads
+    /// and writes. It prints the title's shader names: keep its output out of
+    /// the repository.
+    #[cfg(windows)]
+    Pipelines {
+        /// The folder with `known-pipelines.bin` (default: the configured
+        /// cache's `pipelines`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Only those earlier runs drew with (`early-pipelines.txt`).
+        #[arg(long)]
+        used: bool,
+        /// Only those with a shader whose entry point contains this (any
+        /// case); may be given more than once.
+        #[arg(long)]
+        name: Vec<String>,
+        /// Only those with this shader (16 hex digits); may be given more
+        /// than once.
+        #[arg(long)]
+        shader: Vec<String>,
+        /// Only those whose guessed effect is this (`shadows`, `bloom`, ...,
+        /// as the output names them); may be given more than once.
+        #[arg(long)]
+        effect: Vec<String>,
+        /// One tab-separated line per pipeline, with a header.
+        #[arg(long)]
+        tsv: bool,
+        /// Per guessed effect: its programs, their hashes (* drawn with) and
+        /// how many of their pipelines were drawn with.
+        #[arg(long)]
+        summary: bool,
+        /// A folder of the title's shader containers extracted with their
+        /// names as file names: shows those names too (matched by content).
+        /// May be given more than once.
+        #[arg(long = "names")]
+        names_from: Vec<PathBuf>,
+        /// Write the effects map the runtime reads (`VICTORY_EFFECTS_MAP`)
+        /// to this file instead of listing (for the pipelines picked).
+        #[arg(long)]
+        map: Option<PathBuf>,
+    },
     /// Preload: `shaders` and then `warm` over the title's folder, and the
     /// pipelines a run makes while it loads stored in the pipeline library
     /// the runs start with; what they say is shown as they go (the F1 menu's "PRELOAD SHADERS" has the
@@ -481,6 +527,18 @@ fn main() -> Result<()> {
         Command::Shaders { paths, jobs } => translate::precompile(paths, jobs),
         #[cfg(windows)]
         Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
+        #[cfg(windows)]
+        Command::Pipelines { dir, used, name, shader, effect, tsv, summary, names_from, map } => pipelines::run(pipelines::Ask {
+            dir,
+            used,
+            names: name,
+            shaders: shader,
+            effects: effect,
+            tsv,
+            summary,
+            names_from,
+            map,
+        }),
         #[cfg(windows)]
         Command::Preload { paths, jobs } => {
             // The launcher and the F1 menu's restart pass it as a switch.

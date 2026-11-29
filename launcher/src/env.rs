@@ -120,7 +120,42 @@ pub fn resolve(c: &Choices, saved_at: Option<u64>, menu: &Vars, menu_time: Optio
         c.mnk = v == "1";
         from.push("mnk");
     }
+    // FRAME RATE CAP (NONE is 1000) and HEAT HAZE AND DECAL DEFRAG (empty: they run)
+    if let Some(v) = menu.get("VICTORY_MENU_FPS") {
+        c.fps_limit = match v {
+            "1000" => "none",
+            "40" | "60" | "120" => v,
+            _ => "",
+        }
+        .into();
+        from.push("fps_limit");
+    }
+    if let Some(v) = menu.get("VICTORY_LEAVE_OUT") {
+        c.heat_decals = v.is_empty();
+        from.push("heat_decals");
+    }
     (c, from)
+}
+
+/// The frame interval of a frame rate cap (`VICTORY_FRAME_INTERVAL_US`, as `victory play` sets
+/// it for the F1 menu's FRAME RATE CAP): None for the game's own 30.
+pub fn frame_interval_us(fps_limit: &str) -> Option<u32> {
+    match fps_limit {
+        "none" => Some(1000),
+        "40" => Some(25_000),
+        "60" => Some(16_667),
+        "120" => Some(8_333),
+        _ => None,
+    }
+}
+
+/// The F1 menu's FRAME RATE CAP value of a cap (1000: none).
+fn menu_fps(fps_limit: &str) -> &str {
+    match fps_limit {
+        "none" => "1000",
+        "40" | "60" | "120" => fps_limit,
+        _ => "30",
+    }
 }
 
 /// The fixed places a start names.
@@ -196,6 +231,18 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
             set.set("VICTORY_PAD_MAPPINGS", p.display().to_string());
         }
     }
+    // Gráficos: anisotropic filtering, the frame rate cap, VSync, heat haze and decal defrag
+    if c.anisotropy.parse::<u32>().is_ok_and(|n| (1..=16).contains(&n)) {
+        set.set("VICTORY_ANISOTROPY", c.anisotropy.clone());
+    }
+    if let Some(us) = frame_interval_us(&c.fps_limit) {
+        set.set("VICTORY_FRAME_INTERVAL_US", us.to_string());
+    }
+    if c.vsync {
+        set.set("VICTORY_VSYNC", "1");
+    }
+    set.set("VICTORY_LEAVE_OUT", if c.heat_decals { "" } else { crate::graphics::LEAVE_OUT });
+    set.set("VICTORY_MENU_FPS", menu_fps(&c.fps_limit));
     set.set("VICTORY_MENU_CONSOLE", c.console.clone());
     set.set("VICTORY_MENU_DLSS", dlss);
     let fg_menu = if set.get("VICTORY_FRAMEGEN") == Some("1") { fg_x.to_string() } else { "0".into() };
@@ -229,6 +276,10 @@ mod tests {
             ray_tracing: false,
             mip_drop: "1".into(),
             residency_off: true,
+            anisotropy: String::new(),
+            fps_limit: String::new(),
+            vsync: false,
+            heat_decals: false,
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,
@@ -357,6 +408,40 @@ mod tests {
         c.pad_generic = false;
         let (set, _) = build(&c, &Vars::default(), None, &p);
         assert_eq!((set.get("VICTORY_PAD_GENERIC"), set.get("VICTORY_PAD_MAPPINGS")), (Some("0"), None));
+    }
+
+    #[test]
+    fn graphics_items() {
+        let (set, _) = build(&choices(), &Vars::default(), None, &places());
+        assert_eq!((set.get("VICTORY_ANISOTROPY"), set.get("VICTORY_FRAME_INTERVAL_US"), set.get("VICTORY_VSYNC")), (None, None, None), "defaults: the game's own");
+        assert_eq!(set.get("VICTORY_LEAVE_OUT"), Some(crate::graphics::LEAVE_OUT), "left out, as the F1 menu's default");
+        assert_eq!(set.get("VICTORY_MENU_FPS"), Some("30"));
+        let mut c = choices();
+        c.anisotropy = "16".into();
+        c.fps_limit = "60".into();
+        c.vsync = true;
+        c.heat_decals = true;
+        let menu = parse_switches("VICTORY_LEAVE_OUT=1234567890abcdef");
+        let (set, _) = build(&c, &menu, None, &places());
+        assert_eq!((set.get("VICTORY_ANISOTROPY"), set.get("VICTORY_FRAME_INTERVAL_US"), set.get("VICTORY_VSYNC")), (Some("16"), Some("16667"), Some("1")));
+        assert_eq!(set.get("VICTORY_LEAVE_OUT"), Some(""), "they run: removed at the start, over the menu's older line");
+        assert_eq!(set.get("VICTORY_MENU_FPS"), Some("60"));
+        c.fps_limit = "none".into();
+        c.anisotropy = "99".into();
+        let (set, _) = build(&c, &Vars::default(), None, &places());
+        assert_eq!((set.get("VICTORY_FRAME_INTERVAL_US"), set.get("VICTORY_MENU_FPS"), set.get("VICTORY_ANISOTROPY")), (Some("1000"), Some("1000"), None));
+        assert_eq!((frame_interval_us("40"), frame_interval_us("120"), frame_interval_us("")), (Some(25_000), Some(8_333), None));
+        // Avançado still wins
+        c.overrides.insert("VICTORY_VSYNC".into(), "0".into());
+        let (set, _) = build(&c, &Vars::default(), None, &places());
+        assert_eq!(set.get("VICTORY_VSYNC"), Some("0"));
+        // the F1 menu's FRAME RATE CAP and HEAT HAZE AND DECAL DEFRAG, saved later, stand in
+        let later = Some(UNIX_EPOCH + Duration::from_secs(2000));
+        let (r, from) = resolve(&choices(), Some(1000), &parse_switches("VICTORY_MENU_FPS=1000\nVICTORY_LEAVE_OUT="), later);
+        assert_eq!((r.fps_limit.as_str(), r.heat_decals), ("none", true));
+        assert_eq!(from, ["fps_limit", "heat_decals"]);
+        let (r, _) = resolve(&choices(), Some(1000), &parse_switches("VICTORY_MENU_FPS=30\nVICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298"), later);
+        assert_eq!((r.fps_limit.as_str(), r.heat_decals), ("", false));
     }
 
     #[test]

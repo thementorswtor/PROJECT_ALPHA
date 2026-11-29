@@ -8,6 +8,10 @@
 //!   ProjectAlpha.exe --detect   prints the hardware detection and the recommendation as JSON
 //!   ProjectAlpha.exe --play     starts the game with the saved settings, without the window
 //!                               (what the F1 menu's SAVE AND RESTART runs)
+//!   ProjectAlpha.exe --play --wait [--report] [--experiment <tag>] [--exe <victory.exe>]
+//!                    [--set VICTORY_X=value]... [--args "..."] [--dry-run]
+//!                               a run for scripts: waits for the end, prints a JSON line,
+//!                               sends the session report (headless.rs)
 //!   ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>]
 //!                               renders a page, saves it as a PNG and exits
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -20,12 +24,15 @@ mod checks;
 mod config;
 mod env;
 mod exitreason;
+mod graphics;
+mod headless;
 mod history;
 mod hw;
 mod jobs;
 mod keys;
 mod launch;
 mod pad;
+mod padart;
 mod paths;
 mod prep;
 mod report;
@@ -49,6 +56,21 @@ const HELP: &str = "Project Alpha launcher
   ProjectAlpha.exe --detect   mostra a detecção do PC e a recomendação (JSON)
   ProjectAlpha.exe --play     inicia o jogo com as configurações salvas, sem a janela
                               (o SAVE AND RESTART do menu F1 usa este modo)
+  ProjectAlpha.exe --play --wait [opções]
+                              para scripts: inicia, espera o jogo fechar e imprime uma linha JSON
+                              (motivo de saída, duração, fps, relatório de sessão); opções:
+      --report                envia o relatório desta sessão mesmo com o envio desligado
+                              (quem digita consente para esta sessão; sem ele, vale a escolha salva)
+      --no-report             não envia o relatório desta sessão
+      --experiment <tag>      marca a sessão como experimento A/B ([a-z0-9._-], até 48)
+      --exe <victory.exe>     outro victory.exe só nesta vez (ex.: um build diag)
+      --game <pasta>          outra pasta do jogo só nesta vez
+      --set VICTORY_X=valor   variável só nesta vez (repetível; aplicada por último, como Avançado)
+      --args \"<args>\"       argumentos a mais para victory.exe run
+      --stay-in-world <s>     encerra o jogo s segundos depois de o fast boot chegar ao mundo
+      --boot-timeout <s>      encerra o jogo se o mundo não chegar em s segundos
+      --dry-run               mostra o comando, as variáveis e o relatório que enviaria (nada é
+                              iniciado nem enviado)
   ProjectAlpha.exe --version
   ProjectAlpha.exe --ai-dry-run [--lang en]
                               mostra o que Configurar com IA enviaria (nada é enviado)
@@ -58,8 +80,8 @@ const HELP: &str = "Project Alpha launcher
                               gera o catálogo de variáveis VICTORY_* da página Avançado
   ProjectAlpha.exe --screenshot <arquivo.png> [--page <nome>] [--size <L>x<A>]
                               desenha uma página, salva como PNG e fecha (páginas: home, pc,
-                              checks, prep, saves, logs, settings, keys, pad, advanced, ai, about, wizard;
-                              --lang en|pt-BR)
+                              checks, prep, saves, logs, settings, keys, pad, advanced, ai, about, wizard,
+                              graphics [--gfx-preset low|balanced|high|ultra]; --lang en|pt-BR)
 ";
 
 fn print(text: &str) {
@@ -91,10 +113,10 @@ fn detect_json() -> String {
     serde_json::to_string_pretty(&v).unwrap_or_default()
 }
 
-/// `--play`: starts the game with the saved settings (the recommendation when there are none).
-/// Exit code 0 when it started; a failure is shown in a message box as well (this program has no
-/// console of its own).
-fn play() -> i32 {
+/// `--play`: starts the game with the saved settings (the recommendation when there are none),
+/// with `o`'s changes for this run (`--set`, `--exe`, `--game`, `--args`). Exit code 0 when it
+/// started; a failure is shown in a message box as well (this program has no console of its own).
+fn play(o: &headless::PlayArgs) -> i32 {
     let preload = std::env::var("VICTORY_PRELOAD").is_ok_and(|v| v == "1");
     let (mut cfg, fresh) = app::initial_config();
     let Some(install) = paths::find_install(&cfg.repo_dir) else {
@@ -112,9 +134,10 @@ fn play() -> i32 {
         cfg.game_dir = game;
         cfg.saved_at = None;
     }
+    headless::apply(&mut cfg, o);
     // F1's PRELOAD SHADERS: `victory run` ignores VICTORY_PRELOAD, so the preload runs here first.
     let prepared = preload.then(|| launch::preload(&cfg, &install));
-    match launch::start(&cfg, &install) {
+    match launch::start_with(&cfg, &install, &launch::StartOpts { exe: o.exe.clone(), extra_args: o.extra_args.clone() }) {
         Ok(s) => {
             let mut line = format!("Jogo iniciado (pid {}): {}", s.pid, launch::describe(&s.choices, &s.framegen));
             if !s.from_menu.is_empty() {
@@ -221,7 +244,17 @@ fn main() {
         return;
     }
     if has("--play") {
-        std::process::exit(play());
+        headless::language(app::arg_value(&args, "--lang").as_deref());
+        match headless::parse(&args) {
+            Ok(o) if o.headless() => std::process::exit(headless::run(&o)),
+            Ok(o) => std::process::exit(play(&o)),
+            Err(e) => {
+                print(&format!("{e}
+
+{HELP}"));
+                std::process::exit(2);
+            }
+        }
     }
     let all: Vec<String> = std::env::args().collect();
     let size = app::arg_value(&all, "--size")

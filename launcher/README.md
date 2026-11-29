@@ -24,7 +24,7 @@ repository, when found, takes precedence. Nothing is built there and no Rust is 
 by victory.exe itself, on an explicit click with the size and source shown first (`get-dlss`: NVIDIA's
 GitHub, ~70 MB, to `%LOCALAPPDATA%\victory\nvidia-sdk`; `get-d3d12`: nuget.org, ~22 MB, to `D3D12\`
 beside victory.exe, or a message to move the folder when it cannot be written). New versions: the launcher
-releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once a day (User-Agent
+releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once an hour (User-Agent
 `ProjectAlpha-Launcher`, nothing about the PC), shown at the top as "Atualizar launcher"; nothing
 is downloaded or replaced. Session reports name the runtime by `victory.exe --version` when its log has no commit.
 
@@ -40,7 +40,23 @@ machine-learning model (`Trojan:Win32/Wacatac.C!ml`) and SmartScreen; a signatur
 publisher's reputation from one release to the next. SignPath (free for open source, signpath.org)
 is turned on with the secret `SIGNPATH_API_TOKEN` and the variables `SIGNPATH_ORGANIZATION_ID`,
 `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` (and optionally
-`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`, for `.signpath/artifact-configuration.xml`).
+`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`). The workflow uploads a GitHub artifact holding only the
+two programs at its root (a zip); paste this artifact configuration into the SignPath project
+(it lives here, not as an .xml file, because the asset policy allows no .xml in the repository):
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="ProjectAlpha.exe">
+      <authenticode-sign description="Project Alpha Launcher" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+    <pe-file path="victory.exe">
+      <authenticode-sign description="Project Alpha runtime (victory.exe)" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
+```
 
 A standalone crate (its own `[workspace]` and `Cargo.lock`), not a member of the repository's
 workspace. It finds the repository from its own place (it is built in `<repo>\launcher\target\release`),
@@ -50,10 +66,13 @@ from `VICTORY_REPO`, or from the folder picked in Settings.
 ProjectAlpha.exe            the window
 ProjectAlpha.exe --detect   the hardware detection, the recommendation and the start it would make (JSON)
 ProjectAlpha.exe --play     starts the game with the saved settings, without the window
+ProjectAlpha.exe --play --wait ...
+                            a run for scripts: waits for the end, prints JSON, reports the session
 ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lang en|pt-BR]
-                            renders one page (home, pc, checks, prep, saves, logs, settings,
+                            renders one page (home, pc, graphics, checks, prep, saves, logs, settings,
                             keys, pad, advanced, ai, about, wizard), saves it as a PNG and exits; it does not follow
-                            a running game nor write the history
+                            a running game nor write the history (`--gfx-preset low|balanced|high|ultra`:
+                            the Graphics page with that preset, not saved; `--scroll <px>`: scrolled)
 ```
 
 `--play` is what the F1 menu's SAVE AND RESTART runs (`VICTORY_MENU_PLAY` = this program,
@@ -61,6 +80,46 @@ ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lan
 run` does not read it (only `victory play` does), so `--play` runs `victory.exe preload <game>`
 itself first, with the start's environment, in a console window of its own (closing it stops it;
 the next preload goes on from there), and starts the game when it ends.
+
+### Headless runs for scripts (`src/headless.rs`)
+
+```
+ProjectAlpha.exe --play --wait [--report | --no-report] [--experiment <tag>] [--exe <victory.exe>] [--game <folder>]
+                 [--set VICTORY_X=value]... [--args "<victory args>"]
+                 [--stay-in-world <s>] [--boot-timeout <s>] [--dry-run] [--lang en|pt-BR]
+```
+
+`--wait` starts the game as PLAY does (saved settings, the F1 menu's file, the switches), waits
+for it to end, classifies the end as the window does, reads the frame rate (the log's `N fps`
+lines after the fast boot's "in world" line when there is one, else the whole run; the 1% low from
+`frames.csv` when `VICTORY_CAPTURE` and `VICTORY_CAPTURE_LOG=1` are set), adds the run to the
+history and prints JSON lines on stdout: `{"event":"started",...}` (pid, log files), then
+`{"event":"finished",...}` (exit reason and code, duration, fps, world/boot time, why the launcher
+ended it, the session report's status and id, runtime commit, log files). Its own exit code is 0
+when the game ran (the game's is in `exit_code`), 1 when it could not start, 2 for wrong arguments.
+Messages for people go to stderr. The F1 menu's plain `--play` is unchanged.
+
+- `--report`: this run's session report is sent **even when session reports are off**. Whoever
+  types it consents for that run only (the setting is not changed). Without it the saved choice
+  decides, as after a run from the window; `--no-report` sends none for that run. The report is the same scrubbed, gzip-compressed one,
+  kept in the outbox when it cannot go. Nothing is sent with `--dry-run` or from tests.
+- `--experiment <tag>` (`[a-z0-9._-]{1,48}`): marks an A/B run. The tag goes in the overrides as
+  `VICTORY_AB_TAG=<tag>` (every server stores it; the runtime ignores it) and as the report's
+  `experiment` field when `GET /v1/health` lists `"features":["experiment"]`. The server keeps
+  such sessions out of its community numbers and shows them under Experimentos A/B.
+- `--set VICTORY_X=value` (repeatable, `""` removes the variable): this run's only, never saved,
+  applied last like the Avançado page's; the report carries them as overrides except values that
+  look like paths. `--exe` runs another victory.exe (its `--version` or its repository's HEAD is the
+  report's runtime_commit); `--game` another game folder; `--args` more arguments after
+  `victory.exe run <game> --execute --console <c>`.
+- `--stay-in-world <s>` ends the game (taskkill /T /F) `s` seconds after its log says
+  `fast boot: in world after ... (render targets)`, at once when the fast boot gave up (frame or
+  time limit); `--boot-timeout <s>` when the world does not come in time. A game ended after its
+  stay with nothing wrong in its log counts as closed normally.
+- `--dry-run` prints the command line, the environment and the report a finished run would send
+  (a made-up 200 s run); nothing is started or sent (the server's health is read).
+
+`scripts/effects-ab.ps1` runs every configuration this way.
 
 The first-run wizard has a Shaders step (after Verificação): "Preparar agora" runs `preload`
 (on a fresh install that is `shaders`, since no session has noted pipelines yet), recommended and
@@ -111,6 +170,18 @@ skippable.
   mouse sensitivity, a warning for a key on two controls, "Restaurar padrão", "Salvar". The file is
   read and written with the runtime's own rules (`mnk.rs`): A-Z, 0-9, its named keys, otherwise
   `0xNN` virtual-key codes; changes apply at the next start.
+- **Gráficos** (`src/graphics.rs`): the levers the layer controls, as a PC game's graphics menu
+  (the game itself picks its quality by console profile): a preset (Baixo / Equilibrado / Alto /
+  Ultra / Personalizado; Equilibrado is the rules' recommendation, the same as Seu PC's), then
+  console profile, texture quality (`VICTORY_TEXTURE_MIP_DROP`), upscaler (DLSS modes or the game's
+  FSR), frame generation, ray tracing, anisotropic filter (`VICTORY_ANISOTROPY`), frame rate cap
+  (`VICTORY_FRAME_INTERVAL_US`, as `victory play` sets it for the F1 menu's FRAME RATE CAP), VSync
+  (`VICTORY_VSYNC`) and heat haze / decal defrag (`VICTORY_LEAVE_OUT`, the F1 menu's value), each
+  with its impact on VRAM and speed. At the top, an estimate of the card's memory against its
+  budget (a model seeded from this project's RTX 4060 8 GB runs, not a measurement) and, when the
+  project's server has it, what the community measured for the PC's VRAM/RAM class
+  (`GET /v1/insights`, cached 6 h in `%LOCALAPPDATA%\victory\insights.json`, asked in the
+  background). Applies at the next start; Avançado's values still apply last (the row says so).
 - **Avançado** (`src/switches.rs`): every `VICTORY_*` variable the runtime reads, from
   `assets/switches.json`, which `ProjectAlpha.exe --gen-switches <repo> [out.json]` makes from the
   sources (crates/ and apps/: names read through `var`/`var_os`/`toggled!`/`asked_for!`/`on`/...,
@@ -170,8 +241,8 @@ skippable.
   código-fonte" runs `git pull --ff-only` and builds (local changes that block it are reported,
   never discarded). A "Tudo pronto?" summary lists the game folder, victory.exe (included vX or
   built at commit), the upscaler, Direct3D 12, the controller and the settings, with JOGAR.
-- **Session reports** (`src/sessions.rs`, opt-in): off by default (no pre-ticked consent); a step
-  of the first-run wizard and a switch in Configurações turn them on, with a plain list of what is
+- **Session reports** (`src/sessions.rs`, opt-out): on by default; a step of the first-run
+  wizard and a switch in Configurações turn them off, with a plain list of what is
   sent, "Ver o que será enviado" (the last run's report, exactly as it would go) and "Apagar meus
   dados" (`DELETE <server>/v1/sessions/mine` with `{"install_id"}`). After a run the launcher started or followed, a
   report in the shape of `server/app/sessions.py` `SessionReport` goes gzip-compressed to
@@ -206,7 +277,7 @@ skippable.
   - The release zip: the newest launcher release newer than this version: "Atualizar launcher ·
     vX", which opens the release page. A launcher release is one whose assets hold
     `ProjectAlpha-<version>.zip` and whose tag is the launcher's version (`v0.2.0`); releases of
-    victory.exe alone (date tags) are skipped. Asked at most once a day; the release found is kept
+    victory.exe alone (date tags) are skipped. Asked at most once an hour; the release found is kept
     in project-alpha.json (`update_release`) so the notice stays until then.
 - **Exportar logs** (`src/report.rs`): a zip of the last run's logs and switches, the hardware,
   the recommendation, the settings and the history, with the folders and the user name replaced.

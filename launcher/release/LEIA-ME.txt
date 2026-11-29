@@ -59,11 +59,13 @@ Os shaders são os pequenos programas que desenham cada efeito do jogo (luz, som
 Os do console precisam ser traduzidos para a sua placa. Sem preparar, isso acontece durante o
 jogo: as primeiras sessões travam, coisas aparecem atrasadas e sobra menos memória.
 
-- Antes da primeira vez: no assistente, passo Shaders, clique em "Preparar agora". Leva alguns
-  minutos. Não abra o jogo ao mesmo tempo.
-- Depois de jogar uma ou duas vezes: rode "Preparar tudo" em "Shaders e pipelines". O começo das
-  sessões fica bem mais liso.
-- Depois de atualizar o Project Alpha ou o driver de vídeo: rode "Preparar tudo" de novo.
+- Antes da primeira vez: no assistente, passo Shaders, clique em "Preparar agora" (a preparação
+  rápida). Leva uns 6 minutos. Não abra o jogo ao mesmo tempo.
+- Depois de jogar uma ou duas vezes: rode a "Preparação rápida" de novo em "Shaders e pipelines".
+  Ela monta o que essas sessões usaram, e o começo das sessões fica bem mais liso.
+- A "Preparação completa" monta todas as pipelines que o jogo já criou (dezenas de milhares):
+  pode levar meia hora ou mais; deixe rodando quando houver tempo.
+- Depois de atualizar o Project Alpha ou o driver de vídeo: rode a preparação de novo.
 - Pode parar quando quiser: da próxima vez continua de onde parou.
 
 O botão "Saiba mais", no passo Shaders, explica tudo com calma.
@@ -105,7 +107,7 @@ saves.
 
 ATUALIZAÇÕES
 ------------
-O launcher avisa quando há uma versão nova (procura no GitHub no máximo uma vez por dia, sem
+O launcher avisa quando há uma versão nova (procura no GitHub no máximo uma vez por hora, sem
 enviar nada sobre o seu PC). Para atualizar, baixe o zip novo e extraia por cima da pasta
 antiga. Depois, prepare os shaders de novo.
 

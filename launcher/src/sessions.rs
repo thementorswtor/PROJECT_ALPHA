@@ -1,5 +1,5 @@
-//! Opt-in session reports to the project's server (`POST <server>/v1/sessions`, the same
-//! server as the AI page): off by default and never sent unless the player turned them on. After a
+//! Session reports to the project's server (`POST <server>/v1/sessions`, the same server as
+//! the AI page): on by default, never sent once the player turns them off. After a
 //! run this launcher started (or followed) ends, a report is built (hardware, settings, controller
 //! type, the run's numbers, a filtered and scrubbed log), gzip-compressed and sent off the UI
 //! thread; one that cannot go waits in %LOCALAPPDATA%\victory\outbox\ for the next start. The
@@ -407,8 +407,8 @@ pub enum SendError {
     Refused(String),
 }
 
-/// Sends one gzip-compressed report. Ok on 2xx (201 {id}).
-pub fn send(server: &str, body_gz: &[u8]) -> Result<(), SendError> {
+/// Sends one gzip-compressed report. Ok on 2xx, with the id the server gave it (201 {id}).
+pub fn send(server: &str, body_gz: &[u8]) -> Result<Option<String>, SendError> {
     if body_gz.len() > MAX_BODY {
         return Err(SendError::Refused("report larger than 1 MiB".into()));
     }
@@ -420,12 +420,33 @@ pub fn send(server: &str, body_gz: &[u8]) -> Result<(), SendError> {
         .set("Content-Type", "application/json")
         .set("Content-Encoding", "gzip")
         .send_bytes(body_gz)
-        .map(|_| ())
+        .map(|r| r.into_json::<Value>().ok().and_then(|v| v["id"].as_str().map(str::to_string)))
         .map_err(|e| match e {
             ureq::Error::Status(c, r) if c == 429 || c >= 500 => SendError::Later(format!("HTTP {c} {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>())),
             ureq::Error::Status(c, r) => SendError::Refused(format!("HTTP {c} {}", r.into_string().unwrap_or_default().chars().take(300).collect::<String>())),
             ureq::Error::Transport(t) => SendError::Later(t.to_string()),
         })
+}
+
+/// What the server's `GET /v1/health` lists as `features` (empty when it lists none, is an older
+/// server or cannot be reached): `experiment` = POST /v1/sessions takes the `experiment` field.
+pub fn server_features(server: &str) -> Vec<String> {
+    let url = format!("{}/v1/health", server.trim_end_matches('/'));
+    ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .get(&url)
+        .set("X-Project-Alpha", crate::app::VERSION)
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<Value>().ok())
+        .map(|v| features_of(&v))
+        .unwrap_or_default()
+}
+
+/// The `features` list of a health answer.
+pub fn features_of(health: &Value) -> Vec<String> {
+    health["features"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
 /// "Apagar meus dados": DELETE /v1/sessions/mine with {"install_id"}; Ok(how many were deleted).
@@ -481,7 +502,7 @@ pub fn flush(server: &str, dir: &Path) -> usize {
     for p in queued(dir) {
         let Ok(body) = std::fs::read(&p) else { continue };
         match send(server, &body) {
-            Ok(()) => sent += 1,
+            Ok(_) => sent += 1,
             Err(SendError::Refused(e)) => eprintln!("session report dropped ({}): {e}", p.display()),
             Err(SendError::Later(_)) => break,
         }
