@@ -146,6 +146,11 @@ skippable.
   allowed at VRAM >= 16 + RAM >= 32 (off by default); mip drop 2 at <= 6 GB, 1 at <= 8 GB VRAM with
   <= 16 GB RAM, else adaptive; residency eviction off. Every choice can be changed; "Restaurar
   recomendado" puts them back. A first-run wizard walks through the game folder, the PC and the checks.
+- **Page file** (`src/pagefile.rs`, on Your PC): what is in use now and what Windows will use
+  after a restart (the registry's `PagingFiles`); a drive and a fixed size (16/24/32/48 GB) or
+  "Deixar o Windows gerenciar". The change runs as a small PowerShell script elevated through UAC
+  (`Win32_ComputerSystem.AutomaticManagedPagefile`, `Win32_PageFileSetting`) and takes effect at the
+  next restart. The page-file check's button opens this card.
 - **Checks before Play** (`src/checks.rs`): game folder; victory.exe built (offers
   `cargo build --release -p victory --locked`); `D3D12\D3D12Core.dll` beside victory.exe (copied
   from VILauncher's Agility folder or another build when there is one, else fetched with
@@ -268,7 +273,15 @@ skippable.
   the history keeps a run's detail text in the language it ended in.
 - **Saves** (`src/saves.rs`): zips of each title's `saves` and `storage` in the data folder
   (`%LOCALAPPDATA%\victory\save-backups`); a restore backs up what is there first and writes only
-  those folders.
+  those folders. "Importar pasta/zip" takes a save from anywhere: the data folder's layout, an F1
+  menu export, or VILauncher's save folders (`<name>\7952987A\saves`, zipped or not). It backs up
+  first, never brings someone else's game settings (`SettingsProfileSettings~*`) and keeps the
+  player's own.
+- **Moving the big folders** (`src/storage.rs`, Configurações > Pastas): the shader cache (3 GB and
+  more), the data and saves and the logs move under one folder on another drive (`storage_dir`;
+  `VICTORY_CACHE_DIR` and `VICTORY_DATA_DIR` follow). Everything is copied and checked first, then
+  the settings switch, then the old folders are removed; on the same drive they are renamed.
+  VILauncher's own data folder is copied and left in place.
 - **Updates** (`src/update.rs`), on github.com/thementorswtor/PROJECT_ALPHA, shown as a chip at the
   top and a row on the home page; nothing is downloaded by itself. Can be turned off.
   - From source (a repository): the commits of its branch (else the default branch) it lacks:

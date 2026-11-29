@@ -17,8 +17,24 @@ pub fn victory_home() -> PathBuf {
     local_appdata().join("victory")
 }
 
+/// The folder the player moved the big folders to (Configurações > Pastas): the shader cache,
+/// the data and saves and the logs live in `cache`, `data` and `logs` under it. None: the
+/// default places. Set from the settings at start and after a move.
+static STORAGE: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+pub fn set_storage(dir: &str) {
+    let dir = dir.trim();
+    if let Ok(mut s) = STORAGE.write() {
+        *s = (!dir.is_empty()).then(|| PathBuf::from(dir));
+    }
+}
+
+pub fn storage() -> Option<PathBuf> {
+    STORAGE.read().ok().and_then(|s| s.clone())
+}
+
 pub fn logs_dir() -> PathBuf {
-    victory_home().join("logs")
+    storage().map(|s| s.join("logs")).unwrap_or_else(|| victory_home().join("logs"))
 }
 
 pub fn config_path() -> PathBuf {
@@ -86,6 +102,9 @@ pub fn vilauncher_switches_from(v: &serde_json::Value) -> Option<String> {
 /// The shader cache: VILauncher's VIctory-NVIDIA folder when it exists (same shaders), else
 /// %LOCALAPPDATA%\victory\cache.
 pub fn cache_dir() -> PathBuf {
+    if let Some(s) = storage() {
+        return s.join("cache");
+    }
     let vil = local_appdata().join("VILauncher").join("cache").join(VILAUNCHER_FOLDER);
     if vil.is_dir() { vil } else { victory_home().join("cache") }
 }
@@ -93,6 +112,9 @@ pub fn cache_dir() -> PathBuf {
 /// The title's data and saves: VILauncher's VIctory-NVIDIA folder when it exists (your saves),
 /// else %LOCALAPPDATA%\victory\data.
 pub fn data_dir() -> PathBuf {
+    if let Some(s) = storage() {
+        return s.join("data");
+    }
     let vil = local_appdata().join("VILauncher").join("data").join(VILAUNCHER_FOLDER);
     if vil.is_dir() { vil } else { victory_home().join("data") }
 }

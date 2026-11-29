@@ -73,7 +73,7 @@ def cache_key(req: schemas.RecommendRequest, model: str, extra: str) -> str:
 
 @dataclass
 class Limits:
-    per_install: int = 5
+    per_install: int = 20
     per_ip: int = 20
     daily_budget_usd: float = 5.0
     cache_ttl_s: int = 7 * 24 * 3600

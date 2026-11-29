@@ -350,6 +350,9 @@ pub enum Failure {
     BadKey,
     /// 429, with the seconds to wait when the server said.
     RateLimited(Option<u64>),
+    /// The project's server: this PC (or, with `network`, this IP) used its requests for the UTC
+    /// day (429 {"error":"rate_limit","scope":"install"|"ip"}); `secs` until they come back.
+    DailyLimit { network: bool, secs: Option<u64> },
     /// The project's server has no budget left today (503 {"error":"budget"}).
     NoBudget,
     /// 5xx/529 or no connection, after the retries.
@@ -369,12 +372,38 @@ impl Failure {
             (Failure::BadKey, true) => "Invalid key (or no access to that model).".into(),
             (Failure::RateLimited(s), false) => format!("Limite atingido{}.", s.map(|s| format!("; tente de novo em {s} s")).unwrap_or_else(|| " (limite diário do servidor)".into())),
             (Failure::RateLimited(s), true) => format!("Rate limit reached{}.", s.map(|s| format!("; try again in {s} s")).unwrap_or_else(|| " (the server's daily limit)".into())),
+            (Failure::DailyLimit { network, secs }, false) => format!(
+                "Os pedidos de hoje {} acabaram (limite diário do servidor). Eles voltam {}, à meia-noite UTC; ou use \"Minha chave (avançado)\". As regras do launcher continuam valendo.",
+                if *network { "desta rede" } else { "deste PC" },
+                secs.map(|s| format!("em {}", hm(s))).unwrap_or_else(|| "amanhã".into()),
+            ),
+            (Failure::DailyLimit { network, secs }, true) => format!(
+                "{} used today's requests (the server's daily limit). They come back {}, at midnight UTC; or use \"My own key (advanced)\". The launcher's rules stay in charge.",
+                if *network { "This network" } else { "This PC" },
+                secs.map(|s| format!("in {}", hm(s))).unwrap_or_else(|| "tomorrow".into()),
+            ),
             (Failure::NoBudget, false) => "O servidor está sem crédito hoje; as regras do launcher continuam valendo.".into(),
             (Failure::NoBudget, true) => "The server is out of credit today; the launcher's rules stay in charge.".into(),
             (Failure::Unavailable(e), false) => format!("Sem resposta ({e}); as regras do launcher continuam valendo."),
             (Failure::Unavailable(e), true) => format!("No answer ({e}); the launcher's rules stay in charge."),
             (Failure::Other(e), _) => e.clone(),
         }
+    }
+
+    /// Whether "Try again" can work now (not when the day's requests or credit are used up).
+    pub fn retry_helps(&self) -> bool {
+        !matches!(self, Failure::DailyLimit { .. } | Failure::NoBudget)
+    }
+}
+
+/// "6 h 12 min" / "12 min".
+fn hm(secs: u64) -> String {
+    let m = secs.div_ceil(60);
+    let (h, m) = (m / 60, m % 60);
+    match h {
+        0 => format!("{m} min"),
+        _ if m == 0 => format!("{h} h"),
+        _ => format!("{h} h {m} min"),
     }
 }
 
@@ -413,7 +442,10 @@ pub fn failure(status: u16, retry_after: Option<&str>, body: &str, server: bool)
     if server {
         // server/app/main.py answers {"error": code, ...}
         return match (status, msg.as_str()) {
-            (429, _) => Failure::RateLimited(None),
+            (429, _) => {
+                let network = serde_json::from_str::<Value>(body).ok().is_some_and(|v| v["scope"] == "ip");
+                Failure::DailyLimit { network, secs }
+            }
             (503, "budget") => Failure::NoBudget,
             (503, _) => Failure::RateLimited(secs),
             (422, "refused") => Failure::Refused,
@@ -786,7 +818,13 @@ mod tests {
         assert_eq!(parse_messages(&long.to_string()).unwrap_err(), Failure::TooLong);
         assert_eq!(failure(401, None, "{}", false), Failure::BadKey);
         assert_eq!(failure(429, Some("30"), "{}", false), Failure::RateLimited(Some(30)));
-        assert_eq!(failure(429, Some("30"), "{\"error\":\"rate_limit\",\"scope\":\"install\"}", true), Failure::RateLimited(None));
+        assert_eq!(failure(429, Some("30"), "{\"error\":\"rate_limit\",\"scope\":\"install\"}", true), Failure::DailyLimit { network: false, secs: Some(30) });
+        assert_eq!(failure(429, None, "{\"error\":\"rate_limit\",\"scope\":\"ip\"}", true), Failure::DailyLimit { network: true, secs: None });
+        let t = failure(429, Some("22320"), "{\"error\":\"rate_limit\",\"scope\":\"install\"}", true).text(false);
+        assert!(t.contains("deste PC") && t.contains("em 6 h 12 min"), "{t}");
+        assert!(!Failure::DailyLimit { network: false, secs: None }.retry_helps());
+        assert_eq!(hm(3600), "1 h");
+        assert_eq!(hm(59), "1 min");
         assert_eq!(failure(503, None, "{\"error\":\"budget\"}", true), Failure::NoBudget);
         assert_eq!(failure(503, Some("60"), "{\"error\":\"upstream_rate_limited\"}", true), Failure::RateLimited(Some(60)));
         assert_eq!(failure(422, None, "{\"error\":\"refused\"}", true), Failure::Refused);
@@ -920,7 +958,7 @@ mod tests {
         assert_eq!(ask_server(&url, "0.1.0", &json!({})).err(), Some(Failure::NoBudget));
         assert_eq!(seen.lock().unwrap().len(), 1);
         let (url, _) = mock(vec![http("429 Too Many Requests", "{\"error\":\"rate_limit\",\"scope\":\"install\"}")]);
-        assert_eq!(ask_server(&url, "0.1.0", &json!({})).err(), Some(Failure::RateLimited(None)));
+        assert_eq!(ask_server(&url, "0.1.0", &json!({})).err(), Some(Failure::DailyLimit { network: false, secs: None }));
         // nobody listening: unavailable after the retry
         assert!(matches!(ask_server("http://127.0.0.1:9", "0.1.0", &json!({})).err(), Some(Failure::Unavailable(_))));
     }

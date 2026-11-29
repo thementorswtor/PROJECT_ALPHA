@@ -75,6 +75,8 @@ pub enum Pick {
     Game,
     Repo,
     Streamline,
+    /// Where to move the shader cache, the data and saves and the logs.
+    Storage,
 }
 
 pub enum Msg {
@@ -86,6 +88,14 @@ pub enum Msg {
     Picked(Pick, Option<PathBuf>),
     AppClosed(String),
     SavesDone(Result<String, String>),
+    /// Saves: the folder or zip to import a save from (None: cancelled).
+    ImportPicked(Option<PathBuf>),
+    /// Configurações > Pastas: a move's progress line, its end (the new folder, or why not).
+    StorageProgress(String),
+    StorageCopied(Result<(PathBuf, Vec<crate::storage::Item>), String>),
+    StorageDone(PathBuf, Vec<PathBuf>),
+    /// Seu PC: the page file change done (or why not).
+    Pagefile(Result<(), String>),
     ReportDone(Result<PathBuf, String>),
     SearchFound(PathBuf),
     SearchEnded,
@@ -155,6 +165,12 @@ pub enum Action {
     PlayAnyway,
     CloseApp(HeavyApp),
     Restore(PathBuf),
+    /// Import the save in this folder or zip.
+    Import(PathBuf),
+    /// Move the big folders under this folder.
+    MoveStorage(PathBuf),
+    /// Set the page file (as administrator; at the next restart).
+    Pagefile(crate::pagefile::Choice),
     Build,
     FetchDlss,
     FetchD3d12,
@@ -245,6 +261,14 @@ pub struct App {
     pub backups: Vec<saves::Backup>,
     pub saves_note: String,
     pub saves_busy: bool,
+    /// Configurações > Pastas: a move of the big folders running, and its last line.
+    pub storage_busy: bool,
+    pub storage_note: String,
+    /// Seu PC > Arquivo de paginação: the drive and size picked, a change running, its last line.
+    pub pf_drive: String,
+    pub pf_gb: u32,
+    pub pf_busy: bool,
+    pub pf_note: String,
     pub report_note: String,
     pub report_busy: bool,
     pub tx: Sender<Msg>,
@@ -363,6 +387,7 @@ pub const LOGO_PNG: &[u8] = include_bytes!("../assets/resource_150.png");
 /// game folder VILauncher knows; the rest from the recommendation once the PC is read).
 pub fn initial_config() -> (Config, bool) {
     if let Some(c) = config::load(&paths::config_path()) {
+        paths::set_storage(&c.storage_dir);
         return (c, false);
     }
     if let Some(c) = config::import_launcher_sp(&paths::launcher_sp_config()) {
@@ -423,6 +448,12 @@ impl App {
             backups: saves::list(&paths::backups_dir()),
             saves_note: String::new(),
             saves_busy: false,
+            storage_busy: false,
+            storage_note: String::new(),
+            pf_drive: String::new(),
+            pf_gb: 0,
+            pf_busy: false,
+            pf_note: String::new(),
             report_note: String::new(),
             report_busy: false,
             tx,
@@ -1435,12 +1466,14 @@ impl App {
             Pick::Game => self.game_edit.clone(),
             Pick::Repo => self.repo_edit.clone(),
             Pick::Streamline => self.sl_edit.clone(),
+            Pick::Storage => paths::storage().map(|p| p.display().to_string()).unwrap_or_default(),
         };
         std::thread::spawn(move || {
             let title = match what {
                 Pick::Game => t!("Pasta do jogo (com game_scarlett_master.exe)", "Game folder (with game_scarlett_master.exe)"),
                 Pick::Repo => t!("Pasta do repositório (com Cargo.toml e apps\\victory)", "Repository folder (with Cargo.toml and apps\\victory)"),
                 Pick::Streamline => t!("Pasta do Streamline (com sl.interposer.dll)", "Streamline folder (with sl.interposer.dll)"),
+                Pick::Storage => t!("Para onde mover o cache, os saves e os logs (de preferência em outro disco)", "Where to move the cache, the saves and the logs (best on another drive)"),
             };
             let mut d = rfd::FileDialog::new().set_title(title);
             if Path::new(start.trim()).is_dir() {
@@ -1453,6 +1486,7 @@ impl App {
     /// A folder typed or picked.
     pub fn use_folder(&mut self, what: Pick, dir: PathBuf) {
         match what {
+            Pick::Storage => self.ask_move_storage(dir),
             Pick::Game => match paths::normalize_game(&dir) {
                 Some(found) => {
                     self.cfg.game_dir = found.display().to_string();
@@ -1586,9 +1620,8 @@ impl App {
                 self.confirm(t!("Baixar o DLSS da NVIDIA", "Download NVIDIA's DLSS"), &body, t!("Baixar", "Download"), Action::FetchDlss)
             }
             Fix::OpenGraphicsSettings => paths::open_url("ms-settings:display-advancedgraphics"),
-            Fix::OpenPagefileSettings => {
-                let _ = std::process::Command::new("SystemPropertiesPerformance.exe").spawn();
-            }
+            // the launcher's own setting (Seu PC > Arquivo de paginação)
+            Fix::OpenPagefileSettings => self.page = Page::Pc,
             Fix::CloseApps => {
                 self.refresh_live(true);
                 self.close_queue = self.hw.as_ref().map(|h| h.heavy_apps.iter().cloned().collect()).unwrap_or_default();
@@ -1658,6 +1691,9 @@ impl App {
                 });
             }
             Action::Restore(zip) => self.restore(zip),
+            Action::Import(src) => self.import_save(src),
+            Action::MoveStorage(base) => self.move_storage(base),
+            Action::Pagefile(choice) => self.set_pagefile(choice),
             Action::InstallMissing => self.install_missing(),
             Action::Winget(pkg) => self.winget(&pkg),
             Action::ResetOverrides => {
@@ -2018,6 +2054,159 @@ impl App {
         });
     }
 
+    /// Seu PC > Arquivo de paginação: what will change, and the go-ahead.
+    pub fn ask_pagefile(&mut self, choice: crate::pagefile::Choice) {
+        use crate::pagefile::Choice;
+        let body = match &choice {
+            Choice::Fixed { drive, gb } => tf!("O arquivo de paginação passa a ser um só, em {drive}, com {gb} GB fixos (os outros discos ficam sem). O Windows vai pedir permissão de administrador. Vale depois de reiniciar o PC.", "The page file becomes a single one, on {drive}, a fixed {gb} GB (the other drives get none). Windows will ask for administrator permission. It takes effect after restarting the PC."),
+            Choice::Auto => t!("O Windows volta a cuidar do arquivo de paginação sozinho (no disco do sistema, do tamanho que ele achar melhor). O Windows vai pedir permissão de administrador. Vale depois de reiniciar o PC.", "Windows takes care of the page file on its own again (on the system drive, at the size it sees fit). Windows will ask for administrator permission. It takes effect after restarting the PC.").into(),
+        };
+        self.confirm(t!("Mudar o arquivo de paginação?", "Change the page file?"), &body, t!("Mudar", "Change"), Action::Pagefile(choice));
+    }
+
+    fn set_pagefile(&mut self, choice: crate::pagefile::Choice) {
+        if self.pf_busy {
+            return;
+        }
+        self.pf_busy = true;
+        self.pf_note = t!("Esperando a permissão do Windows...", "Waiting for Windows' permission...").into();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Pagefile(crate::pagefile::apply(&choice)));
+        });
+    }
+
+    /// Configurações > Pastas > Mover: what will move where, and the go-ahead.
+    pub fn ask_move_storage(&mut self, picked: PathBuf) {
+        if self.running.is_some() || !hw::victory_running().is_empty() || self.job.is_some() {
+            self.info(t!("Agora não", "Not now"), t!("Feche o jogo e espere as tarefas terminarem (preparação de shaders, compilação) antes de mover as pastas.", "Close the game and wait for tasks to finish (shader preparation, builds) before moving the folders."));
+            return;
+        }
+        // a drive's root gets a folder of its own, so the three folders are not loose there
+        let base = if picked.parent().is_none() { picked.join("ProjectAlpha") } else { picked };
+        let items = crate::storage::plan(&base);
+        if items.is_empty() {
+            self.info(t!("Nada para mover", "Nothing to move"), &tf!("O cache, os saves e os logs já estão em {}.", "The cache, the saves and the logs are already in {}.", base.display()));
+            return;
+        }
+        if let Some(why) = crate::storage::refuse(&base, &items) {
+            self.info(t!("Não dá para usar essa pasta", "That folder cannot be used"), &why);
+            return;
+        }
+        let need = crate::storage::bytes_to_copy(&items) as f64 / 1e9;
+        if let Some(free) = crate::setup::free_gb(&base) {
+            if free < need + 1. {
+                self.info(t!("Pouco espaço nesse disco", "Not enough room on that drive"), &tf!("A cópia precisa de {need:.1} GB e o disco de {} tem {free:.1} GB livres.", "The copy needs {need:.1} GB and the drive of {} has {free:.1} GB free.", base.display()));
+                return;
+            }
+        }
+        let lines: Vec<String> = items.iter().map(|it| format!("• {}: {}\n   → {}{}", it.label, it.from.display(), it.to.display(), if it.keep_source { t!(" (copiado; o original do VILauncher fica)", " (copied; VILauncher's original stays)") } else { "" })).collect();
+        self.confirm(
+            t!("Mover as pastas?", "Move the folders?"),
+            &tf!("{}\n\nCerca de {need:.1} GB serão copiados. Tudo é copiado e conferido antes; só depois o launcher passa a usar a pasta nova e apaga a antiga. Não abra o jogo enquanto isso.", "{}\n\nAbout {need:.1} GB will be copied. Everything is copied and checked first; only then does the launcher switch to the new folder and remove the old one. Do not open the game meanwhile.", lines.join("\n")),
+            t!("Mover", "Move"),
+            Action::MoveStorage(base),
+        );
+    }
+
+    fn move_storage(&mut self, base: PathBuf) {
+        if self.storage_busy {
+            return;
+        }
+        self.storage_busy = true;
+        self.storage_note = t!("Copiando...", "Copying...").into();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let items = crate::storage::plan(&base);
+            let p = tx.clone();
+            let r = crate::storage::copy_all(&items, &mut |line| {
+                let _ = p.send(Msg::StorageProgress(line));
+            });
+            // the settings switch on the UI thread (storage_copied); the old folders go after it
+            let _ = tx.send(Msg::StorageCopied(r.map(|()| (base, items))));
+        });
+    }
+
+    /// Phase 1 ended: on success the settings point at the new place (phase 2), then the old
+    /// folders that were copied go (phase 3, off the UI thread), exactly the ones moved.
+    fn storage_copied(&mut self, r: Result<(PathBuf, Vec<crate::storage::Item>), String>) {
+        match r {
+            Ok((base, items)) => {
+                self.cfg.storage_dir = base.display().to_string();
+                self.save();
+                paths::set_storage(&self.cfg.storage_dir);
+                self.storage_note = t!("Apagando as pastas antigas...", "Removing the old folders...").into();
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let left = crate::storage::remove_sources(&items);
+                    let _ = tx.send(Msg::StorageDone(base, left));
+                });
+            }
+            Err(e) => {
+                self.storage_busy = false;
+                self.storage_note = e;
+            }
+        }
+    }
+
+    fn storage_done(&mut self, base: PathBuf, left: Vec<PathBuf>) {
+        self.storage_busy = false;
+        self.storage_note = if left.is_empty() {
+            tf!("Pronto: o cache, os saves e os logs agora ficam em {}.", "Done: the cache, the saves and the logs now live in {}.", base.display())
+        } else {
+            tf!("Pronto: agora ficam em {}. Não foi possível apagar {} (algum arquivo em uso); apague à mão depois.", "Done: they now live in {}. {} could not be removed (a file in use); remove it by hand later.", base.display(), left.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))
+        };
+    }
+
+    /// Saves > Importar: a folder (`folder`) or a zip to import a save from.
+    pub fn pick_import(&mut self, folder: bool) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let d = rfd::FileDialog::new();
+            let picked = if folder {
+                d.set_title(t!("Pasta do save (a que tem saves, ou 7952987A com saves dentro)", "Save folder (the one with saves, or 7952987A with saves inside)")).pick_folder()
+            } else {
+                d.set_title(t!("Zip do save", "Save zip")).add_filter("zip", &["zip"]).pick_file()
+            };
+            let _ = tx.send(Msg::ImportPicked(picked));
+        });
+    }
+
+    pub fn ask_import(&mut self, src: PathBuf) {
+        if self.running.is_some() || !hw::victory_running().is_empty() {
+            self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de importar um save: ele gravaria por cima no próximo salvamento automático.", "Close the game before importing a save: it would write over it with its next autosave."));
+            return;
+        }
+        self.confirm(
+            t!("Importar este save?", "Import this save?"),
+            &tf!("O save atual (em {}) será substituído pelo de:
+{}
+
+Antes disso é feito um backup do save atual (fica na lista de Backups). Suas configurações do jogo (imagem, controles, som) continuam as suas.", "The current save (in {}) will be replaced by the one in:
+{}
+
+Before that, the current save is backed up (it shows in the Backups list). Your game settings (picture, controls, sound) stay yours.", paths::data_dir().display(), src.display()),
+            t!("Importar", "Import"),
+            Action::Import(src),
+        );
+    }
+
+    fn import_save(&mut self, src: PathBuf) {
+        if self.saves_busy {
+            return;
+        }
+        self.saves_busy = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let safety = paths::backups_dir().join(saves::backup_name(&win::local_stamp(), true));
+            let r = saves::import(&src, &paths::data_dir(), &safety).map(|n| {
+                let kept = if safety.is_file() { tf!(" O save anterior está em {}.", " The previous save is in {}.", safety.file_name().unwrap_or_default().to_string_lossy()) } else { String::new() };
+                tf!("Save importado: {n} arquivos.{kept} Vale no próximo início do jogo.", "Save imported: {n} files.{kept} It applies at the next game start.")
+            });
+            let _ = tx.send(Msg::SavesDone(r.map_err(|e| tf!("Falha ao importar: {e}", "Import failed: {e}"))));
+        });
+    }
+
     /// "Exportar logs": the last run's logs, the switches, the detected hardware and the settings.
     pub fn export_report(&mut self) {
         if self.report_busy {
@@ -2140,6 +2329,18 @@ impl App {
                     self.set_status(if still { tf!("{name} ainda está aberto.", "{name} is still open.") } else { tf!("{name} fechado.", "{name} closed.") }, if still { Level::Warn } else { Level::Ok });
                     self.next_close();
                 }
+                Msg::StorageProgress(line) => self.storage_note = line,
+                Msg::Pagefile(r) => {
+                    self.pf_busy = false;
+                    self.pf_note = match r {
+                        Ok(()) => t!("Feito. Reinicie o PC para o arquivo de paginação novo valer.", "Done. Restart the PC for the new page file to take effect.").into(),
+                        Err(e) => e,
+                    };
+                }
+                Msg::StorageCopied(r) => self.storage_copied(r),
+                Msg::StorageDone(base, left) => self.storage_done(base, left),
+                Msg::ImportPicked(Some(src)) => self.ask_import(src),
+                Msg::ImportPicked(None) => {}
                 Msg::SavesDone(r) => {
                     self.saves_busy = false;
                     self.saves_note = match r {
