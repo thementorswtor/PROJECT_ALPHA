@@ -185,6 +185,18 @@ pub fn describe(c: &Choices, framegen: &str) -> String {
     if c.mip_drop != "auto" {
         s += &format!(", mip drop {}", c.mip_drop);
     }
+    if !c.anisotropy.is_empty() {
+        s += &tf!(", anisotrópico {}x", ", anisotropic {}x", c.anisotropy);
+    }
+    if !c.fps_limit.is_empty() {
+        s += &if c.fps_limit == "none" { t!(", sem limite de fps", ", no fps cap").to_string() } else { tf!(", limite {} fps", ", {} fps cap", c.fps_limit) };
+    }
+    if c.vsync {
+        s += ", VSync";
+    }
+    if c.heat_decals {
+        s += t!(", calor e decalques", ", heat haze and decals");
+    }
     if c.mnk {
         s += t!(", teclado e mouse", ", keyboard and mouse");
     }
@@ -231,6 +243,10 @@ mod tests {
             ray_tracing: false,
             mip_drop: "1".into(),
             residency_off: true,
+            anisotropy: String::new(),
+            fps_limit: String::new(),
+            vsync: false,
+            heat_decals: false,
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,

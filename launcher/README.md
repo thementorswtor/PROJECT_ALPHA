@@ -37,9 +37,10 @@ ProjectAlpha.exe            the window
 ProjectAlpha.exe --detect   the hardware detection, the recommendation and the start it would make (JSON)
 ProjectAlpha.exe --play     starts the game with the saved settings, without the window
 ProjectAlpha.exe --screenshot <file.png> [--page <name>] [--size <W>x<H>] [--lang en|pt-BR]
-                            renders one page (home, pc, checks, prep, saves, logs, settings,
+                            renders one page (home, pc, graphics, checks, prep, saves, logs, settings,
                             keys, pad, advanced, ai, about, wizard), saves it as a PNG and exits; it does not follow
-                            a running game nor write the history
+                            a running game nor write the history (`--gfx-preset low|balanced|high|ultra`:
+                            the Graphics page with that preset, not saved; `--scroll <px>`: scrolled)
 ```
 
 `--play` is what the F1 menu's SAVE AND RESTART runs (`VICTORY_MENU_PLAY` = this program,
@@ -97,6 +98,18 @@ skippable.
   mouse sensitivity, a warning for a key on two controls, "Restaurar padrão", "Salvar". The file is
   read and written with the runtime's own rules (`mnk.rs`): A-Z, 0-9, its named keys, otherwise
   `0xNN` virtual-key codes; changes apply at the next start.
+- **Gráficos** (`src/graphics.rs`): the levers the layer controls, as a PC game's graphics menu
+  (the game itself picks its quality by console profile): a preset (Baixo / Equilibrado / Alto /
+  Ultra / Personalizado; Equilibrado is the rules' recommendation, the same as Seu PC's), then
+  console profile, texture quality (`VICTORY_TEXTURE_MIP_DROP`), upscaler (DLSS modes or the game's
+  FSR), frame generation, ray tracing, anisotropic filter (`VICTORY_ANISOTROPY`), frame rate cap
+  (`VICTORY_FRAME_INTERVAL_US`, as `victory play` sets it for the F1 menu's FRAME RATE CAP), VSync
+  (`VICTORY_VSYNC`) and heat haze / decal defrag (`VICTORY_LEAVE_OUT`, the F1 menu's value), each
+  with its impact on VRAM and speed. At the top, an estimate of the card's memory against its
+  budget (a model seeded from this project's RTX 4060 8 GB runs, not a measurement) and, when the
+  project's server has it, what the community measured for the PC's VRAM/RAM class
+  (`GET /v1/insights`, cached 6 h in `%LOCALAPPDATA%\victory\insights.json`, asked in the
+  background). Applies at the next start; Avançado's values still apply last (the row says so).
 - **Avançado** (`src/switches.rs`): every `VICTORY_*` variable the runtime reads, from
   `assets/switches.json`, which `ProjectAlpha.exe --gen-switches <repo> [out.json]` makes from the
   sources (crates/ and apps/: names read through `var`/`var_os`/`toggled!`/`asked_for!`/`on`/...,

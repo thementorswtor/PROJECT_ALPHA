@@ -216,6 +216,7 @@ pub enum Icon {
     Search,
     Gamepad,
     Sparkle,
+    Display,
 }
 pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
     let s = size / 18.;
@@ -281,6 +282,12 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
         }
         Icon::Minimize => {
             p.line_segment([v(-5.5, 0.), v(5.5, 0.)], st);
+        }
+        Icon::Display => {
+            // a screen on a stand
+            p.rect_stroke(Rect::from_center_size(v(0., -1.5), vec2(16. * s, 10.5 * s)), 2, st, egui::StrokeKind::Middle);
+            p.line_segment([v(0., 3.75), v(0., 7.)], st);
+            p.line_segment([v(-4., 7.), v(4., 7.)], st);
         }
         Icon::Server => {
             for y in [-4., 3.5] {

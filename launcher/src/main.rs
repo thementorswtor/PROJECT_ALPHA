@@ -20,6 +20,7 @@ mod checks;
 mod config;
 mod env;
 mod exitreason;
+mod graphics;
 mod history;
 mod hw;
 mod jobs;
@@ -58,8 +59,8 @@ const HELP: &str = "Project Alpha launcher
                               gera o catálogo de variáveis VICTORY_* da página Avançado
   ProjectAlpha.exe --screenshot <arquivo.png> [--page <nome>] [--size <L>x<A>]
                               desenha uma página, salva como PNG e fecha (páginas: home, pc,
-                              checks, prep, saves, logs, settings, keys, pad, advanced, ai, about, wizard;
-                              --lang en|pt-BR)
+                              checks, prep, saves, logs, settings, keys, pad, advanced, ai, about, wizard,
+                              graphics [--gfx-preset low|balanced|high|ultra]; --lang en|pt-BR)
 ";
 
 fn print(text: &str) {

@@ -127,6 +127,7 @@ mod tests {
             ("jobs.rs", include_str!("jobs.rs")),
             ("history.rs", include_str!("history.rs")),
             ("saves.rs", include_str!("saves.rs")),
+            ("graphics.rs", include_str!("graphics.rs")),
         ];
         let mut left = Vec::new();
         for (name, text) in files {

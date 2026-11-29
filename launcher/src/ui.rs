@@ -84,7 +84,12 @@ fn cover(ui: &mut Ui, tex: &egui::TextureHandle, rect: Rect, radius: f32, tint: 
 /// shadows are not cut; `f` gets the column's width.
 fn scrolled(me: &mut App, ui: &mut Ui, rect: Rect, id: &str, f: impl FnOnce(&mut App, &mut Ui, f32)) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect.expand2(vec2(14., 0.))), |ui| {
-        egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]);
+        if let Some(y) = me.shot_scroll {
+            // `--scroll <px>` (screenshots): the page scrolled that far
+            area = area.vertical_scroll_offset(y);
+        }
+        area.show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin { left: 14, right: 14, top: 6, bottom: 28 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0., 14.);
                 let w = ui.available_width().max(100.);
@@ -151,6 +156,7 @@ impl App {
             let title = match self.page {
                 Page::Play => "Project Alpha",
                 Page::Pc => t!("Seu PC", "Your PC"),
+                Page::Gfx => t!("Gráficos", "Graphics"),
                 Page::Checks => t!("Verificação", "Checks"),
                 Page::Prep => t!("Shaders e pipelines", "Shaders and pipelines"),
                 Page::Saves => "Saves",
@@ -171,6 +177,7 @@ impl App {
             match self.page {
                 Page::Play => self.play_page(ui, area),
                 Page::Pc => scrolled(self, ui, area, "pc", |me, ui, w| me.pc_page(ui, w)),
+                Page::Gfx => scrolled(self, ui, area, "gfx", |me, ui, w| me.gfx_page(ui, w)),
                 Page::Checks => scrolled(self, ui, area, "checks", |me, ui, w| me.checks_page(ui, w)),
                 Page::Prep => scrolled(self, ui, area, "prep", |me, ui, w| me.prep_page(ui, w)),
                 Page::Saves => scrolled(self, ui, area, "saves", |me, ui, w| me.saves_page(ui, w)),
@@ -244,7 +251,7 @@ impl App {
         }
         let bad = self.hw.is_some() && crate::checks::worst(&self.checks()) == Level::Bad;
         let setup_warn = self.hw.is_some() && self.gpu_needs().iter().any(|n| n.required && !n.present);
-        let mut entries = vec![(Page::Play, Icon::Play, t!("Jogar", "Play"), false), (Page::Pc, Icon::Server, t!("Seu PC", "Your PC"), false), (Page::Setup, Icon::Folder, t!("Instalação", "Setup"), setup_warn), (Page::Checks, Icon::Shield, t!("Verificação", "Checks"), bad)];
+        let mut entries = vec![(Page::Play, Icon::Play, t!("Jogar", "Play"), false), (Page::Pc, Icon::Server, t!("Seu PC", "Your PC"), false), (Page::Gfx, Icon::Display, t!("Gráficos", "Graphics"), false), (Page::Setup, Icon::Folder, t!("Instalação", "Setup"), setup_warn), (Page::Checks, Icon::Shield, t!("Verificação", "Checks"), bad)];
         if !self.prep_commands().is_empty() {
             entries.push((Page::Prep, Icon::Download, t!("Shaders e pipelines", "Shaders and pipelines"), false));
         }
@@ -726,6 +733,265 @@ impl App {
             self.save_choices();
             self.refresh_paths();
         }
+    }
+
+    // ------------------------------------------------------------------ graphics
+
+    /// Gráficos: the VRAM estimate, the presets, then one row per item.
+    fn gfx_page(&mut self, ui: &mut Ui, w: f32) {
+        use crate::graphics::{self as gx, Gfx, Preset, PRESETS};
+        let w = w.min(1000.);
+        let (Some(hw), Some(rec)) = (self.hw.clone(), self.rec.clone()) else {
+            glass_card(ui, w, |ui, iw| para(ui, iw, t!("As opções aparecem quando a detecção terminar.", "The options show once the detection finishes."), 13.5, TEXT_MUTED));
+            return;
+        };
+        self.insight_ask();
+        let g = Gfx::of(&self.cfg);
+        let caps = gx::caps(&hw, &rec);
+        let idle = self.running.is_none();
+        self.vram_card(ui, w, &g, &hw);
+
+        // presets
+        ui.add_space(2.);
+        let r = heading(ui, w, t!("Nível predefinido", "Preset"));
+        let recommended = self.cfg.is_recommended(&rec);
+        if button(ui, Rect::from_min_size(pos2(r.max.x - 226., r.center().y - 18.), vec2(226., 36.)), "gfx-restore", t!("Restaurar recomendado", "Restore recommended"), Kind::Secondary, !recommended && idle, Some(Icon::Refresh)) {
+            self.restore_recommended();
+        }
+        let current = gx::which(&g, &hw, &rec);
+        let mut picked = None;
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            let labels = [PRESETS[0].label(), PRESETS[1].label(), PRESETS[2].label(), PRESETS[3].label(), t!("Personalizado", "Custom")];
+            let sel = current.and_then(|p| PRESETS.iter().position(|q| *q == p)).unwrap_or(4);
+            let seg = take(ui, iw, 40.);
+            if let Some(k) = segmented(ui, seg, "gfx-preset", &labels, Some(sel), idle) {
+                picked = PRESETS.get(k).copied();
+            }
+            // the recommendation under its segment
+            let row = take(ui, iw, 24.);
+            let sw = (seg.width() - 6.) / labels.len() as f32;
+            let rec_label = t!("Recomendado", "Recommended");
+            let cw = glass::chip_width(ui, rec_label, true);
+            glass::chip(ui.painter(), pos2(seg.min.x + 3. + sw + (sw - cw) / 2., row.center().y), rec_label, Some(SUCCESS));
+            para(ui, iw, &tf!("Equilibrado é o que as regras do launcher escolhem para este PC (VRAM {} GB / RAM {} GB), as mesmas da página Seu PC. Mudar qualquer item abaixo vira Personalizado. Vale no próximo início do jogo; o que estiver em Avançado vale por último.", "Balanced is what the launcher's rules pick for this PC (VRAM {} GB / RAM {} GB), the same as on the Your PC page. Changing any item below makes it Custom. Applies at the next game start; anything set in Advanced applies last.", hw.gpu.vram_class_gb, hw.ram.class_gb), 12.5, TEXT_MUTED);
+        });
+        if let Some(p) = picked {
+            self.set_gfx(&gx::preset(p, &hw, &rec));
+            self.set_status(tf!("Gráficos: {} (vale no próximo início).", "Graphics: {} (applies at the next start).", p.label()), Level::Ok);
+            return;
+        }
+        if let Some(install) = self.install.clone() {
+            let (_, from, _, _) = crate::launch::plan(&self.cfg, &install);
+            let ours = ["console", "dlss", "framegen", "ray_tracing", "mip_drop", "fps_limit", "heat_decals"];
+            let mine: Vec<&str> = from.iter().copied().filter(|f| ours.contains(f)).collect();
+            if !mine.is_empty() {
+                para(ui, w, &tf!("O menu F1 do jogo salvou depois do launcher: no próximo início valem os valores dele para {}. Mudar algo aqui volta a valer o launcher.", "The game's F1 menu saved after the launcher: at the next start its values for {} apply. Changing something here makes the launcher's apply again.", mine.join(", ")), 13., WARNING);
+            }
+        }
+
+        // the items
+        heading(ui, w, t!("Itens", "Items"));
+        let balanced = gx::preset(Preset::Balanced, &hw, &rec);
+        let big = (t!("VRAM: grande", "VRAM: large"), DANGER);
+        let mid = (t!("VRAM: média", "VRAM: medium"), WARNING);
+        let none = (t!("VRAM: nenhuma", "VRAM: none"), SUCCESS);
+        let perf_high = (t!("Desempenho: alto", "Performance: high"), DANGER);
+        let perf_low = (t!("Desempenho: baixo", "Performance: low"), SUCCESS);
+        let mut next = g.clone();
+        let mut changed = false;
+
+        let consoles = [("series-s", "Series S"), ("series-x", "Series X")];
+        let row = GfxRow { id: "gfx-console", title: t!("Perfil de console", "Console profile"), list: &consoles, value: &g.console, rec: &balanced.console, bw: 100., enabled: idle, vram: big, perf: perf_high, text: t!("O jogo escolhe a qualidade pelo console: o Series X desenha mais detalhes em 1440p; o Series S, em 1080p, é o perfil que rodou estável em 8 GB.", "The game picks its quality by console: Series X draws more detail at 1440p; Series S, at 1080p, is the profile that ran stable on 8 GB.").into(), note: self.gfx_overridden(&[]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.console = v.into();
+            changed = true;
+        }
+
+        let textures = [("auto", t!("Auto", "Auto")), ("3", t!("Baixo", "Low")), ("2", t!("Médio", "Medium")), ("1", t!("Alto", "High")), ("0", "Ultra")];
+        let row = GfxRow { id: "gfx-tex", title: t!("Qualidade das texturas", "Texture quality"), list: &textures, value: &g.mip_drop, rec: &balanced.mip_drop, bw: 80., enabled: idle, vram: big, perf: perf_low, text: t!("Ultra usa as texturas completas; cada nível abaixo começa as texturas grandes um mip menor (VICTORY_TEXTURE_MIP_DROP 0 a 3). Auto: o runtime escolhe 0, 1 ou 2 pelo orçamento da placa.", "Ultra uses the full textures; each level below starts the big textures one mip smaller (VICTORY_TEXTURE_MIP_DROP 0 to 3). Auto: the runtime picks 0, 1 or 2 from the card's budget.").into(), note: self.gfx_overridden(&["VICTORY_TEXTURE_MIP_DROP", "VICTORY_TEXTURE_DROP_MIPS"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.mip_drop = v.into();
+            changed = true;
+        }
+
+        let upscalers = [("dlaa", "DLAA"), ("quality", t!("Qualidade", "Quality")), ("balanced", t!("Equilibrado", "Balanced")), ("performance", t!("Desempenho", "Performance")), ("off", t!("FSR do jogo", "Game's FSR"))];
+        let mut text = t!("O DLSS renderiza menos pixels e reconstrói a imagem (NVIDIA RTX); o DLAA reconstrói sem reduzir. Sem DLSS, o FSR do próprio jogo amplia a imagem do console. (Nitidez: o DLSS atual ignora esse ajuste e o runtime não tem um.)", "DLSS renders fewer pixels and rebuilds the picture (NVIDIA RTX); DLAA rebuilds it without reducing. Without DLSS the game's own FSR scales the console's picture up. (Sharpness: current DLSS ignores that setting and the runtime has none.)").to_string();
+        if !caps.dlss {
+            text = format!("{text} {}", rec.reasons.dlss);
+        }
+        let row = GfxRow { id: "gfx-up", title: "Upscaler", list: &upscalers, value: &g.dlss, rec: &balanced.dlss, bw: 96., enabled: idle && caps.dlss, vram: mid, perf: perf_high, text, note: self.gfx_overridden(&["VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_FSR_PATH"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.dlss = v.into();
+            if v == "off" {
+                next.framegen = "0".into();
+            }
+            changed = true;
+        }
+
+        let fg_all = [("0", t!("Desligada", "Off")), ("2", "2x"), ("3", "3x"), ("4", "4x")];
+        let fg_list: &[(&str, &str)] = if caps.fg_max == 2 { &fg_all[..2] } else { &fg_all };
+        let fg_on = caps.fg_max >= 2 && g.dlss != "off";
+        let mut text = t!("Gera quadros entre os renderizados (DLSS Frame Generation: 2x nas RTX 40, até 4x nas RTX 50). Custa 1,5 a 2 GB de VRAM, precisa do DLSS ligado e aumenta a latência.", "Makes frames between the rendered ones (DLSS Frame Generation: 2x on RTX 40, up to 4x on RTX 50). Costs 1.5 to 2 GB of VRAM, needs DLSS on and adds latency.").to_string();
+        if rec.settings.framegen == "0" {
+            text = format!("{text} {}", rec.reasons.framegen);
+        }
+        let row = GfxRow { id: "gfx-fg", title: t!("Geração de quadros", "Frame generation"), list: fg_list, value: &g.framegen, rec: &balanced.framegen, bw: 84., enabled: idle && fg_on, vram: big, perf: (t!("Desempenho: +fps", "Performance: +fps"), SUCCESS), text, note: self.gfx_overridden(&["VICTORY_FRAMEGEN", "VICTORY_FRAMEGEN_X", "VICTORY_FSR_FRAMEGEN"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.framegen = v.into();
+            changed = true;
+        }
+
+        let onoff = [("0", t!("Desligado", "Off")), ("1", t!("Ligado", "On"))];
+        let rt = if g.ray_tracing { "1" } else { "0" };
+        let rt_rec = if balanced.ray_tracing { "1" } else { "0" };
+        let row = GfxRow { id: "gfx-rt", title: "Ray tracing", list: &onoff, value: rt, rec: rt_rec, bw: 100., enabled: idle, vram: big, perf: perf_high, text: tf!("Constrói as estruturas de ray tracing (VICTORY_BVH_BUILDER=1). {}", "Builds the ray tracing structures (VICTORY_BVH_BUILDER=1). {}", rec.reasons.ray_tracing), note: self.gfx_overridden(&["VICTORY_BVH_BUILDER"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.ray_tracing = v == "1";
+            changed = true;
+        }
+
+        let aniso = [("", t!("Do jogo", "Game's")), ("2", "2x"), ("4", "4x"), ("8", "8x"), ("16", "16x")];
+        let row = GfxRow { id: "gfx-af", title: t!("Filtro anisotrópico", "Anisotropic filter"), list: &aniso, value: &g.anisotropy, rec: &balanced.anisotropy, bw: 80., enabled: idle, vram: none, perf: perf_low, text: t!("Deixa nítidas ao longe as texturas vistas de lado (chão, ruas). Do jogo: o filtro que o próprio jogo escolheu. Novo no runtime (VICTORY_ANISOTROPY): o efeito no jogo ainda não foi medido.", "Keeps textures seen at an angle (floors, streets) sharp in the distance. Game's: the filter the game itself chose. New in the runtime (VICTORY_ANISOTROPY): its effect in the game is not measured yet.").into(), note: self.gfx_overridden(&["VICTORY_ANISOTROPY"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.anisotropy = v.into();
+            changed = true;
+        }
+
+        let fps = [("", t!("30 (jogo)", "30 (game)")), ("40", "40"), ("60", "60"), ("120", "120"), ("none", t!("Sem limite", "No cap"))];
+        let row = GfxRow { id: "gfx-fps", title: t!("Limite de fps", "Frame rate cap"), list: &fps, value: &g.fps_limit, rec: &balanced.fps_limit, bw: 86., enabled: idle, vram: none, perf: (t!("Desempenho: só o teto", "Performance: the ceiling only"), TEXT_MUTED), text: t!("O jogo se limita a 30 fps. Os outros valores dão ao runtime esse intervalo de quadros (VICTORY_FRAME_INTERVAL_US, como o FRAME RATE CAP do menu F1); só ajudam se a placa passar de 30.", "The game holds itself to 30 fps. The other values give the runtime that frame interval (VICTORY_FRAME_INTERVAL_US, as the F1 menu's FRAME RATE CAP does); they only help if the card goes past 30.").into(), note: self.gfx_overridden(&["VICTORY_FRAME_INTERVAL_US", "VICTORY_FRAME_INTERVAL_MS", "VICTORY_TITLE_FPS"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.fps_limit = v.into();
+            changed = true;
+        }
+
+        let yesno = [("0", t!("Não", "No")), ("1", t!("Sim", "Yes"))];
+        let row = GfxRow { id: "gfx-vsync", title: "VSync", list: &yesno, value: if g.vsync { "1" } else { "0" }, rec: if balanced.vsync { "1" } else { "0" }, bw: 90., enabled: idle, vram: none, perf: (t!("Desempenho: baixo (latência)", "Performance: low (latency)"), SUCCESS), text: t!("Cada quadro espera a atualização do monitor: sem tearing, mas o fps fica preso à taxa do monitor ou a frações dela. Com geração de quadros fica desligado (VICTORY_VSYNC, novo no runtime).", "Each frame waits for the monitor's refresh: no tearing, but the frame rate is held to the monitor's rate or fractions of it. Stays off with frame generation (VICTORY_VSYNC, new in the runtime).").into(), note: self.gfx_overridden(&["VICTORY_VSYNC"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.vsync = v == "1";
+            changed = true;
+        }
+
+        let heat = [("0", t!("Desligados", "Off")), ("1", t!("Ligados", "On"))];
+        let row = GfxRow { id: "gfx-heat", title: t!("Calor/distorção e decalques", "Heat haze and decals"), list: &heat, value: if g.heat_decals { "1" } else { "0" }, rec: if balanced.heat_decals { "1" } else { "0" }, bw: 104., enabled: idle, vram: none, perf: (t!("Desempenho: alto (11,85 ms)", "Performance: high (11.85 ms)"), DANGER), text: t!("Os shaders de distorção de calor e de desfragmentação de decalques custaram 11,85 ms por quadro e borram a imagem: por padrão ficam de fora, com o mesmo valor do HEAT HAZE AND DECAL DEFRAG do menu F1 (VICTORY_LEAVE_OUT).", "The heat haze and decal defrag shaders cost 11.85 ms a frame and smear the picture: by default they are left out, with the same value as the F1 menu's HEAT HAZE AND DECAL DEFRAG (VICTORY_LEAVE_OUT).").into(), note: self.gfx_overridden(&["VICTORY_LEAVE_OUT"]) };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.heat_decals = v == "1";
+            changed = true;
+        }
+
+        if changed {
+            self.set_gfx(&next);
+        }
+    }
+
+    /// The Avançado overrides of an item's variables, as a note (None: none).
+    fn gfx_overridden(&self, vars: &[&str]) -> Option<String> {
+        let set: Vec<String> = vars.iter().filter_map(|k| self.cfg.overrides.get(*k).map(|v| format!("{k}={}", if v.is_empty() { t!("(removida)", "(removed)") } else { v }))).collect();
+        (!set.is_empty()).then(|| tf!("Avançado substitui este item: {} (vale por último).", "Advanced overrides this item: {} (it applies last).", set.join(", ")))
+    }
+
+    /// The VRAM estimate: the total against the card's budget, a bar by part, the verdict, and
+    /// what the community measured.
+    fn vram_card(&mut self, ui: &mut Ui, w: f32, g: &crate::graphics::Gfx, hw: &crate::hw::Hardware) {
+        use crate::graphics::{self as gx, dec1, Fill};
+        let budget = gx::budget_gb(hw.gpu.vram_gb);
+        let e = gx::estimate(g, budget);
+        let total = e.total();
+        let (tone, verdict) = match e.fill() {
+            Fill::Room => (SUCCESS, t!("Cabe com folga.", "Fits with room to spare.")),
+            Fill::Tight => (WARNING, t!("No limite: a guarda de VRAM reduz mips quando aperta.", "At the limit: the VRAM guard trims mips when it gets tight.")),
+            Fill::Over => (DANGER, t!("Acima do orçamento: o excesso vai para a memória compartilhada (RAM travada) e o jogo pode travar.", "Over the budget: the rest goes to shared memory (locked RAM) and the game may hang.")),
+        };
+        let insight = self.insight.clone();
+        glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(tone), |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 10.;
+            let r = take(ui, iw, 26.);
+            let p = ui.painter().clone();
+            icon(&p, Icon::Display, pos2(r.min.x + 10., r.center().y), 18., tone);
+            p.text(pos2(r.min.x + 30., r.center().y), Align2::LEFT_CENTER, t!("Memória de vídeo", "Video memory"), font(15.5, "semibold"), TEXT);
+            let head = tf!("Estimativa: ~{} GB de {} GB (orçamento da placa)", "Estimate: ~{} GB of {} GB (the card's budget)", dec1(total), dec1(budget));
+            let hf = font(14.5, "semibold");
+            let title_w = text_width(ui, t!("Memória de vídeo", "Video memory"), font(15.5, "semibold")) + 50.;
+            p.text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, fit(ui, &head, hf.clone(), iw - title_w), hf, mix(tone, TEXT, 0.35));
+            // the bar: a part per colour, the budget as a line, what is over it tinted
+            let bar = take(ui, iw, 22.);
+            let scale = total.max(budget) * 1.06;
+            let x_of = |gb: f32| bar.min.x + bar.width() * (gb / scale).clamp(0., 1.);
+            p.rect_filled(bar, 11., black(0.32));
+            let mut at = 0.;
+            let n = e.parts.len();
+            for (k, (part, gb)) in e.parts.iter().enumerate() {
+                let seg = Rect::from_min_max(pos2(x_of(at), bar.min.y), pos2(x_of(at + gb), bar.max.y));
+                let cr = egui::CornerRadius { nw: if k == 0 { 11 } else { 0 }, sw: if k == 0 { 11 } else { 0 }, ne: if k + 1 == n { 11 } else { 0 }, se: if k + 1 == n { 11 } else { 0 } };
+                p.rect_filled(seg, cr, part_color(*part));
+                at += gb;
+            }
+            if total > budget {
+                let over = Rect::from_min_max(pos2(x_of(budget), bar.min.y), pos2(x_of(total), bar.max.y));
+                p.rect_filled(over, egui::CornerRadius { nw: 0, sw: 0, ne: 11, se: 11 }, fade(DANGER, 0.45));
+            }
+            p.rect_stroke(bar, 11., Stroke::new(1.0_f32, white(0.14)), egui::StrokeKind::Inside);
+            let bx = x_of(budget);
+            p.line_segment([pos2(bx, bar.min.y - 5.), pos2(bx, bar.max.y + 5.)], Stroke::new(2.0_f32, TEXT));
+            // the legend
+            let lf = font(12.5, "regular");
+            let items: Vec<(egui::Color32, String)> = e
+                .parts
+                .iter()
+                .map(|(part, gb)| {
+                    let name = match (part, e.auto_mip) {
+                        (crate::graphics::Part::Textures, Some(m)) => tf!("{} (auto ≈ mip {m})", "{} (auto ≈ mip {m})", part.label()),
+                        _ => part.label().to_string(),
+                    };
+                    (part_color(*part), format!("{name} {} GB", dec1(*gb)))
+                })
+                .chain(std::iter::once((TEXT, tf!("orçamento {} GB", "budget {} GB", dec1(budget)))))
+                .collect();
+            let mut rows: Vec<Vec<(egui::Color32, String, f32)>> = vec![Vec::new()];
+            let mut x = 0.;
+            for (c, t) in items {
+                let tw = text_width(ui, &t, lf.clone()) + 18.;
+                if x + tw > iw && x > 0. {
+                    rows.push(Vec::new());
+                    x = 0.;
+                }
+                x += tw + 14.;
+                if let Some(last) = rows.last_mut() {
+                    last.push((c, t, tw));
+                }
+            }
+            for row in rows {
+                let r = take(ui, iw, 18.);
+                let mut x = r.min.x;
+                for (c, t, tw) in row {
+                    if c == TEXT {
+                        p.line_segment([pos2(x + 5., r.min.y + 3.), pos2(x + 5., r.max.y - 3.)], Stroke::new(2.0_f32, c));
+                    } else {
+                        p.rect_filled(Rect::from_center_size(pos2(x + 5., r.center().y), vec2(10., 10.)), 3., c);
+                    }
+                    p.text(pos2(x + 16., r.center().y), Align2::LEFT_CENTER, t, lf.clone(), TEXT_MUTED);
+                    x += tw + 14.;
+                }
+            }
+            para(ui, iw, verdict, 13.5, tone);
+            para(ui, iw, t!("É uma estimativa do launcher, não uma medição: os números vêm das medições do projeto numa RTX 4060 8 GB (Series S + mip 1 + DLSS Desempenho fica no orçamento de ~7,1 GB; Series X, geração de quadros ou ray tracing o esgotaram). O uso real muda com a cena; o filtro anisotrópico, o limite de fps e o VSync não pesam na VRAM.", "This is the launcher's estimate, not a measurement: the numbers come from the project's measurements on an RTX 4060 8 GB (Series S + mip 1 + DLSS Performance sits at the ~7.1 GB budget; Series X, frame generation or ray tracing ran out of it). Real use changes with the scene; the anisotropic filter, the frame rate cap and VSync do not weigh on VRAM."), 12.5, TEXT_FAINT);
+            if let Some(i) = &insight {
+                let console = if i.console == "series-x" { "Series X" } else { "Series S" };
+                let fg = if i.framegen != "0" && !i.framegen.is_empty() { tf!(" · geração {}x", " · frame generation {}x", i.framegen) } else { String::new() };
+                let fps = i.median_fps.map(|f| tf!(", {} fps de mediana", ", {} fps median", dec1(f as f32))).unwrap_or_default();
+                let line = tf!(
+                    "Medido pela comunidade ({} sessões em PCs com VRAM {} GB / RAM {} GB): a combinação mais estável é {console} · DLSS {} · mip {}{fg}{fps}, {}% das sessões terminaram em falha.",
+                    "Measured by the community ({} sessions on PCs with VRAM {} GB / RAM {} GB): the most stable combination is {console} · DLSS {} · mip {}{fg}{fps}, {}% of the sessions ended in a failure.",
+                    i.sessions,
+                    i.vram_class,
+                    i.ram_class,
+                    config::label(&DLSS, &i.dlss),
+                    i.mip_drop,
+                    dec1((i.crash_rate * 100.) as f32)
+                );
+                para(ui, iw, &line, 12.5, ACCENT);
+            }
+        });
     }
 
     // ------------------------------------------------------------------ checks
@@ -2780,6 +3046,69 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint();
+    }
+}
+
+/// One item of the Gráficos page: its choices (value, label), the value now and the
+/// recommended one, the impact badges, the explanation and a note (Avançado).
+struct GfxRow<'a> {
+    id: &'static str,
+    title: &'a str,
+    list: &'a [(&'a str, &'a str)],
+    value: &'a str,
+    rec: &'a str,
+    /// The width of one choice.
+    bw: f32,
+    enabled: bool,
+    vram: (&'a str, Color32),
+    perf: (&'a str, Color32),
+    text: String,
+    note: Option<String>,
+}
+
+/// Draws a [`GfxRow`]; the value picked, if one was.
+fn gfx_row<'a>(ui: &mut Ui, w: f32, row: &GfxRow<'a>) -> Option<&'a str> {
+    let seg_w = (row.list.len() as f32 * row.bw + 6.).min(w * 0.58);
+    let text_w = w - 44.;
+    let note_h = row.note.as_ref().map_or(0., |n| text_height(ui, n, 12.5, text_w) + 6.);
+    let text_h = text_height(ui, &row.text, 13., text_w);
+    let r = take(ui, w, 96. + text_h + note_h);
+    let p = ui.painter().clone();
+    glass::panel(&p, r);
+    let tf = font(15.5, "semibold");
+    p.text(pos2(r.min.x + 22., r.min.y + 30.), Align2::LEFT_CENTER, fit(ui, row.title, tf.clone(), r.width() - seg_w - 60.), tf, TEXT);
+    // the badges, then the recommendation when the value is another
+    let mut x = r.min.x + 22.;
+    let y = r.min.y + 62.;
+    let label_of = |v: &str| row.list.iter().find(|(k, _)| *k == v).map(|(_, l)| *l);
+    let rec_chip = (row.value != row.rec).then(|| label_of(row.rec).map(|l| tf!("recomendado: {l}", "recommended: {l}"))).flatten();
+    for (text, tone) in [(row.vram.0.to_string(), row.vram.1), (row.perf.0.to_string(), row.perf.1)].into_iter().chain(rec_chip.map(|c| (c, WARNING))) {
+        let cw = glass::chip_width(ui, &text, true);
+        if x + cw > r.max.x - 18. {
+            break;
+        }
+        glass::chip(&p, pos2(x, y), &text, Some(tone));
+        x += cw + 8.;
+    }
+    para_at(&p, pos2(r.min.x + 22., r.min.y + 84.), text_w, &row.text, 13., TEXT_MUTED);
+    if let Some(n) = &row.note {
+        para_at(&p, pos2(r.min.x + 22., r.min.y + 90. + text_h), text_w, n, 12.5, WARNING);
+    }
+    let labels: Vec<&str> = row.list.iter().map(|(_, l)| *l).collect();
+    let sel = row.list.iter().position(|(k, _)| *k == row.value);
+    let seg = Rect::from_min_size(pos2(r.max.x - 18. - seg_w, r.min.y + 13.), vec2(seg_w, 34.));
+    segmented(ui, seg, (row.id, "seg"), &labels, sel, row.enabled).map(|k| row.list[k].0)
+}
+
+/// The colour of a part of the VRAM estimate.
+fn part_color(part: crate::graphics::Part) -> Color32 {
+    use crate::graphics::Part;
+    match part {
+        Part::Base => Color32::from_rgb(0x8a, 0x82, 0xa8),
+        Part::Textures => ACCENT_B,
+        Part::Upscaler => ACCENT_A,
+        Part::FrameGen => Color32::from_rgb(0x4f, 0xc3, 0xf7),
+        Part::RayTracing => Color32::from_rgb(0xff, 0x9f, 0x43),
     }
 }
 

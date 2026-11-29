@@ -24,6 +24,7 @@ const JOB_LINES: usize = 400;
 pub enum Page {
     Play,
     Pc,
+    Gfx,
     Checks,
     Prep,
     Saves,
@@ -44,6 +45,7 @@ impl Page {
         Some(match name.trim().to_ascii_lowercase().as_str() {
             "home" | "play" | "jogar" | "inicio" => Page::Play,
             "pc" | "seu-pc" | "hardware" => Page::Pc,
+            "graphics" | "graficos" | "gfx" | "video" => Page::Gfx,
             "checks" | "verificacao" => Page::Checks,
             "prep" | "shaders" => Page::Prep,
             "saves" => Page::Saves,
@@ -100,6 +102,8 @@ pub enum Msg {
     Prereqs(crate::setup::Prereqs),
     Upscaler(String),
     SourceZip(Result<usize, String>, PathBuf),
+    /// Gráficos: the server's measurements for this PC's class (the query, the answer).
+    Insights(String, Option<String>),
 }
 
 /// What runs after the Instalação queue ends well.
@@ -321,6 +325,13 @@ pub struct App {
     pub setup_note: (String, Level),
     /// The checks of the last second (they look at files; the screens ask every frame).
     checks_cache: std::cell::RefCell<Option<(Instant, Vec<Check>)>>,
+    /// Gráficos: `--gfx-preset` (screenshots: that preset shown once the PC is read, not saved),
+    /// the server's measurements for this PC's class, and whether they were asked for.
+    pub gfx_shot: Option<crate::graphics::Preset>,
+    pub insight: Option<crate::graphics::Insight>,
+    pub insight_asked: bool,
+    /// `--scroll <px>` (screenshots): the scrolling pages drawn scrolled that far.
+    pub shot_scroll: Option<f32>,
 }
 
 fn texture(ctx: &egui::Context, name: &str, bytes: &[u8], max_w: u32) -> Option<egui::TextureHandle> {
@@ -455,6 +466,10 @@ impl App {
             build_total: 0,
             setup_note: (String::new(), Level::Ok),
             checks_cache: std::cell::RefCell::new(None),
+            gfx_shot: opt("--gfx-preset").and_then(|p| crate::graphics::Preset::from_name(&p)),
+            insight: None,
+            insight_asked: false,
+            shot_scroll: opt("--scroll").and_then(|v| v.parse().ok()),
         };
         if fresh {
             // marks the settings as not yet decided: the recommendation fills them in
@@ -1321,6 +1336,40 @@ impl App {
         self.save();
     }
 
+    /// Gráficos: what the server measured for this PC's class, from the cache (asked again in
+    /// the background when it is older than 6 h; never in a screenshot run). Once per run.
+    pub fn insight_ask(&mut self) {
+        let Some(hw) = &self.hw else { return };
+        if self.insight_asked {
+            return;
+        }
+        self.insight_asked = true;
+        let server = self.ai_server();
+        if server.is_empty() {
+            return;
+        }
+        let url = crate::graphics::insights_url(&server, hw);
+        let cached = crate::graphics::read_cache(&crate::graphics::cache_path(), &url, config::now_unix());
+        let fresh = cached.as_ref().is_some_and(|(_, fresh)| *fresh);
+        if let Some((body, _)) = cached {
+            self.insight = crate::graphics::parse_insight(&body);
+        }
+        if fresh || self.shot.is_some() {
+            return;
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let body = crate::graphics::fetch(&url);
+            let _ = tx.send(Msg::Insights(url, body));
+        });
+    }
+
+    /// Gráficos: the page's choices changed (a preset or one item): saved for the next start.
+    pub fn set_gfx(&mut self, g: &crate::graphics::Gfx) {
+        g.apply(&mut self.cfg);
+        self.save_choices();
+    }
+
     pub fn restore_recommended(&mut self) {
         if let Some(rec) = self.rec.clone() {
             self.cfg.apply_recommendation(&rec);
@@ -1951,6 +2000,10 @@ impl App {
                         self.cfg.game_dir = game;
                         self.sl_edit = self.cfg.streamline_dir.clone();
                     }
+                    if let Some(p) = self.gfx_shot.take() {
+                        // a screenshot of a preset: shown, never saved
+                        crate::graphics::preset(p, &hw, &rec).apply(&mut self.cfg);
+                    }
                     self.hw = Some(*hw);
                     self.rec = Some(rec);
                     self.recheck();
@@ -2045,6 +2098,12 @@ impl App {
                 Msg::Prereqs(p) => {
                     self.prereqs_busy = false;
                     self.prereqs = Some(p);
+                }
+                Msg::Insights(url, body) => {
+                    if let Some(body) = body {
+                        crate::graphics::write_cache(&crate::graphics::cache_path(), &url, &body, config::now_unix());
+                        self.insight = crate::graphics::parse_insight(&body);
+                    }
                 }
                 Msg::Upscaler(out) => {
                     self.upscaler_busy = false;
