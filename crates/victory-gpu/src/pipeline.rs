@@ -769,6 +769,8 @@ pub mod known;
 #[cfg(windows)]
 mod library;
 #[cfg(windows)]
+mod effects;
+#[cfg(windows)]
 mod make;
 #[cfg(windows)]
 pub(crate) mod samplers;
