@@ -717,6 +717,66 @@ impl App {
         });
     }
 
+    /// Seu PC > Arquivo de paginação: what there is now, what Windows will use after a restart,
+    /// and a drive and size to set (as administrator).
+    fn pagefile_card(&mut self, ui: &mut Ui, w: f32) {
+        use crate::pagefile::{self, Choice, SIZES};
+        heading(ui, w, t!("Arquivo de paginação", "Page file"));
+        let drives = pagefile::drives();
+        let configured = pagefile::configured();
+        if self.pf_drive.is_empty() || !drives.iter().any(|d| d.letter.eq_ignore_ascii_case(&self.pf_drive)) {
+            // where the page file is set now, else the drive with the most room
+            let now = configured.first().and_then(|l| l.get(..2)).filter(|d| !d.starts_with('?')).map(str::to_uppercase);
+            self.pf_drive = now.filter(|n| drives.iter().any(|d| d.letter.eq_ignore_ascii_case(n))).or_else(|| drives.iter().max_by(|a, b| a.free_gb.total_cmp(&b.free_gb)).map(|d| d.letter.clone())).unwrap_or_else(|| "C:".into());
+        }
+        if self.pf_gb == 0 {
+            self.pf_gb = 32;
+        }
+        let total = self.hw.as_ref().map(|h| h.pagefile.total_gb);
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 12.;
+            let after = if configured.is_empty() { t!("nenhum", "none").to_string() } else { configured.iter().map(|l| pagefile::describe(l)).collect::<Vec<_>>().join(", ") };
+            let now = total.map(|t| tf!("{t:.1} GB em uso agora", "{t:.1} GB in use now")).unwrap_or_default();
+            para(ui, iw, &tf!("{now} · configurado: {after}", "{now} · set: {after}"), 13.5, if total.is_some_and(|t| t < 16.) { WARNING } else { TEXT });
+            para(ui, iw, t!("Com 16 GB de RAM o jogo precisa de um arquivo de paginação de pelo menos 16 GB, senão pode fechar por falta de memória. Se o disco do Windows estiver cheio, coloque-o em outro disco (de preferência um SSD).", "With 16 GB of RAM the game needs a page file of at least 16 GB, or it may close for lack of memory. If the Windows drive is full, put it on another drive (an SSD, ideally)."), 13., TEXT_MUTED);
+            let r = take(ui, iw, 36.);
+            ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, t!("Disco", "Drive"), font(14., "semibold"), TEXT);
+            let labels: Vec<String> = drives.iter().map(|d| tf!("{} · {:.0} GB livres", "{} · {:.0} GB free", d.letter, d.free_gb)).collect();
+            let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let sel = drives.iter().position(|d| d.letter.eq_ignore_ascii_case(&self.pf_drive));
+            let seg_w = (iw - 110.).min(170. * drives.len().max(1) as f32);
+            if let Some(k) = segmented(ui, Rect::from_min_size(pos2(r.max.x - seg_w, r.min.y), vec2(seg_w, 36.)), "pf-drive", &label_refs, sel, !self.pf_busy) {
+                self.pf_drive = drives[k].letter.clone();
+            }
+            let r = take(ui, iw, 36.);
+            ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, t!("Tamanho", "Size"), font(14., "semibold"), TEXT);
+            let sizes: Vec<String> = SIZES.iter().map(|g| format!("{g} GB")).collect();
+            let size_refs: Vec<&str> = sizes.iter().map(String::as_str).collect();
+            let seg_w = (iw - 110.).min(400.);
+            if let Some(k) = segmented(ui, Rect::from_min_size(pos2(r.max.x - seg_w, r.min.y), vec2(seg_w, 36.)), "pf-size", &size_refs, SIZES.iter().position(|g| *g == self.pf_gb), !self.pf_busy) {
+                self.pf_gb = SIZES[k];
+            }
+            // room for it on that drive (the page file there now counts as room)
+            let free = drives.iter().find(|d| d.letter.eq_ignore_ascii_case(&self.pf_drive)).map(|d| d.free_gb).unwrap_or(0.);
+            let there_now = configured.iter().any(|l| l.to_uppercase().starts_with(&self.pf_drive.to_uppercase()));
+            let fits = there_now || free >= self.pf_gb as f64 * 1.074 + 2.;
+            if !fits {
+                para(ui, iw, &tf!("{} não tem espaço para {} GB: escolha outro disco ou um tamanho menor.", "{} has no room for {} GB: choose another drive or a smaller size.", self.pf_drive, self.pf_gb), 13., WARNING);
+            }
+            let apply = if self.pf_busy { t!("Aplicando...", "Applying...") } else { t!("Aplicar", "Apply") };
+            match Self::button_row(ui, iw, "pf", &[(apply, Kind::Secondary, fits && !self.pf_busy, Some(Icon::Shield)), (t!("Deixar o Windows gerenciar", "Let Windows manage it"), Kind::Ghost, !self.pf_busy, None)]) {
+                Some(0) => self.ask_pagefile(Choice::Fixed { drive: self.pf_drive.clone(), gb: self.pf_gb }),
+                Some(1) => self.ask_pagefile(Choice::Auto),
+                _ => {}
+            }
+            para(ui, iw, t!("Pede permissão de administrador e vale depois de reiniciar o PC. Sem arquivo de paginação no C:, o Windows não grava o relatório de memória quando trava (não afeta o jogo).", "It asks for administrator permission and takes effect after restarting the PC. With no page file on C:, Windows writes no memory dump when it crashes (the game is not affected)."), 12.5, TEXT_FAINT);
+            if !self.pf_note.is_empty() {
+                let note = self.pf_note.clone();
+                para(ui, iw, &note, 13., TEXT);
+            }
+        });
+    }
+
     fn pc_page(&mut self, ui: &mut Ui, w: f32) {
         let w = w.min(1000.);
         let r = heading(ui, w, t!("Hardware detectado", "Detected hardware"));
@@ -725,6 +785,8 @@ impl App {
             self.detect();
         }
         self.hardware_summary(ui, w, true);
+        ui.add_space(4.);
+        self.pagefile_card(ui, w);
         ui.add_space(4.);
         let r = heading(ui, w, t!("Configurações automáticas", "Automatic settings"));
         let recommended = self.rec.as_ref().is_some_and(|rec| self.cfg.is_recommended(rec));
@@ -1351,6 +1413,16 @@ impl App {
             let titles = saves::titles(&data);
             para(ui, iw, &tf!("Títulos com saves: {}", "Titles with saves: {}", if titles.is_empty() { t!("nenhum", "none").to_string() } else { titles.iter().filter_map(|t| t.file_name()).map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ") }), 13., TEXT_MUTED);
         });
+        heading(ui, w, t!("Importar um save", "Import a save"));
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 12.;
+            para(ui, iw, t!("Uma pasta ou um zip com um save: de outro PC, do menu F1 do jogo (EXPORT SAVE) ou do VILauncher (a pasta com 7952987A dentro). Antes de importar é feito um backup do save atual, e as suas configurações do jogo (imagem, controles, som) ficam.", "A folder or a zip with a save: from another PC, from the game's F1 menu (EXPORT SAVE) or from VILauncher (the folder with 7952987A inside). The current save is backed up before the import, and your game settings (picture, controls, sound) stay."), 13., TEXT_MUTED);
+            match Self::button_row(ui, iw, "sv-imp", &[(t!("Importar pasta...", "Import a folder..."), Kind::Secondary, !self.saves_busy, Some(Icon::Folder)), (t!("Importar zip...", "Import a zip..."), Kind::Secondary, !self.saves_busy, Some(Icon::Download))]) {
+                Some(0) => self.pick_import(true),
+                Some(1) => self.pick_import(false),
+                _ => {}
+            }
+        });
         heading(ui, w, "Backups");
         if self.backups.is_empty() {
             glass_card(ui, w, |ui, iw| para(ui, iw, t!("Nenhum backup ainda.", "No backup yet."), 13.5, TEXT_FAINT));
@@ -1403,6 +1475,8 @@ impl App {
             Pick::Game => &mut self.game_edit,
             Pick::Repo => &mut self.repo_edit,
             Pick::Streamline => &mut self.sl_edit,
+            // (moved with its own button, not typed)
+            Pick::Storage => return,
         };
         let resp = text_field(ui, field, ("fld", label), value, label, Some(Icon::Folder), true);
         if resp.lost_focus() {
@@ -1411,6 +1485,7 @@ impl App {
                 Pick::Game => self.cfg.game_dir.clone(),
                 Pick::Repo => self.repo.as_ref().map(|r| r.display().to_string()).unwrap_or_default(),
                 Pick::Streamline => self.cfg.streamline_dir.clone(),
+                Pick::Storage => return,
             };
             if v != current {
                 self.use_folder(what, std::path::PathBuf::from(v));
@@ -1462,7 +1537,21 @@ impl App {
                 None => tf!("sl.interposer.dll não encontrado (padrão: {}). Vazio = padrão.", "sl.interposer.dll not found (default: {}). Empty = default.", paths::default_streamline(self.repo.as_deref()).display()),
             };
             self.folder_row(ui, iw, Pick::Streamline, t!("Pasta do Streamline (DLSS)", "Streamline folder (DLSS)"), sl.is_some(), &note);
+            hairline(ui, iw);
+            // where the big folders live, and the way to move them off a full drive
+            let r = take(ui, iw, 22.);
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Cache de shaders, saves e logs", "Shader cache, saves and logs"), font(14., "semibold"), TEXT);
             para(ui, iw, &tf!("Cache de shaders: {}\nDados e saves: {}\nLogs: {}", "Shader cache: {}\nData and saves: {}\nLogs: {}", paths::cache_dir().display(), paths::data_dir().display(), paths::logs_dir().display()), 12.5, TEXT_FAINT);
+            para(ui, iw, t!("O cache de shaders passa de 3 GB. Se o disco do Windows estiver cheio, mova tudo para outro disco: o launcher copia, confere e só depois apaga o original. A pasta do jogo é escolhida acima e pode ficar em qualquer disco.", "The shader cache goes past 3 GB. If the Windows drive is full, move it all to another drive: the launcher copies, checks and only then removes the original. The game folder is chosen above and can be on any drive."), 12.5, TEXT_MUTED);
+            let label = if self.storage_busy { t!("Movendo...", "Moving...") } else { t!("Mover para outra pasta...", "Move to another folder...") };
+            let r = take(ui, iw, 38.);
+            if button(ui, Rect::from_min_size(r.min, vec2(250., 38.)), "storage-move", label, Kind::Secondary, !self.storage_busy, Some(Icon::Folder)) {
+                self.pick(Pick::Storage);
+            }
+            if !self.storage_note.is_empty() {
+                let note = self.storage_note.clone();
+                para(ui, iw, &note, 13., if self.storage_busy { TEXT_MUTED } else { TEXT });
+            }
         });
 
         heading(ui, w, t!("Opções", "Options"));

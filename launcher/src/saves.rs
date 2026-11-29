@@ -162,6 +162,172 @@ pub fn restore(zip_path: &Path, data: &Path, safety: &Path) -> Result<u64, Strin
     Ok(written)
 }
 
+// ---------------------------------------------------------------- import
+
+/// The game's title id: the folder of the data folder that holds its saves.
+pub const TITLE: &str = "7952987A";
+/// The game keeps its own settings (picture, controls, sound) in save containers of this name:
+/// an import never brings someone else's, and the player's own are kept (as the F1 menu does).
+const SETTINGS: &str = "SettingsProfileSettings";
+
+fn is_title(name: &str) -> bool {
+    name.len() == 8 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Where a file of an imported save goes: the title, and `saves/...` or `storage/...` under it.
+/// `saves` or `storage` must be among the path's first three parts (a save folder, a title
+/// folder, an export's folder around it: VILauncher's saves are `<name>\7952987A\saves`); the
+/// title is the folder just before it when that is a title id, else [`TITLE`]. The game's
+/// settings, and any name that could reach out of the folder: None.
+pub fn import_place(parts: &[&str]) -> Option<(String, PathBuf)> {
+    let parts: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty() && *p != ".").collect();
+    if parts.iter().any(|p| *p == ".." || p.chars().any(|c| c.is_control() || r#"<>:"|?*"#.contains(c)) || p.starts_with(SETTINGS)) {
+        return None;
+    }
+    let at = parts.iter().take(3).position(|p| PARTS.iter().any(|k| p.eq_ignore_ascii_case(k)))?;
+    if at + 1 >= parts.len() {
+        return None;
+    }
+    let kind = PARTS.iter().find(|k| parts[at].eq_ignore_ascii_case(k))?;
+    let title = if at > 0 && is_title(parts[at - 1]) { parts[at - 1].to_ascii_uppercase() } else { TITLE.to_string() };
+    let mut rel = PathBuf::from(kind);
+    rel.extend(&parts[at + 1..]);
+    Some((title, rel))
+}
+
+enum Bytes {
+    File(PathBuf),
+    Data(Vec<u8>),
+}
+
+fn files_in(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf, Bytes)>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)?.filter_map(Result::ok) {
+        let path = e.path();
+        if e.file_type()?.is_dir() {
+            files_in(root, &path, out)?;
+            continue;
+        }
+        let rel = path.strip_prefix(root).map_err(std::io::Error::other)?.to_string_lossy().into_owned();
+        let parts: Vec<&str> = rel.split(['\\', '/']).collect();
+        if let Some((title, at)) = import_place(&parts) {
+            out.push((title, at, Bytes::File(path)));
+        }
+    }
+    Ok(())
+}
+
+fn files_in_zip(zip_path: &Path) -> Result<Vec<(String, PathBuf, Bytes)>, String> {
+    let file = std::fs::File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| tf!("zip ilegível: {e}", "unreadable zip: {e}"))?;
+    let mut out = Vec::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
+        if f.is_dir() {
+            continue;
+        }
+        let name = f.name().to_string();
+        let parts: Vec<&str> = name.split(['\\', '/']).collect();
+        if let Some((title, at)) = import_place(&parts) {
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+            out.push((title, at, Bytes::Data(buf)));
+        }
+    }
+    Ok(out)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)?.filter_map(Result::ok) {
+        let target = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &target)?;
+        } else {
+            std::fs::copy(e.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves the game's settings containers in `old` to the same places in `new` (which has none).
+fn keep_settings(old: &Path, new: &Path) -> std::io::Result<()> {
+    for e in std::fs::read_dir(old)?.filter_map(Result::ok) {
+        if !e.file_type()?.is_dir() {
+            continue;
+        }
+        let target = new.join(e.file_name());
+        if e.file_name().to_string_lossy().starts_with(SETTINGS) {
+            if !target.exists() {
+                std::fs::create_dir_all(new)?;
+                if std::fs::rename(e.path(), &target).is_err() {
+                    copy_dir(&e.path(), &target)?;
+                }
+            }
+        } else {
+            keep_settings(&e.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Imports a save from anywhere: a folder or a zip, laid out as the game's data folder, the F1
+/// menu's exports or VILauncher's save folders (see [`import_place`]). What is there now is
+/// backed up to `safety` first; then each part the import has (saves, storage) takes the place
+/// of the current one, keeping the player's game settings. Returns the files imported.
+pub fn import(src: &Path, data: &Path, safety: &Path) -> Result<u64, String> {
+    let files = if src.is_dir() {
+        let mut v = Vec::new();
+        files_in(src, src, &mut v).map_err(|e| format!("{}: {e}", src.display()))?;
+        v
+    } else {
+        files_in_zip(src)?
+    };
+    if !files.iter().any(|(_, at, _)| at.starts_with(PARTS[0])) {
+        return Err(t!("Não há um save aí: falta a pasta saves (o launcher procura saves, <título>\\saves ou <pasta>\\<título>\\saves).", "There is no save there: the saves folder is missing (the launcher looks for saves, <title>\\saves or <folder>\\<title>\\saves).").into());
+    }
+    backup(data, safety).map_err(|e| tf!("Não foi possível fazer a cópia de segurança antes de importar: {e}", "Could not make the safety copy before importing: {e}"))?;
+    let mut titles: Vec<String> = files.iter().map(|(t, _, _)| t.clone()).collect();
+    titles.sort();
+    titles.dedup();
+    let mut written = 0;
+    for title in &titles {
+        // written whole beside the save first, then swapped in part by part
+        let staging = data.join(title).join("import-launcher");
+        let _ = std::fs::remove_dir_all(&staging);
+        for (_, at, bytes) in files.iter().filter(|(t, _, _)| t == title) {
+            let out = staging.join(at);
+            if let Some(up) = out.parent() {
+                std::fs::create_dir_all(up).map_err(|e| format!("{}: {e}", up.display()))?;
+            }
+            match bytes {
+                Bytes::File(p) => std::fs::copy(p, &out).map(|_| ()),
+                Bytes::Data(d) => std::fs::write(&out, d),
+            }
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&staging);
+                format!("{}: {e}", out.display())
+            })?;
+            written += 1;
+        }
+        for part in PARTS {
+            let new = staging.join(part);
+            if !new.is_dir() {
+                continue;
+            }
+            let old = data.join(title).join(part);
+            if old.is_dir() {
+                keep_settings(&old, &new).map_err(|e| e.to_string())?;
+                std::fs::remove_dir_all(&old).map_err(|e| format!("{}: {e}", old.display()))?;
+            }
+            if std::fs::rename(&new, &old).is_err() {
+                copy_dir(&new, &old).map_err(|e| format!("{}: {e}", old.display()))?;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    Ok(written)
+}
+
 pub fn human(bytes: u64) -> String {
     const MB: f64 = 1024. * 1024.;
     if bytes as f64 >= MB * 1024. {
@@ -182,6 +348,86 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn put(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+    const SLOT: &str = "saves/0009000000000001/00000000-0000-0000-0000-00007952987a/Player~333dc56ddffd8ea0/v16/0";
+    const SET: &str = "saves/0009000000000001/00000000-0000-0000-0000-00007952987a/SettingsProfileSettings~0b4e25fca06268d0/v18/0";
+
+    #[test]
+    fn import_places() {
+        let p = |s: &str| import_place(&s.split('/').collect::<Vec<_>>()).map(|(t, at)| (t, at.to_string_lossy().replace('\\', "/")));
+        assert_eq!(p("saves/a/b"), Some(("7952987A".into(), "saves/a/b".into())));
+        assert_eq!(p("7952987A/saves/a"), Some(("7952987A".into(), "saves/a".into())));
+        assert_eq!(p("VILauncher Save/7952987A/saves/a"), Some(("7952987A".into(), "saves/a".into())));
+        assert_eq!(p("export/storage/x"), Some(("7952987A".into(), "storage/x".into())));
+        assert_eq!(p("a/b/c/saves/x"), None, "too deep to be sure");
+        assert_eq!(p("saves/../evil"), None);
+        assert_eq!(p("x/saves/C:/evil"), None);
+        assert_eq!(p(SET), None, "the game's settings stay the player's");
+        assert_eq!(p("readme.txt"), None);
+    }
+
+    /// The layout VILauncher saves in: `<name>\7952987A\saves\...`, as a folder and zipped.
+    #[test]
+    fn a_vilauncher_save_imports_from_its_folder_and_from_a_zip() {
+        let (data, src, safety) = (tmp("imp-data"), tmp("imp-src"), tmp("imp-safety"));
+        put(&data.join(TITLE).join(SLOT), "mine");
+        put(&data.join(TITLE).join(SET), "my settings");
+        put(&data.join(TITLE).join("storage/x"), "my storage");
+        let vil = src.join("VILauncher Save");
+        put(&vil.join(TITLE).join(SLOT), "from vilauncher");
+        put(&vil.join(TITLE).join(SET), "their settings");
+        let n = import(&vil, &data, &safety.join("a.zip")).unwrap();
+        assert_eq!(n, 1, "the slot; their settings left out");
+        assert_eq!(read(&data.join(TITLE).join(SLOT)), "from vilauncher");
+        assert_eq!(read(&data.join(TITLE).join(SET)), "my settings");
+        assert_eq!(read(&data.join(TITLE).join("storage/x")), "my storage", "a part the import lacks is kept");
+        assert!(safety.join("a.zip").is_file(), "backed up first");
+        assert!(!data.join(TITLE).join("import-launcher").exists());
+        // the same folder zipped whole, with Windows' backslashes
+        let zip_path = src.join("vil.zip");
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file(format!("VILauncher Save\\{TITLE}\\{}", SLOT.replace('/', "\\")), opts).unwrap();
+            z.write_all(b"zipped").unwrap();
+            z.finish().unwrap();
+        }
+        import(&zip_path, &data, &safety.join("b.zip")).unwrap();
+        assert_eq!(read(&data.join(TITLE).join(SLOT)), "zipped");
+        assert_eq!(read(&data.join(TITLE).join(SET)), "my settings");
+        // no save in it: refused, nothing touched
+        let empty = tmp("imp-empty");
+        put(&empty.join("notes.txt"), "x");
+        assert!(import(&empty, &data, &safety.join("c.zip")).is_err());
+        assert!(!safety.join("c.zip").exists());
+        assert_eq!(read(&data.join(TITLE).join(SLOT)), "zipped");
+        for d in [data, src, safety, empty] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// The real save given for testing (`PA_TEST_SAVE`, a folder or zip), into a scratch data
+    /// folder; not run by default.
+    #[test]
+    #[ignore]
+    fn the_given_save_imports() {
+        let Some(src) = std::env::var_os("PA_TEST_SAVE").map(PathBuf::from) else { return };
+        let (data, safety) = (tmp("given-data"), tmp("given-safety"));
+        put(&data.join(TITLE).join(SET), "my settings");
+        let n = import(&src, &data, &safety.join("s.zip")).unwrap();
+        assert!(n > 0);
+        assert!(data.join(TITLE).join("saves").join("0009000000000001").is_dir());
+        assert_eq!(read(&data.join(TITLE).join(SET)), "my settings");
+        println!("imported {n} files into {}", data.display());
+        let _ = std::fs::remove_dir_all(safety);
     }
 
     #[test]

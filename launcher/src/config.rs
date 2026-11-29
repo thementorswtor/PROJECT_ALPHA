@@ -72,6 +72,10 @@ pub struct Config {
     pub saved_at: Option<u64>,
     #[serde(default)]
     pub game_dir: String,
+    /// Where the shader cache, the data and saves and the logs were moved to (empty: the
+    /// default places under %LOCALAPPDATA%).
+    #[serde(default)]
+    pub storage_dir: String,
     #[serde(default)]
     pub streamline_dir: String,
     /// The repository (empty: found from this program's place).
@@ -189,6 +193,7 @@ impl Default for Config {
             version: 1,
             saved_at: None,
             game_dir: String::new(),
+            storage_dir: String::new(),
             streamline_dir: String::new(),
             repo_dir: String::new(),
             build: s_release(),

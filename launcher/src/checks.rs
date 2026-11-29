@@ -139,7 +139,7 @@ pub fn run(i: &Inputs) -> Vec<Check> {
     }
 
     if hw.pagefile.total_gb < 16. {
-        v.push(check(Warn, t!("Arquivo de paginação", "Page file"), tf!("{:.1} GB (< 16 GB): aumente para evitar falta de memória (Sistema > Avançado > Desempenho > Memória virtual).", "{:.1} GB (< 16 GB): raise it to avoid running out of memory (System > Advanced > Performance > Virtual memory).", hw.pagefile.total_gb), Fix::OpenPagefileSettings, t!("Abrir", "Open")));
+        v.push(check(Warn, t!("Arquivo de paginação", "Page file"), tf!("{:.1} GB (< 16 GB): aumente para evitar falta de memória (em Seu PC > Arquivo de paginação).", "{:.1} GB (< 16 GB): raise it to avoid running out of memory (in Your PC > Page file).", hw.pagefile.total_gb), Fix::OpenPagefileSettings, t!("Ajustar", "Adjust")));
     }
 
     if !hw.game_running.is_empty() {

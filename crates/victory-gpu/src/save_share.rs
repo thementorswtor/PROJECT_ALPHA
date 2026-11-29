@@ -12,7 +12,9 @@
 //!
 //! A zip zipped again by hand (Windows' "Compress to ZIP file", with the
 //! export's folder around it) imports too, and so does a save folder put in
-//! `Saves` as it is (as the first test build exported them).
+//! `Saves` as it is (as the first test build exported them). Up to two
+//! folders may sit around `saves`: VILauncher's save folders hold the title's
+//! folder (`<name>952987A\saves`), zipped or not.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -269,7 +271,8 @@ fn gather(dir: &Path, prefix: &str, out: &mut Vec<zip::Entry>) -> io::Result<()>
 }
 
 /// Where an entry of a zip goes in `<data>\<title id>`: `saves/...` or
-/// `storage/...`, with at most one folder around them. `None`: not part of
+/// `storage/...`, with at most two folders around them (an export's folder,
+/// VILauncher's save folder and the title's folder in it). `None`: not part of
 /// a save (a readme, say). A name that could reach out of the folder is refused.
 fn place(name: &str) -> io::Result<Option<PathBuf>> {
     let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
@@ -282,7 +285,7 @@ fn place(name: &str) -> io::Result<Option<PathBuf>> {
     if parts.iter().any(|p| is_settings(p)) {
         return Ok(None);
     }
-    match parts.iter().take(2).position(|p| PARTS.iter().any(|k| p.eq_ignore_ascii_case(k))) {
+    match parts.iter().take(3).position(|p| PARTS.iter().any(|k| p.eq_ignore_ascii_case(k))) {
         Some(at) => Ok(Some(parts[at..].iter().collect::<PathBuf>())),
         None => Ok(inside_saves(&parts)),
     }
@@ -313,8 +316,20 @@ pub fn export(data: &Path, share: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(to)
 }
 
+/// The folder in `dir` that holds the save's parts: `dir` itself when it has
+/// `saves`, else its one subfolder that has (VILauncher's save folders hold the
+/// title's folder, `7952987A\saves`).
+fn save_root(dir: &Path) -> Option<PathBuf> {
+    if dir.join(NEEDED).is_dir() {
+        return Some(dir.to_path_buf());
+    }
+    let mut inner = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.join(NEEDED).is_dir());
+    let one = inner.next()?;
+    inner.next().is_none().then_some(one)
+}
+
 /// What `share` holds to import, newest first: its zip files, and save
-/// folders (with a `saves` folder) put there as they are.
+/// folders (with a `saves` folder, or one folder holding it) put there as they are.
 pub fn exports(share: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(share) else { return Vec::new() };
     let mut found: Vec<(std::time::SystemTime, String)> = entries
@@ -322,7 +337,7 @@ pub fn exports(share: &Path) -> Vec<String> {
         .filter(|e| {
             let path = e.path();
             if path.is_dir() {
-                path.join(NEEDED).is_dir()
+                save_root(&path).is_some()
             } else {
                 path.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))
             }
@@ -390,8 +405,8 @@ pub fn stage(data: &Path, share: &Path, name: &str) -> io::Result<()> {
     }
     let done = if from.is_file() {
         std::fs::read(&from).and_then(|bytes| unzip(&bytes, &pending))
-    } else if from.join(NEEDED).is_dir() {
-        PARTS.iter().filter(|p| from.join(p).is_dir()).try_for_each(|p| copy_dir(&from.join(p), &pending.join(p), false))
+    } else if let Some(root) = save_root(&from) {
+        PARTS.iter().filter(|p| root.join(p).is_dir()).try_for_each(|p| copy_dir(&root.join(p), &pending.join(p), false))
     } else {
         Err(io::Error::new(io::ErrorKind::NotFound, format!("{} has no save", from.display())))
     };
@@ -646,6 +661,46 @@ mod tests {
         assert_eq!(read(&theirs.join(SLOT)), "old progress");
         assert_eq!(read(&theirs.join(&settings)), "their settings");
         for f in [mine, theirs, share] {
+            let _ = std::fs::remove_dir_all(f);
+        }
+    }
+
+    /// VILauncher's save folders: `<name>952987A\saves\...`, with the player's settings in
+    /// it. Put in Saves as a folder, or zipped whole: both import, and the settings stay ours.
+    #[test]
+    fn a_vilauncher_save_folder_imports_as_it_is_and_zipped() {
+        let (data, share) = (folder("vil"), folder("share-vil"));
+        let user = "saves/0009000000000001/00000000-0000-0000-0000-00007952987a";
+        let settings = format!("{user}/SettingsProfileSettings~0b4e25fca06268d0/v18/0");
+        put(&data.join(SLOT), "mine");
+        put(&data.join(&settings), "my settings");
+        let vil = share.join("VILauncher Save").join("7952987A");
+        put(&vil.join(SLOT), "from vilauncher");
+        put(&vil.join(&settings), "their settings");
+        // The folder as it is: listed, and imports.
+        assert_eq!(exports(&share), ["VILauncher Save"]);
+        stage(&data, &share, "VILauncher Save").unwrap();
+        apply(&data, &share, "t1").unwrap();
+        assert_eq!(read(&data.join(SLOT)), "from vilauncher");
+        assert_eq!(read(&data.join(&settings)), "my settings");
+        // Zipped whole (Windows' "Compress to ZIP file" on that folder).
+        let entries = vec![
+            ("VILauncher Save/".to_owned(), Vec::new()),
+            ("VILauncher Save/7952987A/".to_owned(), Vec::new()),
+            (format!("VILauncher Save/7952987A/{SLOT}"), b"zipped".to_vec()),
+            (format!("VILauncher Save/7952987A/{settings}"), b"their settings".to_vec()),
+        ];
+        std::fs::write(share.join("vil.zip"), zip::write(&entries, (0, 0)).unwrap()).unwrap();
+        stage(&data, &share, "vil.zip").unwrap();
+        apply(&data, &share, "t2").unwrap();
+        assert_eq!(read(&data.join(SLOT)), "zipped");
+        assert_eq!(read(&data.join(&settings)), "my settings");
+        // Two saves side by side in one folder: not guessed between.
+        let two = share.join("two");
+        put(&two.join("a").join(SLOT), "a");
+        put(&two.join("b").join(SLOT), "b");
+        assert!(stage(&data, &share, "two").is_err());
+        for f in [data, share] {
             let _ = std::fs::remove_dir_all(f);
         }
     }
