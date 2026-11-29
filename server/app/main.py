@@ -165,9 +165,14 @@ def create_app(config: Config | None = None, client: Any = None) -> FastAPI:
     cfg = config or Config.from_env()
     if cfg.model not in claude.ALLOWED_MODELS:
         raise SystemExit(f"MODEL={cfg.model!r} is not allowed; use one of {', '.join(claude.ALLOWED_MODELS)}")
+    configured = True
     if client is None:
         # Credentials from ANTHROPIC_API_KEY (the SDK's default); never in the launcher.
         client = anthropic.AsyncAnthropic(timeout=cfg.anthropic_timeout_s, max_retries=cfg.anthropic_max_retries)
+        # Without credentials the SDK raises a TypeError on every call, before any request.
+        configured = any(getattr(client, k, None) for k in ("api_key", "auth_token", "credentials"))
+        if not configured:
+            log.error("ANTHROPIC_API_KEY is not set: /v1/recommend answers 502 not_configured until it is")
 
     store = Store(cfg.db_path, Limits(cfg.per_install, cfg.per_ip, cfg.daily_budget_usd, int(cfg.cache_ttl_days * 86400)))
     sstore = sessions.SessionStore(cfg.sessions_db_path, cfg.sessions_salt_path or None, cfg.retention_days)
@@ -232,7 +237,7 @@ def create_app(config: Config | None = None, client: Any = None) -> FastAPI:
 
     @app.get("/v1/health")
     async def health() -> dict:
-        return {"ok": True, "model": cfg.model, "budget_left_usd": round(store.budget_left(), 4)}
+        return {"ok": True, "model": cfg.model, "configured": configured, "budget_left_usd": round(store.budget_left(), 4)}
 
     @app.post("/v1/recommend")
     async def recommend(request: Request) -> JSONResponse:
@@ -256,6 +261,9 @@ def create_app(config: Config | None = None, client: Any = None) -> FastAPI:
         if hit is not None:
             log.info("recommend: cache hit")
             return JSONResponse({**hit, "cached": True})
+        if not configured:
+            # Before the rate limit: the player's daily requests are not spent on it.
+            return error(502, "not_configured")
 
         ip = client_ip(request)
         install = str(req.install_id)
