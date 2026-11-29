@@ -6,7 +6,8 @@ launcher, nunca no repositório.
 
 - `POST /v1/recommend`: recebe o hardware, as configurações atuais e as últimas sessões; devolve
   as configurações recomendadas e o motivo de cada uma.
-- `GET /v1/health`: `{"ok": true, "model": "...", "budget_left_usd": 4.97}`.
+- `GET /v1/health`: `{"ok": true, "model": "...", "configured": true, "budget_left_usd": 4.97}`.
+  `"configured": false` = falta `ANTHROPIC_API_KEY`; o `/v1/recommend` responde `502 not_configured`.
 - `POST /v1/sessions`: o relatório de uma sessão de jogo (só se o jogador ativar no launcher).
 - `DELETE /v1/sessions/mine`: apaga todos os relatórios de uma instalação ("apagar meus dados").
 - `GET /v1/insights`: as combinações mais estáveis por classe de VRAM/RAM (só agregados).
@@ -128,7 +129,8 @@ Na primeira vez o Caddy pede o certificado (alguns segundos).
 
 ```sh
 curl https://alpha.seudominio.com/v1/health
-# {"ok":true,"model":"claude-opus-5-5","budget_left_usd":5.0}
+# {"ok":true,"model":"claude-opus-5-5","configured":true,"budget_left_usd":5.0}
+# "configured":false: a ANTHROPIC_API_KEY não chegou ao contêiner (veja o .env / as variáveis).
 ```
 
 Um pedido completo (gasta uma chamada à API, poucos centavos):

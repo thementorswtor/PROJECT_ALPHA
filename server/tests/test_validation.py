@@ -19,6 +19,21 @@ def test_valid_request_is_answered(api):
     assert len(fake.calls) == 1
 
 
+def test_missing_api_key_is_reported_not_a_500(tmp_path, catalog_file, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import Config, create_app
+
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    cfg = Config(db_path=str(tmp_path / "db.sqlite3"), sessions_db_path=str(tmp_path / "s.sqlite3"), catalog_path=str(catalog_file), per_install=1)
+    tc = TestClient(create_app(cfg))  # the real SDK client, with no credentials
+    assert tc.get("/v1/health").json()["configured"] is False
+    for _ in range(2):  # the daily limit (1) is not spent on it
+        r = post(tc, request_body(install_id="6f1c2b1e-8a5e-4d4f-9a51-0d1f3c2b7e10"))
+        assert (r.status_code, r.json()["error"]) == (502, "not_configured")
+
+
 def test_oversized_body_is_rejected_before_parsing(api):
     tc, fake, _ = api
     body = request_body()
