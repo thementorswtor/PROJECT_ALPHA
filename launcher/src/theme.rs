@@ -1,7 +1,8 @@
-//! The launcher's design system in code: tokens, fonts and widgets. The look follows Apple's
-//! "Liquid Glass" as far as egui allows (there is no live backdrop blur): the art blurred once at
-//! start behind everything, translucent panels with a light rim and a top highlight floating on
-//! soft shadows, capsule buttons, one glossy magenta-to-violet primary action per screen.
+//! The launcher's design system in code: tokens, fonts and widgets. A flat, dark desktop-app look
+//! (in the family of VILauncher): a solid sidebar flush with the window's edge, content on one
+//! dark surface under a band of the blurred art, cards that are a 1 px border and a hint of fill,
+//! small corners (8 inside, 12 for cards), one solid pink primary action per screen.
+//! (The `glass` module keeps its name from the earlier Liquid Glass look; its surfaces are flat.)
 //! Keep new UI inside these tokens and the `glass` helpers; add a token before adding a colour.
 #![allow(dead_code)]
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui};
@@ -9,14 +10,18 @@ use std::sync::OnceLock;
 
 pub use glass::glass_card;
 
-pub const TEXT: Color32 = Color32::from_rgb(0xf7, 0xf5, 0xfa);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(0xcd, 0xc6, 0xd9);
-pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x9a, 0x92, 0xab);
-/// The two ends of the art's accent gradient.
-pub const ACCENT_A: Color32 = Color32::from_rgb(0xe0, 0x40, 0xfb);
-pub const ACCENT_B: Color32 = Color32::from_rgb(0x7c, 0x4d, 0xff);
-/// The accent as text or a thin line on glass (lighter than the fill, for contrast).
-pub const ACCENT: Color32 = Color32::from_rgb(0xf0, 0x8a, 0xff);
+pub const TEXT: Color32 = Color32::from_rgb(0xf4, 0xf2, 0xf6);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0xbd, 0xb6, 0xc4);
+pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x8e, 0x87, 0x97);
+/// The window's base: the sidebar.
+pub const BG: Color32 = Color32::from_rgb(0x17, 0x14, 0x1b);
+/// The content surface right of the sidebar.
+pub const SURFACE: Color32 = Color32::from_rgb(0x20, 0x1b, 0x25);
+/// The primary action's pink (both ends of the accent fill, a touch darker at the right).
+pub const ACCENT_A: Color32 = Color32::from_rgb(0xe8, 0x47, 0x9f);
+pub const ACCENT_B: Color32 = Color32::from_rgb(0xd9, 0x3c, 0x92);
+/// The accent as text, an icon or a thin line (lighter than the fill, for contrast).
+pub const ACCENT: Color32 = Color32::from_rgb(0xff, 0x7e, 0xc0);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x5c, 0xe6, 0x9e);
 pub const WARNING: Color32 = Color32::from_rgb(0xff, 0xc8, 0x57);
 pub const DANGER: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
@@ -26,13 +31,14 @@ pub const LINE: Color32 = Color32::from_rgba_premultiplied(0x1c, 0x1c, 0x1c, 0x1
 /// The scrolling log's well and other dark insets.
 pub const INSET: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0x55);
 
-pub const RADIUS_SM: f32 = 10.;
-/// Inside a card: fields, insets, list items (the card's 28 minus its 16 of padding).
-pub const RADIUS_MD: f32 = 12.;
-/// Cards and the sidebar: corner 28, padding 16, inner corners 12 (the owner's "saída A",
-/// docs/liquid-glass-v2.md).
-pub const RADIUS_CARD: f32 = 28.;
-pub const RADIUS_PANEL: f32 = 28.;
+pub const RADIUS_SM: f32 = 6.;
+/// Inside a card: fields, insets, list items.
+pub const RADIUS_MD: f32 = 8.;
+/// Buttons (not capsules: a small corner, like the rest).
+pub const RADIUS_BTN: f32 = 8.;
+/// Cards, the hero cover, popups.
+pub const RADIUS_CARD: f32 = 12.;
+pub const RADIUS_PANEL: f32 = 12.;
 pub const PAD_CARD: f32 = 16.;
 /// The space around the floating panels and between cards.
 pub const OUTER: f32 = 16.;
@@ -83,15 +89,15 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 
     let mut v = egui::Visuals::dark();
-    v.panel_fill = Color32::from_rgb(0x14, 0x0e, 0x1c);
-    v.window_fill = Color32::from_rgba_unmultiplied(0x24, 0x1a, 0x30, 0xf2);
-    v.window_stroke = Stroke::new(1.0_f32, white(0.16));
-    v.window_corner_radius = 12.into();
+    v.panel_fill = SURFACE;
+    v.window_fill = Color32::from_rgb(0x26, 0x20, 0x2c);
+    v.window_stroke = Stroke::new(1.0_f32, white(0.12));
+    v.window_corner_radius = 8.into();
     v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(90) };
     v.popup_shadow = v.window_shadow;
-    v.menu_corner_radius = 12.into();
+    v.menu_corner_radius = 8.into();
     v.extreme_bg_color = INSET;
-    v.selection.bg_fill = Color32::from_rgb(0x7a, 0x3a, 0xa8);
+    v.selection.bg_fill = Color32::from_rgb(0x8c, 0x2c, 0x62);
     v.selection.stroke = Stroke::new(1.0_f32, TEXT);
     v.text_cursor.stroke = Stroke::new(1.5_f32, ACCENT);
     v.hyperlink_color = ACCENT;
@@ -241,11 +247,11 @@ pub fn hand(ui: &Ui, r: &egui::Response) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 }
-/// Hover grows a control a little, a press shrinks it (tactile feedback).
+/// Hover lights a control (the caller's job); a press sinks it a little (tactile feedback).
 fn feel(ui: &Ui, rect: Rect, id: egui::Id, r: &egui::Response, enabled: bool) -> (Rect, f32) {
     let h = anim(ui, id.with("h"), r.hovered() && enabled);
     let down = ui.ctx().animate_bool_with_time(id.with("d"), r.is_pointer_button_down_on() && enabled, 0.08);
-    let s = 1. + 0.02 * h - 0.04 * down;
+    let s = 1. - 0.02 * down;
     (Rect::from_center_size(rect.center(), rect.size() * s), h)
 }
 
@@ -431,11 +437,11 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The one accent action on a screen: a glossy gradient capsule.
+    /// The one accent action on a screen: solid pink.
     Primary,
-    /// Every other action: a glass capsule.
+    /// Every other action: a faint fill inside a 1 px border.
     Secondary,
-    /// Back, Cancel, tertiary actions: text that gains glass on hover.
+    /// Back, Cancel, tertiary actions: text that gains a fill on hover.
     Ghost,
 }
 pub fn button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str, kind: Kind, enabled: bool, lead: Option<Icon>) -> bool {
@@ -448,26 +454,25 @@ pub fn button_font(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str
     let (draw, h) = feel(ui, rect, id, &r, enabled);
     let p = ui.painter().clone();
     let alpha = if enabled { 1. } else { 0.42 };
-    let radius = draw.height() / 2.;
+    let radius = RADIUS_BTN.min(draw.height() / 2.);
     let color = match kind {
         Kind::Primary if !enabled => {
-            // a disabled primary action is plain glass, not a dimmed gradient
-            glass::paint(&p, draw, radius, &glass::Style { fill: 0.06, rim: 0.20, shine: 0.05, shadow: 0., ..glass::Style::GLASS });
+            // a disabled primary action is a plain outlined button, not a dimmed pink
+            glass::paint(&p, draw, radius, &glass::Style { fill: 0.05, rim: 0.22, ..glass::Style::GLASS });
             fade(TEXT, 0.45)
         }
         Kind::Primary => {
             glass::accent_capsule(&p, draw, radius, h, r.is_pointer_button_down_on() && enabled, alpha);
-            fade(TEXT, alpha)
+            fade(Color32::WHITE, alpha)
         }
         Kind::Secondary => {
-            // flat, so the one primary capsule is the only glossy thing on a screen
-            let style = glass::Style { fill: 0.09 + 0.07 * h, rim: 0.26 + 0.18 * h, shine: 0.0, shadow: 0.0, tint: Color32::TRANSPARENT, ..glass::Style::GLASS };
+            let style = glass::Style { fill: 0.05 + 0.05 * h, rim: 0.22 + 0.14 * h, ..glass::Style::GLASS };
             glass::paint(&p, draw, radius, &style.faded(alpha));
             fade(TEXT, alpha)
         }
         Kind::Ghost => {
             // always shaped (a faint outline), so it reads as a button and not as loose text
-            glass::paint(&p, draw, radius, &glass::Style { fill: 0.06 * h, rim: 0.14 + 0.16 * h, shine: 0.0, shadow: 0., tint: Color32::TRANSPARENT, ..glass::Style::GLASS }.faded(alpha));
+            glass::paint(&p, draw, radius, &glass::Style { fill: 0.05 * h, rim: 0.12 + 0.14 * h, ..glass::Style::GLASS }.faded(alpha));
             fade(mix(TEXT_MUTED, TEXT, h), alpha)
         }
     };
@@ -501,19 +506,37 @@ pub fn link(ui: &mut Ui, at: Pos2, align: Align2, id: impl std::hash::Hash, text
     hand(ui, &r);
     r.clicked()
 }
-/// A round glass icon button (window controls, row actions).
+/// A square outlined icon button (popup close, row actions).
 pub fn icon_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, danger: bool, tip: &str) -> bool {
     let id = egui::Id::new(id);
     let r = ui.interact(rect, id, Sense::click());
     let (draw, h) = feel(ui, rect, id, &r, true);
     let p = ui.painter().clone();
-    let radius = draw.height() / 2.;
-    glass::paint(&p, draw, radius, &glass::Style { fill: 0.08 + 0.08 * h, rim: 0.26 + 0.14 * h, shine: 0.08, shadow: 0.25, ..glass::Style::GLASS });
+    let radius = RADIUS_BTN.min(draw.height() / 2.);
+    glass::paint(&p, draw, radius, &glass::Style { fill: 0.04 + 0.06 * h, rim: 0.18 + 0.14 * h, ..glass::Style::GLASS });
     if danger && h > 0. {
         p.rect_filled(draw, radius, fade(Color32::from_rgb(0xe8, 0x3b, 0x4f), 0.9 * h));
     }
     icon(&p, i, draw.center(), 15., mix(TEXT_MUTED, TEXT, h));
     hand(ui, &r);
+    let clicked = r.clicked();
+    if !tip.is_empty() {
+        r.on_hover_text(tip);
+    }
+    clicked
+}
+
+/// A window control in the top right corner: a bare glyph, a fill on hover (red for close).
+pub fn window_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, danger: bool, tip: &str) -> bool {
+    let id = egui::Id::new(id);
+    let r = ui.interact(rect, id, Sense::click());
+    let h = anim(ui, id.with("h"), r.hovered());
+    let p = ui.painter().clone();
+    if h > 0. {
+        let fill = if danger { fade(Color32::from_rgb(0xd9, 0x2b, 0x3e), h) } else { white(0.08 * h) };
+        p.rect_filled(rect, 0., fill);
+    }
+    icon(&p, i, rect.center(), 13., mix(TEXT_MUTED, TEXT, h));
     let clicked = r.clicked();
     if !tip.is_empty() {
         r.on_hover_text(tip);
@@ -532,12 +555,11 @@ pub fn text_field(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, value: &mut
     let h = anim(ui, id.with("h"), ui.rect_contains_pointer(rect) && enabled);
     let up = ui.ctx().animate_bool_with_time(id.with("up"), focused || !value.is_empty(), 0.2);
     let p = ui.painter().clone();
-    p.rect_filled(rect, RADIUS_MD, black(0.30));
-    glass::ramp(&p, rect, RADIUS_MD, black(0.18), 0.5);
+    p.rect_filled(rect, RADIUS_MD, black(0.24));
     if f > 0. {
-        p.rect_stroke(rect.expand(2.5), RADIUS_MD + 2.5, Stroke::new(3.0_f32, fade(ACCENT_A, 0.30 * f)), egui::StrokeKind::Middle);
+        p.rect_stroke(rect.expand(2.), RADIUS_MD + 2., Stroke::new(3.0_f32, fade(ACCENT_A, 0.25 * f)), egui::StrokeKind::Middle);
     }
-    let border = mix(white(0.14 + 0.10 * h), fade(ACCENT, 0.9), f);
+    let border = mix(white(0.12 + 0.08 * h), fade(ACCENT, 0.9), f);
     p.rect_stroke(rect, RADIUS_MD, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     let mut left = rect.min.x + 16.;
     if let Some(i) = lead {
@@ -594,9 +616,9 @@ pub fn switch(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, on: &mut bool) 
 pub fn segmented(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, labels: &[&str], sel: Option<usize>, enabled: bool) -> Option<usize> {
     let id = egui::Id::new(id);
     let p = ui.painter().clone();
-    let radius = rect.height() / 2.;
-    p.rect_filled(rect, radius, black(0.30));
-    p.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(0.12)), egui::StrokeKind::Inside);
+    let radius = RADIUS_MD;
+    p.rect_filled(rect, radius, black(0.24));
+    p.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(0.10)), egui::StrokeKind::Inside);
     let n = labels.len().max(1) as f32;
     let sw = (rect.width() - 6.) / n;
     let mut picked = None;
@@ -607,9 +629,9 @@ pub fn segmented(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, labels: &[&s
         let on = Some(k) == sel;
         let alpha = if enabled { 1. } else { 0.45 };
         if on {
-            glass::paint(&p, seg, seg.height() / 2., &glass::Style { fill: 0.24, rim: 0.50, shine: 0.16, shadow: 0.35, ..glass::Style::GLASS }.faded(alpha));
+            glass::paint(&p, seg, RADIUS_SM, &glass::Style { fill: 0.13, rim: 0.20, shadow: 0.25, ..glass::Style::GLASS }.faded(alpha));
         } else if h > 0. {
-            p.rect_filled(seg, seg.height() / 2., white(0.07 * h));
+            p.rect_filled(seg, RADIUS_SM, white(0.05 * h));
         }
         let f = font(12.5, "semibold");
         let shown = fit(ui, label, f.clone(), seg.width() - 10.);
@@ -660,6 +682,45 @@ pub fn slider(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, value: &mut f32
     changed
 }
 
+/// A tab strip across `rect`: the labels packed from the left, the chosen one bright with a pink
+/// underline that slides to it, a hairline under all of them. Returns the tab clicked (only a
+/// different one than `sel`).
+pub fn tabs(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, labels: &[&str], sel: usize) -> Option<usize> {
+    let id = egui::Id::new(id);
+    let p = ui.painter().clone();
+    p.line_segment([pos2(rect.min.x, rect.max.y - 0.5), pos2(rect.max.x, rect.max.y - 0.5)], Stroke::new(1.0_f32, white(0.08)));
+    let f = font(14.5, "semibold");
+    let mut x = rect.min.x;
+    let mut picked = None;
+    let mut under = None;
+    for (k, label) in labels.iter().enumerate() {
+        let w = text_width(ui, label, f.clone());
+        let hit = Rect::from_min_max(pos2(x - 6., rect.min.y), pos2(x + w + 6., rect.max.y));
+        let r = ui.interact(hit, id.with(k), Sense::click());
+        let h = anim(ui, id.with(("h", k)), r.hovered());
+        let on = k == sel;
+        let color = if on { TEXT } else { mix(TEXT_FAINT, TEXT_MUTED, 0.4 + 0.6 * h) };
+        p.text(pos2(x, rect.center().y - 1.), Align2::LEFT_CENTER, *label, f.clone(), color);
+        if r.has_focus() {
+            p.rect_stroke(hit.shrink2(vec2(0., 6.)), RADIUS_SM, Stroke::new(2.0_f32, fade(ACCENT, 0.8)), egui::StrokeKind::Middle);
+        }
+        if on {
+            under = Some((x, w));
+        }
+        hand(ui, &r);
+        if r.clicked() && !on {
+            picked = Some(k);
+        }
+        x += w + 30.;
+    }
+    if let Some((ux, uw)) = under {
+        let ux = ui.ctx().animate_value_with_time(id.with("ux"), ux, 0.22);
+        let uw = ui.ctx().animate_value_with_time(id.with("uw"), uw, 0.22);
+        p.rect_filled(Rect::from_min_size(pos2(ux, rect.max.y - 2.), vec2(uw, 2.)), 1., ACCENT_A);
+    }
+    picked
+}
+
 // ---------------------------------------------------------------- rows, nav, progress
 
 pub struct Status<'a> {
@@ -667,10 +728,10 @@ pub struct Status<'a> {
     /// A state colour (success/warning/danger/accent) or None for a neutral chip.
     pub color: Option<Color32>,
 }
-/// A round glass tile holding an icon.
+/// A rounded square tile holding an icon.
 pub fn icon_tile(p: &egui::Painter, c: Pos2, d: f32, i: Icon, color: Color32, glow: f32) {
     let tile = Rect::from_center_size(c, vec2(d, d));
-    glass::paint(p, tile, d / 2., &glass::Style { fill: 0.10 + 0.06 * glow, rim: 0.28 + 0.1 * glow, shine: 0.14, shadow: 0., ..glass::Style::GLASS });
+    glass::paint(p, tile, RADIUS_MD, &glass::Style { fill: 0.06 + 0.04 * glow, rim: 0.14 + 0.08 * glow, ..glass::Style::GLASS });
     icon(p, i, c, d * 0.45, color);
 }
 
@@ -683,7 +744,7 @@ pub fn section_row(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, t
     let down = ui.ctx().animate_bool_with_time(id.with("d"), r.is_pointer_button_down_on() && clickable, 0.08);
     let draw = Rect::from_center_size(rect.center(), rect.size() * (1. - 0.012 * down));
     let p = ui.painter().clone();
-    glass::paint(&p, draw, RADIUS_CARD - 2., &glass::Style::CARD.hovered(h));
+    glass::paint(&p, draw, RADIUS_CARD, &glass::Style::CARD.hovered(h));
     icon_tile(&p, pos2(draw.min.x + 36., draw.center().y), 40., i, mix(TEXT_MUTED, TEXT, 0.5 + 0.5 * h), h);
     let right = draw.max.x - 18. - 18. * h;
     let cw = glass::chip_width(ui, status.text, status.color.is_some());
@@ -733,7 +794,7 @@ pub fn list_row(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, titl
     hand(ui, &r);
     r.clicked()
 }
-/// A sidebar item: icon and label in a capsule; the selected one is a brighter glass pill.
+/// A sidebar item: icon and label; the selected one sits on a light fill with its icon in pink.
 /// `compact`: icon only (the label becomes the tooltip). `warn`: amber icon and dot.
 #[allow(clippy::too_many_arguments)]
 pub fn nav_item(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, label: &str, compact: bool, selected: bool, warn: bool) -> bool {
@@ -742,19 +803,19 @@ pub fn nav_item(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, labe
     let h = anim(ui, id.with("h"), r.hovered());
     let s = anim(ui, id.with("s"), selected);
     let p = ui.painter().clone();
-    let radius = rect.height() / 2.;
+    let radius = RADIUS_MD;
     if s > 0. {
-        glass::paint(&p, rect, radius, &glass::Style { fill: 0.20 * s, rim: 0.48 * s, shine: 0.16 * s, shadow: 0.4 * s, ..glass::Style::GLASS });
+        p.rect_filled(rect, radius, white(0.075 * s));
     }
     if h > 0. && !selected {
-        p.rect_filled(rect, radius, white(0.07 * h));
+        p.rect_filled(rect, radius, white(0.04 * h));
     }
     let color = if warn { WARNING } else { mix(TEXT_MUTED, TEXT, h.max(s)) };
-    let ic = if compact { rect.center() } else { pos2(rect.min.x + 24., rect.center().y) };
-    icon(&p, i, ic, 18., color);
+    let ic = if compact { rect.center() } else { pos2(rect.min.x + 20., rect.center().y) };
+    icon(&p, i, ic, 17., if warn { WARNING } else { mix(color, ACCENT, s) });
     if !compact {
         let f = font(14., "semibold");
-        p.text(pos2(rect.min.x + 46., rect.center().y), Align2::LEFT_CENTER, fit(ui, label, f.clone(), rect.width() - 64.), f, if warn { WARNING } else { color });
+        p.text(pos2(rect.min.x + 40., rect.center().y), Align2::LEFT_CENTER, fit(ui, label, f.clone(), rect.width() - 58.), f, if warn { WARNING } else { color });
     }
     if warn {
         p.circle_filled(if compact { pos2(rect.max.x - 10., rect.min.y + 10.) } else { pos2(rect.max.x - 16., rect.center().y) }, 3.5, WARNING);
@@ -796,7 +857,7 @@ pub fn dot(p: &egui::Painter, c: Pos2, color: Color32) {
 }
 /// A section heading above cards.
 pub fn caption(p: &egui::Painter, at: Pos2, align: Align2, text: &str) {
-    spaced(p, at, align, text, font(13.5, "semibold"), TEXT_MUTED, 0.2);
+    spaced(p, at, align, text, font(13., "semibold"), TEXT_FAINT, 0.1);
 }
 
 // ---------------------------------------------------------------- modal
@@ -846,11 +907,11 @@ pub fn modal(ctx: &egui::Context, id: &str, size: egui::Vec2, title: &str, descr
 // ---------------------------------------------------------------- glass
 
 pub mod glass {
-    //! Liquid Glass approximated in egui: a translucent fill over the blurred art, a top
-    //! specular highlight (a vertical alpha ramp texture, so the corners stay antialiased), a
-    //! 1 px rim brighter at the top than at the bottom, and a soft drop shadow.
+    //! Surfaces: an optional soft shadow, a dark tint and a faint white fill, inside an even
+    //! 1 px border. (Named for the Liquid Glass look it replaced; `shine` is kept in the style
+    //! for old call sites and is no longer painted.)
     use super::*;
-    use egui::epaint::{PathShape, PathStroke, RectShape, Shadow};
+    use egui::epaint::{RectShape, Shadow};
     use egui::TextureHandle;
 
     struct Textures {
@@ -903,14 +964,15 @@ pub mod glass {
         /// Content surfaces (sections, rows, lists): no highlight, no shadow, a faint rim and a
         /// little dark under a little white, so text stays legible over the art. Content sits
         /// on the surface; glass is kept for what floats (PRODUCT.md, "glass with purpose").
-        pub const CARD: Style = Style { fill: 0.045, tint: Color32::from_rgba_premultiplied(0x08, 0x04, 0x0e, 0x3c), rim: 0.12, shine: 0.0, shadow: 0.0, rim_color: Color32::WHITE };
-        /// Real glass: the floating things (the sidebar, the top bar's controls, popups).
-        pub const GLASS: Style = Style { fill: 0.10, tint: Color32::TRANSPARENT, rim: 0.30, shine: 0.10, shadow: 0.55, rim_color: Color32::WHITE };
-        pub const PANEL: Style = Style { fill: 0.08, tint: Color32::from_rgba_premultiplied(0x0c, 0x06, 0x12, 0x40), rim: 0.30, shine: 0.08, shadow: 0.7, rim_color: Color32::WHITE };
-        pub const MODAL: Style = Style { fill: 0.07, tint: Color32::from_rgba_premultiplied(0x1a, 0x10, 0x26, 0xd8), rim: 0.36, shine: 0.10, shadow: 1.0, rim_color: Color32::WHITE };
+        pub const CARD: Style = Style { fill: 0.025, tint: Color32::from_rgba_premultiplied(0x10, 0x0d, 0x12, 0x80), rim: 0.16, shine: 0.0, shadow: 0.0, rim_color: Color32::WHITE };
+        /// Controls and other small things: a faint fill, a border, no shadow.
+        pub const GLASS: Style = Style { fill: 0.06, tint: Color32::TRANSPARENT, rim: 0.20, shine: 0.0, shadow: 0.0, rim_color: Color32::WHITE };
+        pub const PANEL: Style = Style { fill: 0.0, tint: BG, rim: 0.12, shine: 0.0, shadow: 0.0, rim_color: Color32::WHITE };
+        /// Popups and toasts: opaque, lifted on a shadow.
+        pub const MODAL: Style = Style { fill: 0.03, tint: Color32::from_rgb(0x24, 0x1f, 0x2a), rim: 0.20, shine: 0.0, shadow: 1.0, rim_color: Color32::WHITE };
         /// Brighter under the pointer.
         pub fn hovered(self, h: f32) -> Style {
-            Style { fill: self.fill + 0.06 * h, rim: self.rim + 0.14 * h, shine: self.shine + 0.04 * h, ..self }
+            Style { fill: self.fill + 0.03 * h, rim: self.rim + 0.10 * h, ..self }
         }
         /// A disabled control.
         pub fn faded(self, alpha: f32) -> Style {
@@ -918,7 +980,7 @@ pub mod glass {
         }
         /// A rim in a state colour (an item that needs attention).
         pub fn rimmed(self, c: Color32) -> Style {
-            Style { rim_color: c, rim: 0.45, tint: Color32::from_rgba_premultiplied(c.r() / 14, c.g() / 14, c.b() / 14, 0x48), ..self }
+            Style { rim_color: c, rim: 0.55, tint: Color32::from_rgba_premultiplied(c.r() / 12, c.g() / 12, c.b() / 12, 0x60), ..self }
         }
     }
 
@@ -968,36 +1030,33 @@ pub mod glass {
         }
     }
 
-    /// A 1 px rim, `top` alpha at the top fading to about a third at the bottom.
-    pub fn rim(p: &egui::Painter, rect: Rect, radius: f32, color: Color32, top: f32) {
-        p.add(rim_shape(rect, radius, color, top));
+    /// An even 1 px border at `alpha` (the earlier look faded it towards the bottom).
+    pub fn rim(p: &egui::Painter, rect: Rect, radius: f32, color: Color32, alpha: f32) {
+        p.add(rim_shape(rect, radius, color, alpha));
     }
-    fn rim_shape(rect: Rect, radius: f32, color: Color32, top: f32) -> Shape {
-        let pts = outline(rect.shrink(0.5), (radius - 0.5).max(0.));
-        let (r, g, b) = (color.r(), color.g(), color.b());
-        let stroke = PathStroke::new_uv(1.0_f32, move |bb: Rect, pos: Pos2| {
-            let t = ((pos.y - bb.min.y) / bb.height().max(1.)).clamp(0., 1.);
-            let a = top * (1. - 0.68 * t.powf(0.6));
-            Color32::from_rgba_unmultiplied(r, g, b, (a.clamp(0., 1.) * 255.) as u8)
-        });
-        PathShape::closed_line(pts, stroke).into()
+    fn rim_shape(rect: Rect, radius: f32, color: Color32, alpha: f32) -> Shape {
+        // a white border at 0.16 reads like VILauncher's hairlines on the dark surface
+        let a = (alpha * 0.6).clamp(0., 1.);
+        let c = if color == Color32::WHITE { white(a) } else { Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (a * 255.) as u8) };
+        RectShape::stroke(rect, radius, Stroke::new(1.0_f32, c), egui::StrokeKind::Inside).into()
     }
 
     /// One glass surface's shapes.
     pub fn shapes(rect: Rect, radius: f32, s: &Style) -> Vec<Shape> {
         let mut out = Vec::with_capacity(5);
         if s.shadow > 0. {
-            let a = (s.shadow * 70.).round().clamp(0., 255.) as u8;
-            out.push(Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(a) }.as_shape(rect, radius).into());
+            let a = (s.shadow * 90.).round().clamp(0., 255.) as u8;
+            out.push(Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(a) }.as_shape(rect, radius).into());
         }
         if s.tint != Color32::TRANSPARENT {
             out.push(RectShape::filled(rect, radius, s.tint).into());
         }
-        out.push(RectShape::filled(rect, radius, white(s.fill)).into());
-        if s.shine > 0. {
-            out.extend(ramp_shape(rect, radius, white(s.shine), 0.55));
+        if s.fill > 0. {
+            out.push(RectShape::filled(rect, radius, white(s.fill)).into());
         }
-        out.push(rim_shape(rect, radius, s.rim_color, s.rim));
+        if s.rim > 0. {
+            out.push(rim_shape(rect, radius, s.rim_color, s.rim));
+        }
         out
     }
 
@@ -1028,18 +1087,18 @@ pub mod glass {
         r.inner
     }
 
-    /// The glossy primary capsule: a magenta glow under it, the accent gradient, a light inner
-    /// highlight and a bright rim.
+    /// The primary button: solid pink, lighter under the pointer, darker while pressed, with a
+    /// soft pink shadow only on hover.
     pub fn accent_capsule(p: &egui::Painter, rect: Rect, radius: f32, hover: f32, pressed: bool, alpha: f32) {
-        let glow = (alpha * (60. + 50. * hover)).round() as u8;
-        p.add(Shadow { offset: [0, 8], blur: 26, spread: 0, color: Color32::from_rgba_unmultiplied(0xc0, 0x30, 0xf0, glow) }.as_shape(rect, radius));
-        let tint = if pressed { Color32::from_gray(215) } else { Color32::WHITE };
+        if hover > 0. {
+            let glow = (alpha * 70. * hover).round() as u8;
+            p.add(Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_rgba_unmultiplied(0xe8, 0x47, 0x9f, glow) }.as_shape(rect, radius));
+        }
+        let tint = if pressed { Color32::from_gray(210) } else { Color32::WHITE };
         accent_fill(p, rect, radius, fade(tint, alpha));
         if hover > 0. {
-            p.rect_filled(rect, radius, white(0.10 * hover * alpha));
+            p.rect_filled(rect, radius, white(0.08 * hover * alpha));
         }
-        ramp(p, rect.shrink(1.5), radius - 1.5, white(0.34 * alpha), 0.55);
-        rim(p, rect, radius, Color32::WHITE, 0.60 * alpha);
     }
 
     /// A glass capsule button (secondary action).
@@ -1063,15 +1122,14 @@ pub mod glass {
         let r = Rect::from_min_size(pos2(at.x, at.y - 12.), vec2(w, 24.));
         match tone {
             Some(c) => {
-                p.rect_filled(r, 12., fade(c, 0.17));
-                ramp(p, r, 12., white(0.08), 0.6);
-                rim(p, r, 12., c, 0.55);
+                p.rect_filled(r, RADIUS_SM, fade(c, 0.14));
+                rim(p, r, RADIUS_SM, c, 0.45);
                 p.circle_filled(pos2(r.min.x + 12., r.center().y), 3.5, c);
-                p.text(pos2(r.min.x + 21., r.center().y), Align2::LEFT_CENTER, text, f, mix(c, TEXT, 0.45));
+                p.text(pos2(r.min.x + 21., r.center().y), Align2::LEFT_CENTER, text, f, mix(c, TEXT, 0.40));
             }
             None => {
-                p.rect_filled(r, 12., white(0.10));
-                rim(p, r, 12., Color32::WHITE, 0.25);
+                p.rect_filled(r, RADIUS_SM, white(0.07));
+                rim(p, r, RADIUS_SM, Color32::WHITE, 0.20);
                 p.text(r.center(), Align2::CENTER_CENTER, text, f, TEXT_MUTED);
             }
         }
@@ -1108,22 +1166,21 @@ pub mod glass {
         egui::Image::new(brand_source(b)).fit_to_exact_size(rect.size()).tint(tint).paint_at(ui, rect);
     }
 
-    /// A round glass button with a brand's mark: white on glass, the brand's colours on hover
+    /// A square outlined button with a brand's mark: white, the brand's colours on hover
     /// (Discord blurple; GitHub white with the black mark).
     pub fn brand_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, b: Brand, tip: &str) -> bool {
         let id = egui::Id::new(id);
         let r = ui.interact(rect, id, Sense::click());
         let (draw, h) = feel(ui, rect, id, &r, true);
         let p = ui.painter().clone();
-        let radius = draw.height() / 2.;
-        paint(&p, draw, radius, &Style { fill: 0.10 + 0.04 * h, rim: 0.30 + 0.15 * h, shine: 0.10, shadow: 0.3, ..Style::GLASS });
+        let radius = RADIUS_BTN;
+        paint(&p, draw, radius, &Style { fill: 0.04, rim: 0.20, ..Style::GLASS });
         let (fill, mark) = match b {
             Brand::Discord => (DISCORD, Color32::WHITE),
             Brand::GitHub => (Color32::from_rgb(0xf6, 0xf6, 0xf8), Color32::from_rgb(0x18, 0x17, 0x17)),
         };
         if h > 0. {
             p.rect_filled(draw, radius, fade(fill, h));
-            rim(&p, draw, radius, Color32::WHITE, 0.5 * h);
         }
         brand_mark(ui, b, draw.center(), draw.height() * 0.48, mix(Color32::WHITE, mark, h));
         hand(ui, &r);
