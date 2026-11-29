@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Alpha</title>
+<meta name="description" content="Project Alpha: launcher e runtime de compatibilidade open source para jogar no PC a sua própria cópia de um jogo de console, com Direct3D 12, DLSS e FSR.">
+<meta property="og:title" content="Project Alpha">
+<meta property="og:description" content="Launcher e runtime de compatibilidade open source (GPL-3.0) para Windows, com Direct3D 12, DLSS e FSR.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://thementorswtor.github.io/PROJECT_ALPHA/">
+<meta name="theme-color" content="#17141b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23e8479f'/%3E%3Ctext x='32' y='45' font-family='Segoe UI,Arial' font-weight='900' font-size='38' text-anchor='middle' fill='%23fff'%3E%CE%B1%3C/text%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#17141b;--surface:#201b25;--raised:#2a2430;--line:rgba(255,255,255,.08);--line-strong:rgba(255,255,255,.14);
+  --text:#f4f2f6;--muted:#bdb6c4;--faint:#8e8797;
+  --accent:#e8479f;--accent-press:#d93c92;--accent-soft:#ff7ec0;
+  --good:#5ce69e;--warn:#ffc857;--bad:#ff6b6b;--discord:#5865f2;
+  --r-sm:6px;--r-md:8px;--r-card:12px;
+  --font:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --font-title:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;overflow-x:hidden;background:var(--bg);color:var(--text);font:15px/1.6 var(--font);-webkit-font-smoothing:antialiased}
+a{color:var(--accent-soft);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+
+/* top bar */
+.bar{position:sticky;top:0;z-index:10;background:rgba(23,20,27,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:16px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font:700 17px var(--font-title);color:var(--text)}
+.brand:hover{text-decoration:none}
+.logo{width:30px;height:30px;border-radius:var(--r-md);background:var(--accent);display:grid;place-items:center;font:900 19px var(--font-title);color:#fff}
+.nav{display:flex;gap:20px;margin-left:auto;align-items:center}
+.nav a{color:var(--muted);font-size:14px}
+.nav a:hover{color:var(--text);text-decoration:none}
+.lang{display:flex;border:1px solid var(--line-strong);border-radius:var(--r-md);overflow:hidden}
+.lang button{background:none;border:0;color:var(--muted);font:600 12px var(--font);padding:5px 9px;cursor:pointer}
+.lang button[aria-pressed="true"]{background:var(--raised);color:var(--text)}
+
+/* hero */
+.hero{position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+.hero::before{content:"";position:absolute;inset:-40% -10% auto -10%;height:520px;
+  background:radial-gradient(60% 60% at 25% 40%,rgba(232,71,159,.30),transparent 70%),radial-gradient(50% 55% at 80% 30%,rgba(88,101,242,.18),transparent 70%);filter:blur(10px);pointer-events:none}
+.hero .wrap{position:relative;padding:84px 20px 72px}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border:1px solid var(--line-strong);border-radius:var(--r-md);background:rgba(255,255,255,.04);color:var(--muted);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
+h1{font:900 clamp(40px,7vw,64px)/1.02 var(--font-title);letter-spacing:-.03em;margin:18px 0 14px}
+.lead{max-width:640px;color:var(--muted);font-size:18px;margin:0 0 30px}
+.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:9px;height:46px;padding:0 20px;border-radius:var(--r-md);font:700 15px var(--font);border:1px solid var(--line-strong);background:var(--raised);color:var(--text);cursor:pointer;transition:background .15s,transform .15s}
+.btn:hover{text-decoration:none;background:#332c3a}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;height:52px;padding:0 26px;font-size:16px}
+.btn.primary:hover{background:var(--accent-press)}
+.btn svg{width:18px;height:18px;flex:none}
+.meta{margin-top:14px;color:var(--faint);font-size:13px}
+
+/* sections */
+section{padding:64px 0;border-bottom:1px solid var(--line)}
+h2{font:800 28px/1.2 var(--font-title);letter-spacing:-.01em;margin:0 0 8px}
+.sub{color:var(--muted);margin:0 0 28px;max-width:680px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:18px}
+.card h3{font:700 16px var(--font-title);margin:12px 0 6px}
+.card p{margin:0;color:var(--muted);font-size:14px}
+.tile{width:38px;height:38px;border-radius:var(--r-md);background:rgba(232,71,159,.14);border:1px solid rgba(232,71,159,.28);display:grid;place-items:center;color:var(--accent-soft)}
+.tile svg{width:20px;height:20px}
+
+.steps{counter-reset:s;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.step{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:18px}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);background:var(--accent);color:#fff;font-weight:800;margin-bottom:10px}
+.step h3{font:700 16px var(--font-title);margin:0 0 6px}
+.step p{margin:0;color:var(--muted);font-size:14px}
+
+.req{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:10px;margin:0;padding:0;list-style:none}
+.req li{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;color:var(--muted);font-size:14px}
+.req b{display:block;color:var(--text);font-size:13px;margin-bottom:2px}
+
+.note{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r-card);padding:16px 18px;color:var(--muted);font-size:14px}
+.note b{color:var(--text)}
+code{overflow-wrap:anywhere;font:13px ui-monospace,"Cascadia Mono",Consolas,monospace;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:var(--r-sm);padding:1px 6px;color:var(--text)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+
+footer{padding:36px 0 48px;color:var(--faint);font-size:13px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
+
+[data-en]{display:none}
+html[lang="en"] [data-pt]{display:none}
+html[lang="en"] [data-en]{display:revert}
+
+@media (max-width:760px){
+  .nav a{display:none}
+  .two,.steps{grid-template-columns:1fr}
+  .lead{font-size:16px}
+  .actions .btn{flex:1 1 auto;justify-content:center}
+  .hero .wrap{padding:56px 20px 52px}
+  section{padding:48px 0}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="logo" aria-hidden="true">α</span>Project Alpha</a>
+    <nav class="nav">
+      <a href="#recursos"><span data-pt>Recursos</span><span data-en>Features</span></a>
+      <a href="#instalar"><span data-pt>Instalar</span><span data-en>Install</span></a>
+      <a href="#requisitos"><span data-pt>Requisitos</span><span data-en>Requirements</span></a>
+      <a href="#seguranca"><span data-pt>Segurança</span><span data-en>Security</span></a>
+      <div class="lang" role="group" aria-label="Idioma / Language">
+        <button type="button" data-set="pt-BR" aria-pressed="true">PT</button>
+        <button type="button" data-set="en" aria-pressed="false">EN</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="wrap">
+      <span class="chip"><span class="dot"></span><span data-pt>Open source · GPL-3.0</span><span data-en>Open source · GPL-3.0</span></span>
+      <h1>Project Alpha</h1>
+      <p class="lead">
+        <span data-pt>Launcher e runtime de compatibilidade para jogar no PC a <b>sua própria cópia</b> de um jogo de console, com Direct3D 12, DLSS e FSR. O launcher lê o seu PC, escolhe as configurações e explica cada uma.</span>
+        <span data-en>A launcher and compatibility runtime to play <b>your own copy</b> of a console game on the PC, with Direct3D 12, DLSS and FSR. The launcher reads your PC, picks the settings and explains each one.</span>
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/thementorswtor/PROJECT_ALPHA/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+          <span data-pt>Baixar a versão mais recente</span><span data-en>Download the latest version</span>
+        </a>
+        <a class="btn" href="https://github.com/thementorswtor/PROJECT_ALPHA">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>
+          GitHub
+        </a>
+        <a class="btn" href="https://discord.gg/YhvqMpd7d">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18a19.7 19.7 0 0 0 6 3l1.3-2.1a12.7 12.7 0 0 1-2-.9l.5-.4a14 14 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 .9l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.8-9.6-3.6-13.6ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg>
+          Discord
+        </a>
+      </div>
+      <p class="meta"><span data-pt>Windows 10/11 64 bits · não precisa de Rust nem de compilar nada · não traz nenhum arquivo de jogo</span><span data-en>Windows 10/11 64-bit · no Rust or building needed · ships no game files</span></p>
+    </div>
+  </div>
+
+  <section id="recursos">
+    <div class="wrap">
+      <h2><span data-pt>O que ele faz</span><span data-en>What it does</span></h2>
+      <p class="sub"><span data-pt>Tudo o que dá trabalho para rodar no PC, feito pelo launcher, com o motivo de cada escolha à vista.</span><span data-en>Everything that takes effort to run on the PC, done by the launcher, with the reason for each choice in sight.</span></p>
+      <div class="grid">
+        <div class="card"><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></div>
+          <h3><span data-pt>Assistente de instalação</span><span data-en>Setup wizard</span></h3>
+          <p><span data-pt>Encontra a pasta do jogo, lê GPU, VRAM, RAM, CPU, HAGS e ReBAR, e baixa das fontes oficiais o DLSS ou o FSR e o Direct3D 12 quando precisa.</span><span data-en>Finds the game folder, reads GPU, VRAM, RAM, CPU, HAGS and ReBAR, and fetches DLSS or FSR and Direct3D 12 from the official sources when needed.</span></p></div>
+        <div class="card"><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
+          <h3><span data-pt>Gráficos por PC</span><span data-en>Graphics per PC</span></h3>
+          <p><span data-pt>Presets Low a Ultra, estimativa de VRAM, opções do próprio motor do jogo (sombras, distância de detalhe, volumétrico) e efeitos que dá para desligar sem estragar a imagem.</span><span data-en>Low to Ultra presets, a VRAM estimate, the game engine's own settings (shadows, detail distance, volumetrics) and effects you can turn off without breaking the picture.</span></p></div>
+        <div class="card"><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></div>
+          <h3><span data-pt>Recomendação automática</span><span data-en>Automatic recommendation</span></h3>
+          <p><span data-pt>Como no NVIDIA App: o launcher sugere as configurações para a sua placa, com o motivo de cada uma, e só aplica quando você clica.</span><span data-en>Like the NVIDIA App: the launcher suggests settings for your card, with the reason for each, and applies them only when you click.</span></p></div>
+        <div class="card"><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2L1.6 14a3 3 0 0 0 5.2 2.6L8 15h8l1.2 1.6a3 3 0 0 0 5.2-2.6l-1.2-5.8A4 4 0 0 0 17.3 5z"/></svg></div>
+          <h3><span data-pt>Controles e teclado</span><span data-en>Controllers and keyboard</span></h3>
+          <p><span data-pt>Xbox, PlayStation e controles genéricos USB/DirectInput com teste ao vivo e assistente de mapeamento; teclas e sensibilidade do mouse configuráveis.</span><span data-en>Xbox, PlayStation and generic USB/DirectInput pads with a live test and a mapping wizard; configurable keys and mouse sensitivity.</span></p></div>
+        <div class="card"><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
+          <h3><span data-pt>Feito com medições</span><span data-en>Built on measurements</span></h3>
+          <p><span data-pt>Cada padrão vem de baterias de testes repetidas. Placas de 8 GB, por exemplo, usam no máximo 6 GB de VRAM para não transbordar para a RAM.</span><span data-en>Every default comes from repeated test runs. 8 GB cards, for example, use at most 6 GB of VRAM so they do not spill into RAM.</span></p></div>
+        <div class="card"><div class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V7z"/></svg></div>
+          <h3><span data-pt>Privacidade</span><span data-en>Privacy</span></h3>
+          <p><span data-pt>Os relatórios de sessão ajudam a otimizar para cada PC e saem sem nome de usuário, nome do PC, pastas ou e-mails. Dá para desligar e apagar seus dados no servidor.</span><span data-en>Session reports help tune for every PC and leave without user name, PC name, folders or e-mails. You can turn them off and delete your data on the server.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="instalar">
+    <div class="wrap">
+      <h2><span data-pt>Instalar em 3 passos</span><span data-en>Install in 3 steps</span></h2>
+      <p class="sub"><span data-pt>Use a sua própria cópia do jogo. O pacote não traz arquivos de jogo nem DLLs da NVIDIA ou da AMD.</span><span data-en>Use your own copy of the game. The package ships no game files and no NVIDIA or AMD DLLs.</span></p>
+      <div class="steps">
+        <div class="step"><h3><span data-pt>Baixe e extraia</span><span data-en>Download and extract</span></h3><p><span data-pt>Baixe o <code>ProjectAlpha-vX.Y.Z.zip</code> da página de releases e extraia numa pasta onde você possa escrever, como <code>C:\Jogos\ProjectAlpha</code>.</span><span data-en>Download <code>ProjectAlpha-vX.Y.Z.zip</code> from the releases page and extract it to a writable folder, such as <code>C:\Games\ProjectAlpha</code>.</span></p></div>
+        <div class="step"><h3><span data-pt>Abra e siga o assistente</span><span data-en>Open it and follow the wizard</span></h3><p><span data-pt>Abra o <code>ProjectAlpha.exe</code>, aponte a pasta do jogo e deixe o assistente ler o seu PC e escolher as configurações.</span><span data-en>Open <code>ProjectAlpha.exe</code>, point it at the game folder and let the wizard read your PC and pick the settings.</span></p></div>
+        <div class="step"><h3><span data-pt>Instale o que falta e jogue</span><span data-en>Install what is missing and play</span></h3><p><span data-pt>Em <b>Instalação</b>, clique em <b>Instalar tudo que falta</b> e depois em <b>JOGAR</b>. No jogo, F1 abre as configurações e F3 as estatísticas.</span><span data-en>On <b>Setup</b>, click <b>Install everything missing</b>, then <b>PLAY</b>. In game, F1 opens the settings and F3 the stats.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="requisitos">
+    <div class="wrap">
+      <h2><span data-pt>Requisitos</span><span data-en>Requirements</span></h2>
+      <p class="sub"><span data-pt>Testado principalmente numa RTX 4060 8 GB com 16 GB de RAM.</span><span data-en>Tested mostly on an RTX 4060 8 GB with 16 GB of RAM.</span></p>
+      <ul class="req">
+        <li><b>Windows</b>10/11 64 bits</li>
+        <li><b>CPU</b><span data-pt>com AVX2</span><span data-en>with AVX2</span></li>
+        <li><b><span data-pt>Placa de vídeo</span><span data-en>Graphics card</span></b><span data-pt>Direct3D 12; NVIDIA RTX para DLSS, AMD com FSR 3</span><span data-en>Direct3D 12; NVIDIA RTX for DLSS, AMD with FSR 3</span></li>
+        <li><b>RAM</b><span data-pt>16 GB ou mais</span><span data-en>16 GB or more</span></li>
+        <li><b><span data-pt>Arquivo de paginação</span><span data-en>Page file</span></b><span data-pt>32 GB ou mais</span><span data-en>32 GB or more</span></li>
+        <li><b>HAGS</b><span data-pt>ligado, para geração de quadros</span><span data-en>on, for frame generation</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="seguranca">
+    <div class="wrap">
+      <h2><span data-pt>Segurança e antivírus</span><span data-en>Security and antivirus</span></h2>
+      <p class="sub"><span data-pt>O código é aberto e cada release é montada pelo GitHub Actions a partir do commit marcado, com somas SHA-256 e atestado de origem.</span><span data-en>The code is open and every release is built by GitHub Actions from the tagged commit, with SHA-256 sums and a provenance attestation.</span></p>
+      <div class="two">
+        <div class="note">
+          <span data-pt><b>Aviso do Windows ou do antivírus?</b> Os executáveis ainda não têm assinatura digital, e o runtime faz coisas que antivírus estranham num programa novo (altera o jogo na memória, baixa DLSS/FSR). No SmartScreen, clique em <b>Mais informações → Executar assim mesmo</b>. Se o Defender bloquear, libere a pasta do Project Alpha em <b>Proteção contra vírus e ameaças → Exclusões</b>.</span>
+          <span data-en><b>Windows or antivirus warning?</b> The programs are not digitally signed yet, and the runtime does things antivirus software finds odd in a new program (it changes the game in memory and downloads DLSS/FSR). In SmartScreen, click <b>More info → Run anyway</b>. If Defender blocks it, allow the Project Alpha folder under <b>Virus &amp; threat protection → Exclusions</b>.</span>
+        </div>
+        <div class="note" style="border-left-color:var(--good)">
+          <span data-pt><b>Confira o arquivo.</b> Compare o SHA-256 do zip com o <code>SHA256SUMS.txt</code> da release (<code>Get-FileHash ProjectAlpha-vX.Y.Z.zip</code>), ou verifique a origem com <code>gh attestation verify &lt;arquivo&gt; -R thementorswtor/PROJECT_ALPHA</code>.</span>
+          <span data-en><b>Check the file.</b> Compare the zip's SHA-256 with the release's <code>SHA256SUMS.txt</code> (<code>Get-FileHash ProjectAlpha-vX.Y.Z.zip</code>), or verify where it came from with <code>gh attestation verify &lt;file&gt; -R thementorswtor/PROJECT_ALPHA</code>.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span><span data-pt>Project Alpha é software livre (GPL-3.0-or-later), baseado no VIctory-NVIDIA e em forks da comunidade, creditados no repositório. Não inclui nem distribui arquivos de jogos.</span><span data-en>Project Alpha is free software (GPL-3.0-or-later), based on VIctory-NVIDIA and community forks, credited in the repository. It neither includes nor distributes game files.</span></span>
+    <span><a href="https://github.com/thementorswtor/PROJECT_ALPHA">GitHub</a> · <a href="https://github.com/thementorswtor/PROJECT_ALPHA/releases">Releases</a> · <a href="https://github.com/thementorswtor/PROJECT_ALPHA/issues"><span data-pt>Problemas</span><span data-en>Issues</span></a> · <a href="https://discord.gg/YhvqMpd7d">Discord</a></span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  function set(lang) {
+    root.lang = lang;
+    document.querySelectorAll('.lang button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === lang)); });
+    try { localStorage.setItem('pa-lang', lang); } catch (e) {}
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('pa-lang'); } catch (e) {}
+  set(saved || ((navigator.language || '').toLowerCase().indexOf('pt') === 0 ? 'pt-BR' : 'en'));
+  document.querySelectorAll('.lang button').forEach(function (b) { b.addEventListener('click', function () { set(b.dataset.set); }); });
+})();
+</script>
+</body>
+</html>
