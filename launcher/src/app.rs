@@ -200,9 +200,8 @@ pub struct Running {
 }
 
 pub struct Art {
-    /// The art blurred and darkened, behind the whole window.
+    /// The art blurred and darkened: the band at the top of the content.
     pub backdrop: Option<egui::TextureHandle>,
-    pub splash: Option<egui::TextureHandle>,
     pub cover: Option<egui::TextureHandle>,
     pub logo: Option<egui::TextureHandle>,
 }
@@ -249,6 +248,8 @@ pub struct App {
     rx: Receiver<Msg>,
     pub art: Art,
     pub wizard_step: usize,
+    /// The tab under the hero on Jogar (0 overview, 1 your PC, 2 history).
+    pub play_tab: usize,
     pub search: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub found_games: Vec<PathBuf>,
     pub game_edit: String,
@@ -379,7 +380,7 @@ impl App {
         let ctx = &cc.egui_ctx;
         let splash = image::load_from_memory(SPLASH_PNG).ok();
         let backdrop = splash.as_ref().map(|img| ctx.load_texture("backdrop", crate::theme::glass::backdrop(img), egui::TextureOptions::LINEAR));
-        let art = Art { backdrop, splash: splash.and_then(|img| image_texture(ctx, "splash", img, 1600)), cover: texture(ctx, "cover", COVER_PNG, 480), logo: texture(ctx, "logo", LOGO_PNG, 150) };
+        let art = Art { backdrop, cover: texture(ctx, "cover", COVER_PNG, 480), logo: texture(ctx, "logo", LOGO_PNG, 150) };
         let args: Vec<String> = std::env::args().collect();
         let opt = |name: &str| arg_value(&args, name);
         let binds = crate::keys::defaults();
@@ -421,6 +422,7 @@ impl App {
             rx,
             art,
             wizard_step: 0,
+            play_tab: 0,
             search: None,
             found_games: Vec::new(),
             live_at: Instant::now(),
@@ -502,6 +504,14 @@ impl App {
         }
         if let Some(p) = opt("--page").and_then(|p| Page::from_name(&p)) {
             app.page = p;
+        }
+        // `--tab overview|pc|history` (or 0, 1, 2): the tab on Jogar, for screenshots
+        if let Some(t) = opt("--tab") {
+            app.play_tab = match t.to_ascii_lowercase().as_str() {
+                "pc" | "seu-pc" | "1" => 1,
+                "history" | "historico" | "2" => 2,
+                _ => 0,
+            };
         }
         if let Some(n) = opt("--wizard").and_then(|n| n.parse().ok()) {
             app.page = Page::Wizard;
