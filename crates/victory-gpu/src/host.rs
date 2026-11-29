@@ -10187,6 +10187,43 @@ fn tearing(factory: &IDXGIFactory2) -> bool {
     asked.is_ok() && allowed.as_bool()
 }
 
+/// `VICTORY_VSYNC=1` (off by default): each frame waits for the screen's next refresh
+/// (`SyncInterval` 1), as a PC game's "VSync" setting: no tearing, and the frame rate held to the
+/// refresh rate or a whole fraction of it. Off, presents use `SyncInterval` 0 (shown at once where
+/// tearing is allowed, see [`tearing`]). While frame generation presents (DLSS Frame Generation,
+/// which requires v-sync off, or AMD's FSR 3) it stays 0: frame generation paces its own frames.
+fn vsync() -> bool {
+    crate::asked_for!("VICTORY_VSYNC")
+}
+
+/// The sync interval of a present: [`vsync`]'s 1 unless frame generation presents.
+fn sync_interval() -> u32 {
+    if !vsync() {
+        return 0;
+    }
+    if let Some(kind) = crate::streamline::framegen_kind() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!(kind, "VICTORY_VSYNC=1: presents keep sync interval 0 while frame generation runs"));
+        return 0;
+    }
+    1
+}
+
+/// The present flags for a sync interval: frames may tear only with interval 0 (DXGI refuses
+/// `DXGI_PRESENT_ALLOW_TEARING` with any other).
+fn present_flags(sync: u32, tearing: bool) -> DXGI_PRESENT {
+    if sync == 0 && tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) }
+}
+
+#[cfg(test)]
+#[test]
+fn tearing_only_without_vsync() {
+    assert_eq!(present_flags(0, true), DXGI_PRESENT_ALLOW_TEARING);
+    assert_eq!(present_flags(0, false), DXGI_PRESENT(0));
+    assert_eq!(present_flags(1, true), DXGI_PRESENT(0), "DXGI refuses tearing with a sync interval");
+    assert_eq!(present_flags(1, false), DXGI_PRESENT(0));
+}
+
 /// The swap chain's flags for [`tearing`].
 fn chain_flags(tearing: bool) -> DXGI_SWAP_CHAIN_FLAG {
     if tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
@@ -11030,8 +11067,9 @@ impl Host {
                 },
             );
             let called = crate::streamline::present_called(&presenting);
-            let shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
-            if shown.is_err() && p.presents_tearing {
+            let sync = sync_interval();
+            let shown = p.swap_chain.Present(sync, present_flags(sync, p.presents_tearing));
+            if shown.is_err() && p.presents_tearing && sync == 0 {
                 // A white window on an RTX 5070 at 1440p (2026-11-28): presents that may tear
                 // were not shown. The rest of the run presents at the next refresh.
                 tracing::warn!(code = %shown, frame, "a present shown at once was refused; presenting at the next refresh for the rest of the run");
@@ -11078,7 +11116,7 @@ impl Host {
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             let tearing = tearing(&factory);
-            tracing::info!(tearing, "swap chain: frames shown as soon as presented (VICTORY_TEARING=0: at the next refresh)");
+            tracing::info!(tearing, vsync = vsync(), "swap chain: frames shown as soon as presented (VICTORY_TEARING=0: at the next refresh; VICTORY_VSYNC=1: each waits for one)");
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
