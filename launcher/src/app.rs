@@ -1646,6 +1646,28 @@ impl App {
         }
     }
 
+    /// The quick preparation: the shaders translated, then only the pipelines earlier sessions
+    /// drew with (`warm --used`, the list in early-pipelines.txt), instead of every pipeline
+    /// the title ever created. Two steps in the task queue: stopping or failing the first
+    /// drops the second. On a PC no session has played on yet the second finds nothing.
+    pub fn start_prep_quick(&mut self) {
+        let (Some(install), Some(exe)) = (self.install.clone(), self.exe().filter(|e| e.is_file())) else { return };
+        if self.job.is_some() {
+            self.set_status(t!("Já há uma tarefa rodando; espere ela terminar.", "A task is already running; wait for it to finish."), Level::Warn);
+            return;
+        }
+        if !hw::victory_running().is_empty() {
+            self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.", "Close the game before preparing shaders: both together run out of memory."));
+            return;
+        }
+        let shaders = launch::prep(&self.cfg, &install, "shaders");
+        let mut warm = launch::prep(&self.cfg, &install, "warm");
+        warm.args.push("--used".into());
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (1 de 2): traduzindo os shaders", "Quick preparation (1 of 2): translating the shaders").into(), program: exe.clone(), args: shaders.args, cwd: shaders.dir, env: shaders.env, clear_victory: true });
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (2 de 2): pipelines que o jogo já usou", "Quick preparation (2 of 2): the pipelines the game has used").into(), program: exe, args: warm.args, cwd: warm.dir, env: warm.env, clear_victory: true });
+        self.next_step();
+    }
+
     /// victory.exe preload / shaders / warm over the game folder, with the start's environment.
     pub fn start_prep(&mut self, cmd: &str) {
         let (Some(install), Some(exe)) = (self.install.clone(), self.exe().filter(|e| e.is_file())) else { return };
