@@ -130,6 +130,8 @@ class SessionSettings(Strict):
     keyboard_mouse: bool
     controller: Literal[CONTROLLERS]
     overrides: Annotated[dict[str, str], Field(max_length=200), AfterValidator(_overrides)] = {}
+    # The Gráficos page (anisotropy, fps cap, VSync, effects left out): launchers from 0.2.5.
+    graphics: schemas.CurrentGraphics | None = None
 
 
 Fps = Annotated[float, Field(ge=0, le=10_000)]
