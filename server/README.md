@@ -6,7 +6,8 @@ launcher, nunca no repositório.
 
 - `POST /v1/recommend`: recebe o hardware, as configurações atuais e as últimas sessões; devolve
   as configurações recomendadas e o motivo de cada uma.
-- `GET /v1/health`: `{"ok": true, "model": "...", "configured": true, "budget_left_usd": 4.97}`.
+- `GET /v1/health`: `{"ok": true, "model": "...", "configured": true, "budget_left_usd": 4.97, "features": ["experiment"]}`
+  (`features`: o que `POST /v1/sessions` aceita além do primeiro formato; o launcher lê isto antes de mandar `experiment`).
   `"configured": false` = falta `ANTHROPIC_API_KEY`; o `/v1/recommend` responde `502 not_configured`.
 - `POST /v1/sessions`: o relatório de uma sessão de jogo (só se o jogador ativar no launcher).
 - `DELETE /v1/sessions/mine`: apaga todos os relatórios de uma instalação ("apagar meus dados").
@@ -400,11 +401,20 @@ sem ele as sessões novas de uma instalação não se juntam às antigas).
   média do período): para ver se um build regrediu.
 - Filtros por período, fabricante da GPU, classe de VRAM/RAM, versão e commit; lista das últimas 100
   sessões com detalhes e download do log (`.txt`).
+- **Experimentos A/B** (`/admin/experiments`): sessões marcadas com uma tag de experimento (o
+  `--experiment <tag>` do launcher, ex.: as rodadas de `scripts/effects-ab.ps1` com efeitos
+  desligados de propósito). Ficam **fora** dos números do painel (há a caixa "incluir experimentos"),
+  de `/v1/insights` e dos dados da comunidade no prompt da recomendação. A página agrupa as tags pelo
+  prefixo (`fx-`) e mostra, por tag: sessões, fps mediano e p5 (das médias das sessões), Δ da mediana
+  contra uma referência (padrão `fx-base`, escolhível), 1% low mediano, taxa de crash e o limite
+  superior de Wilson (95%), duração mediana, pico de VRAM mediano, runtimes e links para as sessões;
+  `GET /admin/experiments.csv` exporta as sessões com a coluna da tag.
 
 ### Exportar
 
-**Exportar CSV** no topo do painel (respeita os filtros) ou `GET /admin/export.csv`: uma linha por
-sessão, sem os logs, com o hash curto da instalação.
+**Exportar CSV** no topo do painel (respeita os filtros, inclusive "incluir experimentos") ou
+`GET /admin/export.csv`: uma linha por sessão, sem os logs, com o hash curto da instalação e a coluna
+`experiment`. Os experimentos: `GET /admin/experiments.csv`.
 
 ### O que fica guardado e por quanto tempo
 
@@ -466,7 +476,8 @@ Cabeçalhos: `Content-Type: application/json`, `X-Project-Alpha: <build>`, opcio
     "budget_lines": ["budget: VRAM 7.1/8 GB, shared 2.3 GB"],
     "device_removed_code": null
   },
-  "log": {"lines": ["[victory] start", "frame 100: 21 fps", "window closed"], "truncated": false}
+  "log": {"lines": ["[victory] start", "frame 100: 21 fps", "window closed"], "truncated": false},
+  "experiment": null
 }
 ```
 
@@ -484,6 +495,7 @@ Cabeçalhos: `Content-Type: application/json`, `X-Project-Alpha: <build>`, opcio
 | `device_removed_code` | `"0x887A0006"` (hex) ou `null`/ausente |
 | `log.lines` | até 4000 linhas, cada uma ≤ 500 caracteres; tab permitido, outros caracteres de controle não (tire as cores ANSI) |
 | `log.truncated` | `true` se o launcher cortou o log |
+| `experiment` | opcional: tag de experimento A/B, 1–48 caracteres `[a-z0-9._-]`, ou `null`/ausente. Sem o campo, o servidor usa `settings.overrides["VICTORY_AB_TAG"]` quando é uma tag válida (launchers que falam com um servidor sem a feature `experiment` mandam só o override). Bancos antigos ganham a coluna na partida (`ALTER TABLE`) e ela é preenchida a partir dos overrides guardados. |
 
 Respostas: `201 {"id": "9f2c4e1a7b3d5c60"}`; `403 client`; `413 too_large`; `415 content_type` /
 `content_encoding`; `400 bad_gzip`; `422 invalid` (inclui texto não filtrado, sem ecoar o valor);

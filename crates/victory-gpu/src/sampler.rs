@@ -99,6 +99,61 @@ fn finite_lod(value: f32, fallback: f32) -> f32 {
     }
 }
 
+/// `VICTORY_ANISOTROPY=<1..16>` (unset: the title's own filtering): the
+/// anisotropic filtering of the title's samplers, as a PC game's "anisotropic
+/// filter" setting. Samplers that already filter anisotropically get that
+/// many samples (`MaxAnisotropy`); trilinear ones (linear minification,
+/// magnification and mips) become anisotropic with it. Point samplers,
+/// bilinear ones without mips (screen-space passes) and comparison, minimum
+/// and maximum samplers (shadows, depth reductions) are left as the title
+/// made them. Applies to descriptor samplers and to the static samplers of
+/// translated shaders. Other values are ignored (said once).
+pub(crate) fn anisotropy() -> Option<u32> {
+    static LEVEL: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        let spec = std::env::var("VICTORY_ANISOTROPY").ok()?;
+        let level = parse_anisotropy(&spec);
+        match level {
+            Some(n) => tracing::info!(n, "anisotropic filtering of the title's samplers (VICTORY_ANISOTROPY)"),
+            None => tracing::warn!(spec, "VICTORY_ANISOTROPY: expected 1 to 16; the title's filtering kept"),
+        }
+        level
+    })
+}
+
+/// `"8"` → 8; outside 1..=16 or not a number → `None`.
+fn parse_anisotropy(spec: &str) -> Option<u32> {
+    spec.trim().parse::<u32>().ok().filter(|n| (1..=16).contains(n))
+}
+
+/// A host filter (`D3D12_FILTER` bits) and its anisotropy with
+/// `VICTORY_ANISOTROPY`'s level (`level`, None: unchanged).
+pub(crate) fn with_anisotropy(filter: u32, max_anisotropy: u32, level: Option<u32>) -> (u32, u32) {
+    // Bits: mip linear 0x1, magnification linear 0x4, minification linear
+    // 0x10, anisotropic 0x40, reduction 0x180 (0 filtering, 1 comparison,
+    // 2 minimum, 3 maximum).
+    const TRILINEAR: u32 = 0x15;
+    const ANISOTROPIC: u32 = 0x55;
+    const ANISOTROPIC_MIP_POINT: u32 = 0x54;
+    let Some(n) = level else { return (filter, max_anisotropy) };
+    if filter & 0x180 != 0 {
+        return (filter, max_anisotropy);
+    }
+    match filter & 0x7f {
+        ANISOTROPIC | ANISOTROPIC_MIP_POINT => (filter, n),
+        TRILINEAR => (filter & !0x7f | ANISOTROPIC, n),
+        _ => (filter, max_anisotropy),
+    }
+}
+
+/// [`with_anisotropy`] on a descriptor sampler, at the level asked for.
+pub(crate) fn anisotropic(mut desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
+    let (filter, max) = with_anisotropy(desc.Filter.0 as u32, desc.MaxAnisotropy, anisotropy());
+    desc.Filter = D3D12_FILTER(filter as i32);
+    desc.MaxAnisotropy = max;
+    desc
+}
+
 /// The console's sampler description (27 words): flags, magnification,
 /// minification, mip and depth filters, filter mode, three address modes,
 /// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
@@ -143,6 +198,53 @@ mod tests {
         assert_eq!(console(&w).ComparisonFunc, D3D12_COMPARISON_FUNC_LESS_EQUAL);
         w[16] = 1;
         assert_eq!(console(&w).Filter.0, 0x5);
+    }
+
+    #[test]
+    fn anisotropy_level_parses() {
+        assert_eq!(parse_anisotropy("8"), Some(8));
+        assert_eq!(parse_anisotropy(" 16 "), Some(16));
+        assert_eq!(parse_anisotropy("1"), Some(1));
+        for bad in ["0", "17", "-4", "x8", "", "4.5"] {
+            assert_eq!(parse_anisotropy(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn anisotropy_reaches_filtering_samplers_only() {
+        let at = |filter: u32, max: u32| with_anisotropy(filter, max, Some(16));
+        // unset: nothing changes
+        assert_eq!(with_anisotropy(0x15, 1, None), (0x15, 1));
+        assert_eq!(with_anisotropy(0x55, 4, None), (0x55, 4));
+        // anisotropic already: the level, filter kept (also the point-mip form)
+        assert_eq!(at(0x55, 4), (0x55, 16));
+        assert_eq!(at(0x54, 2), (0x54, 16));
+        // trilinear becomes anisotropic
+        assert_eq!(at(0x15, 1), (0x55, 16));
+        assert_eq!(with_anisotropy(0x15, 1, Some(2)), (0x55, 2));
+        // point, bilinear without linear mips, mixed point/linear: left alone
+        for f in [0x00, 0x01, 0x04, 0x05, 0x10, 0x11, 0x14] {
+            assert_eq!(at(f, 1), (f, 1), "filter {f:#x}");
+        }
+        // comparison (0x80), minimum (0x100), maximum (0x180): left alone
+        for f in [0x95, 0xd5, 0x115, 0x155, 0x195, 0x1d5, 0x80] {
+            assert_eq!(at(f, 3), (f, 3), "filter {f:#x}");
+        }
+    }
+
+    #[test]
+    fn console_descriptions_take_the_level() {
+        let mut w = [0u32; 27];
+        w[1] = 1;
+        w[2] = 1;
+        w[3] = 2; // trilinear
+        w[10] = 1000.0f32.to_bits();
+        let d = console(&w);
+        assert_eq!((d.Filter.0, d.MaxAnisotropy), (0x15, 1));
+        assert_eq!(with_anisotropy(d.Filter.0 as u32, d.MaxAnisotropy, Some(8)), (0x55, 8));
+        w[16] = 4; // a comparison sampler
+        let d = console(&w);
+        assert_eq!(with_anisotropy(d.Filter.0 as u32, d.MaxAnisotropy, Some(8)), (0x95, 1));
     }
 
     #[test]
