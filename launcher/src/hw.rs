@@ -99,7 +99,10 @@ pub struct Hardware {
     pub resizable_bar: String,
     pub bar1_mb: u64,
     pub heavy_apps: Vec<HeavyApp>,
+    /// Every victory.exe (the game, a preparation and its helper processes).
     pub victory_running: Vec<u32>,
+    /// The game alone (`victory.exe run` / `play`), see `game_running`.
+    pub game_running: Vec<u32>,
     pub paths: Paths,
 }
 
@@ -311,8 +314,29 @@ pub fn heavy_apps() -> Vec<HeavyApp> {
     groups
 }
 
+/// Every victory.exe: the game, but also a preparation (preload, shaders, warm) and the
+/// helper processes warm starts. What must not run beside another one goes by this.
 pub fn victory_running() -> Vec<u32> {
     win::pids_named("victory.exe")
+}
+
+/// The victory.exe processes that are the game: started as `run` (by this launcher) or `play`.
+/// A preparation's processes are not, so a launcher opened while one prepares shaders does not
+/// say "Jogando". A command line that cannot be read counts as the game (the safe side).
+pub fn game_running() -> Vec<u32> {
+    victory_running().into_iter().filter(|&pid| win::command_line(pid).is_none_or(|c| is_game_command(&c))).collect()
+}
+
+/// `"C:\x\victory.exe" run "G:\game\x.exe" --execute` -> true; `victory.exe preload G:\game`,
+/// `victory.exe warm --used`, a warm helper -> false.
+pub fn is_game_command(command_line: &str) -> bool {
+    let c = command_line.trim_start();
+    // past the program, quoted or not
+    let rest = match c.strip_prefix('"') {
+        Some(q) => q.split_once('"').map_or("", |(_, r)| r),
+        None => c.split_once(char::is_whitespace).map_or("", |(_, r)| r),
+    };
+    matches!(rest.split_whitespace().next(), Some("run" | "play"))
 }
 
 /// The page file size: the commit limit less the RAM (what Windows has set up now), and the
@@ -436,6 +460,7 @@ pub fn detect(install: Option<&paths::Install>, game_dir: &str, streamline_dir: 
         bar1_mb: bar1,
         heavy_apps: heavy_apps(),
         victory_running: victory_running(),
+        game_running: game_running(),
         paths: paths_info(install, game_dir, streamline_dir),
     }
 }
@@ -447,12 +472,29 @@ impl Hardware {
         self.ram.free_gb = gb1(mem.free);
         self.heavy_apps = heavy_apps();
         self.victory_running = victory_running();
+        self.game_running = game_running();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_is_told_from_a_preparation() {
+        // the launcher's start, victory play, the F1 restart (launch.rs: run ... --execute)
+        assert!(is_game_command(r#""G:\VN-work\target\release\victory.exe" run "G:\MyGame_v1\PROJECT_ALPHA\game_scarlett_master.exe" --execute --console series-s"#));
+        assert!(is_game_command(r"C:\Games\ProjectAlpha\victory.exe play"));
+        // a preparation and warm's helper processes (warm.rs: warm --these 1,2,3)
+        assert!(!is_game_command(r#""G:\ProjectAlpha-v0.2.1\victory.exe" preload G:\MyGame_v1\PROJECT_ALPHA"#));
+        assert!(!is_game_command(r#""G:\x\victory.exe" warm --used"#));
+        assert!(!is_game_command(r#""G:\x\victory.exe" warm --these 4,8,15"#));
+        assert!(!is_game_command(r#""G:\x\victory.exe" shaders G:\game --jobs 6"#));
+        assert!(!is_game_command(r"victory.exe --version"));
+        assert!(!is_game_command(""));
+        // a game folder named "run" is not the command
+        assert!(!is_game_command(r#""G:\run\victory.exe" preload "G:\run""#));
+    }
 
     #[test]
     fn rtx_generations() {

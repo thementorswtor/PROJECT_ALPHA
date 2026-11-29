@@ -24,7 +24,7 @@ repository, when found, takes precedence. Nothing is built there and no Rust is 
 by victory.exe itself, on an explicit click with the size and source shown first (`get-dlss`: NVIDIA's
 GitHub, ~70 MB, to `%LOCALAPPDATA%\victory\nvidia-sdk`; `get-d3d12`: nuget.org, ~22 MB, to `D3D12\`
 beside victory.exe, or a message to move the folder when it cannot be written). New versions: the launcher
-releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once a day (User-Agent
+releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once an hour (User-Agent
 `ProjectAlpha-Launcher`, nothing about the PC), shown at the top as "Atualizar launcher"; nothing
 is downloaded or replaced. Session reports name the runtime by `victory.exe --version` when its log has no commit.
 
@@ -222,7 +222,7 @@ skippable.
   - The release zip: the newest launcher release newer than this version: "Atualizar launcher ·
     vX", which opens the release page. A launcher release is one whose assets hold
     `ProjectAlpha-<version>.zip` and whose tag is the launcher's version (`v0.2.0`); releases of
-    victory.exe alone (date tags) are skipped. Asked at most once a day; the release found is kept
+    victory.exe alone (date tags) are skipped. Asked at most once an hour; the release found is kept
     in project-alpha.json (`update_release`) so the notice stays until then.
 - **Exportar logs** (`src/report.rs`): a zip of the last run's logs and switches, the hardware,
   the recommendation, the settings and the history, with the folders and the user name replaced.

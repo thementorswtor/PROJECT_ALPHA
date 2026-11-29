@@ -107,7 +107,7 @@ saves.
 
 ATUALIZAÇÕES
 ------------
-O launcher avisa quando há uma versão nova (procura no GitHub no máximo uma vez por dia, sem
+O launcher avisa quando há uma versão nova (procura no GitHub no máximo uma vez por hora, sem
 enviar nada sobre o seu PC). Para atualizar, baixe o zip novo e extraia por cima da pasta
 antiga. Depois, prepare os shaders de novo.
 
