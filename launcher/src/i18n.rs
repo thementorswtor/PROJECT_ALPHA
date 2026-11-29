@@ -120,6 +120,7 @@ mod tests {
             ("exitreason.rs", include_str!("exitreason.rs")),
             ("keys.rs", include_str!("keys.rs")),
             ("pad.rs", include_str!("pad.rs")),
+            ("padart.rs", include_str!("padart.rs")),
             ("theme.rs", include_str!("theme.rs")),
             ("update.rs", include_str!("update.rs")),
             ("launch.rs", include_str!("launch.rs")),

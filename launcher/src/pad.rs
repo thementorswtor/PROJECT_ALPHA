@@ -60,6 +60,11 @@ impl State {
     pub fn pressed(&self, name: &str) -> bool {
         self.buttons & bit(name) != 0
     }
+
+    /// What `--pad-demo` shows (screenshots): A held, RT at 60 %, the left stick up and right.
+    pub fn demo() -> State {
+        State { buttons: bit("a"), rt: 0.6, lx: 0.7, ly: 0.7, ..State::default() }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +94,16 @@ pub struct Pad {
 impl Pad {
     pub fn id(&self) -> String {
         format!("{:04X}:{:04X}", self.vendor, self.product)
+    }
+
+    /// `--pad-demo`'s pads, one of each kind (for screenshots; their state is `State::demo`).
+    pub fn demos() -> Vec<Pad> {
+        let winmm = |kind, vendor, product| Pad { kind, name: friendly_name(vendor, product, None, None), vendor, product, from: Source::WinMM(15), caps: Caps { vendor, product, ..Caps::default() } };
+        vec![
+            Pad { kind: Kind::Xbox, name: tf!("Controle Xbox (XInput, posição {})", "Xbox controller (XInput, slot {})", 1), vendor: MICROSOFT, product: 0, from: Source::XInput(3), caps: Caps::default() },
+            winmm(Kind::PlayStation, SONY, 0x0CE6),
+            winmm(Kind::Generic, 0x0079, 0x0006),
+        ]
     }
 }
 
@@ -429,8 +444,28 @@ pub const STEPS: [&str; 20] = [
     "a", "b", "x", "y", "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger", "leftstick", "rightstick", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "leftx", "lefty", "rightx", "righty",
 ];
 
-/// What the wizard asks for a target.
-pub fn prompt(target: &str) -> &'static str {
+/// What the wizard asks for a target, in the names the kind of pad prints on its buttons.
+pub fn prompt(target: &str, kind: Kind) -> &'static str {
+    if kind == Kind::PlayStation {
+        let ps = match target {
+            "a" => Some(t!("Pressione ✕ (o botão de baixo)", "Press ✕ (the bottom button)")),
+            "b" => Some(t!("Pressione ○ (o botão da direita)", "Press ○ (the right button)")),
+            "x" => Some(t!("Pressione □ (o botão da esquerda)", "Press □ (the left button)")),
+            "y" => Some(t!("Pressione △ (o botão de cima)", "Press △ (the top button)")),
+            "leftshoulder" => Some(t!("Pressione L1 (ombro esquerdo)", "Press L1 (left shoulder)")),
+            "rightshoulder" => Some(t!("Pressione R1 (ombro direito)", "Press R1 (right shoulder)")),
+            "lefttrigger" => Some(t!("Aperte L2 (gatilho esquerdo)", "Pull L2 (left trigger)")),
+            "righttrigger" => Some(t!("Aperte R2 (gatilho direito)", "Pull R2 (right trigger)")),
+            "leftstick" => Some(t!("Clique o analógico esquerdo (L3)", "Click the left stick (L3)")),
+            "rightstick" => Some(t!("Clique o analógico direito (R3)", "Click the right stick (R3)")),
+            "back" => Some(t!("Pressione Create", "Press Create")),
+            "start" => Some(t!("Pressione Options", "Press Options")),
+            _ => None,
+        };
+        if let Some(p) = ps {
+            return p;
+        }
+    }
     match target {
         "a" => t!("Pressione A (o botão de baixo)", "Press A (the bottom button)"),
         "b" => t!("Pressione B (o botão da direita)", "Press B (the right button)"),
@@ -442,6 +477,8 @@ pub fn prompt(target: &str) -> &'static str {
         "righttrigger" => t!("Aperte RT (gatilho direito)", "Pull RT (right trigger)"),
         "leftstick" => t!("Clique o analógico esquerdo (LS)", "Click the left stick (LS)"),
         "rightstick" => t!("Clique o analógico direito (RS)", "Click the right stick (RS)"),
+        "back" if kind == Kind::Xbox => t!("Pressione View", "Press View"),
+        "start" if kind == Kind::Xbox => t!("Pressione Menu", "Press Menu"),
         "back" => t!("Pressione View / Select / Share", "Press View / Select / Share"),
         "start" => t!("Pressione Menu / Start / Options", "Press Menu / Start / Options"),
         "dpup" => t!("Direcional para cima", "D-pad up"),

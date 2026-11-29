@@ -294,6 +294,15 @@ pub struct App {
     pub pad_wizard: Option<PadWizard>,
     pub toast: Option<(String, Instant, bool)>,
     pub pad_note: (String, Level),
+    /// The layout the Teste ao vivo card shows while no pad is connected (its chips), and the
+    /// hidden screenshot switches: `--pad-preview xbox|playstation|generic|none` (no hardware
+    /// read, that layout picked), `--pad-demo` (one demo pad of each kind, the one
+    /// `--pad-preview` names selected, showing `pad::State::demo`).
+    pub pad_preview: crate::pad::Kind,
+    pub pad_demo: bool,
+    /// `--pad-scroll`: the page scrolled to the live test (screenshots).
+    pub pad_scroll: bool,
+    pads_fixed: bool,
     /// Session reports: the last run's report as it would be sent (built on request), a note.
     pub report_preview: Option<String>,
     pub sessions_note: (String, Level),
@@ -428,6 +437,10 @@ impl App {
             pad_wizard: None,
             toast: None,
             pad_note: (String::new(), Level::Ok),
+            pad_preview: crate::pad::Kind::Generic,
+            pad_demo: false,
+            pad_scroll: false,
+            pads_fixed: false,
             report_preview: None,
             sessions_note: (String::new(), Level::Ok),
             setup_queue: Default::default(),
@@ -480,6 +493,29 @@ impl App {
             let _ = config::save(&paths::config_path(), &app.cfg);
         }
         app.ai_show_preview = args.iter().any(|a| a == "--ai-preview");
+        let preview = opt("--pad-preview");
+        app.pad_demo = args.iter().any(|a| a == "--pad-demo");
+        app.pad_scroll = args.iter().any(|a| a == "--pad-scroll");
+        if preview.is_some() || app.pad_demo {
+            app.pads_fixed = true;
+            app.pad_preview = match preview.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                Some("xbox") => crate::pad::Kind::Xbox,
+                Some("playstation" | "ps" | "ps5") => crate::pad::Kind::PlayStation,
+                _ => crate::pad::Kind::Generic,
+            };
+            if app.pad_demo {
+                app.pads = crate::pad::Pad::demos();
+                app.pad_sel = app.pads.iter().position(|p| p.kind == app.pad_preview).unwrap_or(0);
+                // `--pad-wizard N`: the mapping wizard on that pad, at step N
+                if let Some(n) = opt("--pad-wizard").and_then(|n| n.parse::<usize>().ok()) {
+                    let p = app.pads[app.pad_sel].clone();
+                    app.wizard_start(p);
+                    if let Some(w) = &mut app.pad_wizard {
+                        w.step = n.min(crate::pad::STEPS.len());
+                    }
+                }
+            }
+        }
         app.use_source = args.iter().any(|a| a == "--setup-source");
         // the language: --lang, else the saved one, else Windows' (saved on the first start)
         let lang = opt("--lang").and_then(|l| crate::i18n::Lang::from_code(&l)).or_else(|| crate::i18n::Lang::from_code(&app.cfg.lang)).unwrap_or_else(crate::i18n::Lang::from_windows);
@@ -1090,7 +1126,7 @@ impl App {
     /// Looks at the connected pads once a second; a generic pad not seen before (and not
     /// mapped) gets a notice with a way to the wizard.
     pub fn pads_poll(&mut self) {
-        if self.pads_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if self.pads_fixed || self.pads_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
         let first = self.pads_at.is_none();

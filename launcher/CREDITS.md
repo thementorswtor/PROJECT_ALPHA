@@ -15,6 +15,9 @@
   **Simple Icons** (github.com/simple-icons/simple-icons, `icons/`), CC0 1.0 (public domain
   dedication); the files are kept as published. The brands themselves belong to Discord Inc. and
   GitHub Inc.
+- Controller and button art on the Controle page (`assets/pads/`): **Input Prompts by Kenney
+  (kenney.nl), CC0** 1.0 (public domain dedication), version 1.5A; the files keep Kenney's names
+  and shapes (see `assets/pads/LICENSE-Kenney.txt`). The console brands belong to their owners.
 - The look follows Apple's "Liquid Glass" design language (approximated; no Apple assets used).
 - Mouse and keyboard bindings: the format and the defaults are the repository's `bindings.ini`
   (read by `crates/victory-hle/src/modules/mnk.rs`, from ItsMK1/VIctory-MnK-patches, GPL-3.0).

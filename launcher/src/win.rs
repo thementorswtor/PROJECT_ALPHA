@@ -421,6 +421,19 @@ pub fn ui_language_is_portuguese() -> bool {
     lang & 0x3ff == 0x16
 }
 
+/// Windows' "Animation effects" setting (Accessibility > Visual effects) is on; off asks apps
+/// for less motion. Read once; true when it cannot be read.
+pub fn animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let mut on: i32 = 1;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into `on`.
+        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut on as *mut i32).cast::<c_void>(), 0) };
+        ok == 0 || on != 0
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
