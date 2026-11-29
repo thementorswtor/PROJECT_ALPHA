@@ -201,7 +201,36 @@ COLUMNS = (
     "console", "dlss", "framegen", "ray_tracing", "mip_drop", "residency", "keyboard_mouse", "controller", "combo", "experiment", "overrides",
     "started_at", "duration_s", "exit_reason", "exit_code", "avg_fps", "min_fps", "max_fps", "p1_low_fps", "frames",
     "vram_budget_mb", "vram_peak_mb", "ram_free_min_mb", "budget_lines", "device_removed_code", "log_lines", "log_truncated",
+    "graphics", "fps_from_log",
 )  # fmt: skip
+
+# The runtime's once-a-second lines: "24.0 fps, 41.7 ms/frame (...)" and
+# "frame times: 11 frames, median 71.4 ms, p95 132.9, p99 132.9, ...".
+_FPS_LINE = re.compile(r"(\d+(?:\.\d+)?) fps,")
+_FRAME_TIMES = re.compile(r"frame times: (\d+) frames,.*? p99 (\d+(?:\.\d+)?)")
+
+
+def fps_from_log(lines: list[str]) -> dict[str, float | None]:
+    """The fps a session's log shows when its report carried none (launchers up to 0.2.4 sent
+    the report before reading the fps): average, lowest and highest of the `N fps` lines, and the
+    1% low from the median p99 of the `frame times:` lines of 10 frames or more. Only what the log
+    the launcher sent holds (its end and its warnings), so a part of the session."""
+    fps: list[float] = []
+    p99: list[float] = []
+    for line in lines:
+        m = _FPS_LINE.search(line)
+        if m and float(m.group(1)) > 0:
+            fps.append(float(m.group(1)))
+        t = _FRAME_TIMES.search(line)
+        if t and int(t.group(1)) >= 10 and float(t.group(2)) > 0:
+            p99.append(float(t.group(2)))
+    p99.sort()
+    return {
+        "avg_fps": round(sum(fps) / len(fps), 1) if fps else None,
+        "min_fps": min(fps) if fps else None,
+        "max_fps": max(fps) if fps else None,
+        "p1_low_fps": round(1000 / p99[len(p99) // 2], 1) if p99 else None,
+    }
 # The CSV and the list leave out the install hash's full value and the JSON blobs stay as text.
 CSV_COLUMNS = tuple(c for c in COLUMNS if c != "install_hash") + ("install",)
 
@@ -261,6 +290,21 @@ class SessionStore:
                 tag = None
             if tag:
                 self.db.execute("UPDATE sessions SET experiment = ? WHERE id = ?", (tag, sid))
+        # Sessions stored with no fps (launchers up to 0.2.4): read from their stored log.
+        for sid, gz in self.db.execute(
+            "SELECT s.id, l.gz FROM sessions s JOIN session_logs l ON l.id = s.id WHERE s.avg_fps IS NULL AND s.fps_from_log IS NULL"
+        ).fetchall():
+            try:
+                got = fps_from_log(gzip.decompress(gz).decode("utf-8", "replace").splitlines())
+            except (OSError, EOFError):
+                got = {"avg_fps": None}
+            if got["avg_fps"] is not None:
+                self.db.execute(
+                    "UPDATE sessions SET avg_fps = ?, min_fps = ?, max_fps = ?, p1_low_fps = COALESCE(p1_low_fps, ?), fps_from_log = 1 WHERE id = ?",
+                    (got["avg_fps"], got["min_fps"], got["max_fps"], got["p1_low_fps"], sid),
+                )
+            else:
+                self.db.execute("UPDATE sessions SET fps_from_log = 0 WHERE id = ?", (sid,))
 
     def install_hash(self, install_id: str) -> str:
         return hashlib.sha256(self.salt + b"session-install\0" + str(install_id).lower().encode()).hexdigest()
@@ -321,7 +365,15 @@ class SessionStore:
             "device_removed_code": se.device_removed_code.upper().replace("0X", "0x") if se.device_removed_code else None,
             "log_lines": len(r.log.lines),
             "log_truncated": r.log.truncated,
+            "graphics": json.dumps(st.graphics.model_dump(), sort_keys=True) if st.graphics else None,
+            "fps_from_log": 0,
         }
+        if row["avg_fps"] is None or row["p1_low_fps"] is None:
+            got = fps_from_log(r.log.lines)
+            if row["avg_fps"] is None and got["avg_fps"] is not None:
+                row.update(avg_fps=got["avg_fps"], min_fps=got["min_fps"], max_fps=got["max_fps"], fps_from_log=1)
+            if row["p1_low_fps"] is None:
+                row["p1_low_fps"] = got["p1_low_fps"]
         gz = gzip.compress("\n".join(r.log.lines).encode("utf-8"), compresslevel=6)
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
@@ -462,6 +514,40 @@ def summarize(rows: list[dict]) -> dict:
         "median_fps": median(r["avg_fps"] for r in rows),
         "median_duration_s": median(r["duration_s"] for r in rows),
     }
+
+
+PC_FIELDS = (
+    "gpu_name", "vram_gb", "driver", "ram_gb", "pagefile_gb", "cpu_name", "cpu_cores", "cpu_logical",
+    "windows_build", "hags", "rebar", "launcher_version", "runtime_commit", "combo", "graphics",
+)  # fmt: skip
+
+
+def pcs_data(rows: list[dict]) -> list[dict]:
+    """One entry per installation (a PC): its newest hardware, versions and settings, and what its
+    sessions measured (fps and 1% low medians, the VRAM peak against the budget, how many ran
+    over it, crashes, hours). Best median fps first."""
+    out = []
+    for install, rs in group(rows, lambda r: r["install_hash"]).items():
+        newest = max(rs, key=lambda r: r["created_at"])
+        s = summarize(rs)
+        peaks = [r["vram_peak_mb"] for r in rs if r["vram_peak_mb"]]
+        over = sum(1 for r in rs if r["vram_peak_mb"] and r["vram_budget_mb"] and r["vram_peak_mb"] >= 0.98 * r["vram_budget_mb"])
+        out.append({
+            "install": install[:12],
+            **{k: newest.get(k) for k in PC_FIELDS},
+            "sessions": s["sessions"],
+            "crash_rate": s["crash_rate"],
+            "hours": sum(r["duration_s"] or 0 for r in rs) / 3600,
+            "median_fps": s["median_fps"],
+            "median_p1_low_fps": median(r["p1_low_fps"] for r in rs),
+            "vram_peak_mb": max(peaks) if peaks else None,
+            "vram_budget_mb": newest.get("vram_budget_mb"),
+            "over_budget": over,
+            "fps_from_log": any(r.get("fps_from_log") for r in rs),
+            "last": newest["created_at"],
+        })  # fmt: skip
+    out.sort(key=lambda p: (p["median_fps"] is None, -(p["median_fps"] or 0)))
+    return out
 
 
 def group(rows: list[dict], key) -> dict[Any, list[dict]]:

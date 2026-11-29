@@ -173,6 +173,7 @@ input,select,button{background:#0b0d11;color:var(--text);border:1px solid var(--
 .tag{display:inline-block;padding:1px 6px;border-radius:999px;background:#233;color:var(--good);font-size:11px}
 .check{flex-direction:row;align-items:center;gap:6px}form.inline{display:inline}nav{display:flex;gap:12px;align-items:center}.note{margin:10px 0 0}
 tr.base td{background:rgba(90,169,255,.10)}.up{color:var(--good)}.down{color:var(--bad)}
+td.diff,span.diff{background:rgba(255,193,77,.16);box-shadow:inset 2px 0 0 var(--warn)}.scroll{overflow-x:auto}
 .login{max-width:360px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px}.login input{width:100%;margin:8px 0 12px}.err{color:var(--bad)}
 """
 
@@ -301,6 +302,16 @@ def register(app: FastAPI, cfg: Any, store: S.SessionStore, client_ip: Callable[
         b = (request.query_params.get("base") or "").strip()
         return b if S.EXPERIMENT.match(b) else S.EXPERIMENT_BASELINE
 
+    @app.get("/admin/pcs")
+    async def pcs_page(request: Request) -> Response:
+        state = check(request)
+        if state != "ok":
+            return deny(state, html_page=True)
+        f = S.Filters.from_query(request.query_params)
+        gpu = (request.query_params.get("gpu") or "").strip()
+        rows = [r for r in store.rows(f) if not gpu or r["gpu_name"] == gpu]
+        return page("Project Alpha · PCs", render_pcs(S.pcs_data(rows), gpu, store.distinct("gpu_name")))
+
     @app.get("/admin/experiments")
     async def experiments_page(request: Request) -> Response:
         state = check(request)
@@ -399,7 +410,7 @@ def render_dashboard(d: dict, rows: list[dict], f: S.Filters, store: S.SessionSt
     def class_table(items: list[dict]) -> str:
         return table(["Classe", "Sessões", "Crash", "fps mediano", "Duração mediana"], [[esc(str(i["key"])), str(i["sessions"]), crash_cell(i["crash_rate"]), num(i["median_fps"]), dur(i["median_duration_s"])] for i in items if i["sessions"]])
 
-    gpu = table(["GPU", "Sessões", "Crash", "fps mediano", "Duração mediana"], [[esc(i["key"]), str(i["sessions"]), crash_cell(i["crash_rate"]), num(i["median_fps"]), dur(i["median_duration_s"])] for i in d["by_gpu"]])
+    gpu = table(["GPU", "Sessões", "Crash", "fps mediano", "Duração mediana", ""], [[esc(i["key"]), str(i["sessions"]), crash_cell(i["crash_rate"]), num(i["median_fps"]), dur(i["median_duration_s"]), f'<a href="/admin/pcs?{esc(urlencode({"gpu": i["key"]}))}">comparar PCs</a>'] for i in d["by_gpu"]])
 
     matrix = []
     for c in d["classes"]:
@@ -426,14 +437,14 @@ def render_dashboard(d: dict, rows: list[dict], f: S.Filters, store: S.SessionSt
     versions = table(["Launcher", "Runtime", "Sessões", "Crash", "fps mediano", "Duração mediana", "Primeira", "Última"], ver_rows, row_cls=ver_cls)
 
     recent = table(
-        ["Quando (UTC)", "GPU", "VRAM/RAM", "Console · DLSS · FG · mip", "Controle", "Duração", "Saída", "fps médio", "Launcher", ""],
+        ["Quando (UTC)", "GPU", "VRAM/RAM", "CPU", "Console · DLSS · FG · mip", "Controle", "Duração", "Saída", "fps médio", "1% low", "Pico VRAM / orçamento", "Launcher", ""],
         [
-            [when(r["created_at"]), esc(r["gpu_name"]), f'{esc(r["vram_class"])} / {esc(r["ram_class"])}', esc(r["combo"].replace("|", " · ")), esc(r["controller"]), dur(r["duration_s"]), esc(r["exit_reason"]) + (f' <span class="tag">{esc(r["experiment"])}</span>' if r.get("experiment") else ""), num(r["avg_fps"]), esc(r["launcher_version"]), f'<a href="/admin/sessions/{esc(r["id"])}">abrir</a>']
+            [when(r["created_at"]), esc(r["gpu_name"]), f'{esc(r["vram_class"])} / {esc(r["ram_class"])}', esc(r.get("cpu_name") or "—"), esc(r["combo"].replace("|", " · ")), esc(r["controller"]), dur(r["duration_s"]), esc(r["exit_reason"]) + (f' <span class="tag">{esc(r["experiment"])}</span>' if r.get("experiment") else ""), num(r["avg_fps"]) + ("*" if r.get("fps_from_log") else ""), num(r.get("p1_low_fps")), f'{r.get("vram_peak_mb") or "—"} / {r.get("vram_budget_mb") or "—"}', esc(r["launcher_version"]), f'<a href="/admin/sessions/{esc(r["id"])}">abrir</a>']
             for r in rows[:100]
         ],
     )
 
-    return f"""<header><h1>Project Alpha · sessões</h1><nav><a href="/admin/experiments">Experimentos A/B</a> <form method="post" action="/admin/logout" class="inline"><button type="submit">Sair</button></form></nav></header>
+    return f"""<header><h1>Project Alpha · sessões</h1><nav><a href="/admin/pcs">PCs</a> <a href="/admin/experiments">Experimentos A/B</a> <form method="post" action="/admin/logout" class="inline"><button type="submit">Sair</button></form></nav></header>
 <main>{filters}{exp_note}<div class="cards">{cards}</div>
 <h2>Sessões por dia <span class="muted">(vermelho: terminaram em crash / gpu_hung / out_of_ram / gpu_command)</span></h2><div class="panel">{svg_per_day(d["per_day"])}</div>
 <div class="grid2"><div><h2>Por classe de VRAM</h2><div class="panel">{svg_hbars(d["by_vram"], "Crash por VRAM")}{class_table(d["by_vram"])}</div></div>
@@ -443,6 +454,73 @@ def render_dashboard(d: dict, rows: list[dict], f: S.Filters, store: S.SessionSt
 <div class="grid2"><div><h2>Motivos de saída</h2><div class="panel">{exits}</div></div><div><h2>Códigos device_removed</h2><div class="panel">{removed}</div></div></div>
 <h2>Builds <span class="muted">(⚠: crash bem acima da média do período, com ≥ 10 sessões)</span></h2><div class="panel">{versions}</div>
 <h2>Sessões recentes <span class="muted">(até 100)</span></h2><div class="panel">{recent}</div></main>"""
+
+
+def render_pcs(pcs: list[dict], gpu: str, gpus: list[str]) -> str:
+    """One row per PC. With a GPU picked, the PCs with that card side by side: each cell that
+    differs from the best-fps PC's is marked, so what sets a slower PC apart stands out."""
+    def yes(v: Any) -> str:
+        return "sim" if v in (1, True, "1", "on") else ("não" if v in (0, False, "0", "off") else esc(str(v or "—")))
+
+    def gfx(raw: str | None) -> str:
+        if not raw:
+            return "—"
+        try:
+            g = json.loads(raw)
+        except ValueError:
+            return "—"
+        bits = []
+        if g.get("anisotropy"):
+            bits.append(f"AF {g['anisotropy']}x")
+        if g.get("fps_limit"):
+            bits.append(f"limite {g['fps_limit']}")
+        if g.get("vsync"):
+            bits.append("VSync")
+        if g.get("effects_off"):
+            bits.append("efeitos off: " + " ".join(g["effects_off"]))
+        return esc(", ".join(bits)) or "padrão"
+
+    cols: list[tuple[str, Any]] = [
+        ("PC", lambda p: f'<code>{esc(p["install"])}</code>'),
+        ("GPU", lambda p: esc(p["gpu_name"] or "—")),
+        ("VRAM / RAM", lambda p: f'{num(p["vram_gb"], 0)} / {num(p["ram_gb"], 0)} GB'),
+        ("CPU", lambda p: f'{esc(p["cpu_name"] or "—")} <span class="muted">({p["cpu_cores"] or "?"}n/{p["cpu_logical"] or "?"}t)</span>'),
+        ("Paginação", lambda p: f'{num(p["pagefile_gb"], 0)} GB'),
+        ("Windows", lambda p: esc(str(p["windows_build"] or "—"))),
+        ("Driver", lambda p: esc(p["driver"] or "—")),
+        ("HAGS", lambda p: yes(p["hags"])),
+        ("ReBAR", lambda p: yes(p["rebar"])),
+        ("Launcher / runtime", lambda p: f'{esc(p["launcher_version"] or "—")} / <code>{esc(str(p["runtime_commit"] or "—"))[:12]}</code>'),
+        ("Console · DLSS · FG · mip", lambda p: esc((p["combo"] or "—").replace("|", " · "))),
+        ("Gráficos", lambda p: gfx(p["graphics"])),
+        ("Sessões", lambda p: str(p["sessions"])),
+        ("Horas", lambda p: num(p["hours"])),
+        ("fps mediano", lambda p: num(p["median_fps"]) + (' <span class="muted" title="lido do trecho de log que o launcher enviou">*</span>' if p["fps_from_log"] else "")),
+        ("1% low", lambda p: num(p["median_p1_low_fps"])),
+        ("Pico de VRAM / orçamento", lambda p: f'{p["vram_peak_mb"] or "—"} / {p["vram_budget_mb"] or "—"} MB' + (f' <span class="tag">{p["over_budget"]}× no limite</span>' if p["over_budget"] else "")),
+        ("Crash", lambda p: crash_cell(p["crash_rate"])),
+        ("Última", lambda p: when(p["last"])),
+    ]
+    best = pcs[0] if gpu and pcs else None
+    compare = {"VRAM / RAM", "CPU", "Paginação", "Windows", "Driver", "HAGS", "ReBAR", "Launcher / runtime", "Console · DLSS · FG · mip", "Gráficos"}
+    head = "".join(f"<th>{esc(h)}</th>" for h, _ in cols)
+    body = []
+    for p in pcs:
+        cells = []
+        for h, fn in cols:
+            v = fn(p)
+            differs = best is not None and p is not best and h in compare and v != fn(best)
+            cells.append(f'<td class="diff">{v}</td>' if differs else f"<td>{v}</td>")
+        body.append(f'<tr{" class=best" if p is best else ""}>{"".join(cells)}</tr>')
+    table_html = f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>' if pcs else '<p class="muted">Sem sessões.</p>'
+    picker = "".join(f'<option value="{esc(g)}"{" selected" if g == gpu else ""}>{esc(g)}</option>' for g in gpus)
+    note = (f'<p class="note">Comparando os PCs com <b>{esc(gpu)}</b>: a primeira linha é a de maior fps mediano; '
+            'as células <span class="diff">marcadas</span> são o que os outros têm de diferente dela (hardware, versão, configuração).</p>') if gpu else \
+        '<p class="note muted">Escolha uma placa para comparar os PCs que a usam. O jogo é limitado pelo processador: com a mesma placa, a CPU e a configuração costumam explicar a diferença de fps.</p>'
+    return f"""<header><h1>Project Alpha · PCs</h1><nav><a href="/admin">painel</a> <a href="/admin/experiments">Experimentos A/B</a></nav></header>
+<main><form class="filters" method="get" action="/admin/pcs"><label>Placa<select name="gpu"><option value="">todas</option>{picker}</select></label><button type="submit">Comparar</button> <a href="/admin/pcs">limpar</a></form>
+{note}<div class="panel">{table_html}</div>
+<p class="muted">* fps lido do trecho de log que o launcher enviou (launchers até 0.2.4 mandavam o relatório antes de ler o fps): vale para o fim da sessão.</p></main>"""
 
 
 def render_session(r: dict, log_text: str) -> str:

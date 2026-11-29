@@ -5,6 +5,7 @@ import io
 import json
 
 from app import admin
+from app import sessions as S
 from conftest import HEADERS
 from test_sessions import post as post_session
 from test_sessions import report
@@ -102,6 +103,45 @@ def test_dashboard_renders_and_escapes(make_app):
     assert f"/admin/sessions/{ids[0]}" in r.text
     assert tc.get("/admin", params={"vram": "16"}).text.count("/admin/sessions/") == 1, "filters apply"
     assert tc.get("/admin", params={"vram": "'; DROP TABLE sessions;--"}).status_code == 200, "unknown filter values are ignored"
+
+
+def test_pcs_page_compares_pcs_with_the_same_card(make_app):
+    tc, _, _ = make(make_app)
+    fast, slow = report(), report()
+    fast["install_id"] = "11111111-1111-4111-8111-111111111111"
+    slow["install_id"] = "22222222-2222-4222-8222-222222222222"
+    fast["session"]["avg_fps"], slow["session"]["avg_fps"] = 27.0, 19.0
+    slow["hardware"]["ram_gb"] = 31.9
+    slow["settings"]["mip_drop"] = "auto"
+    for r in (fast, slow):
+        post_session(tc, r)
+    tc.post("/admin/login", data={"token": TOKEN})
+    gpu = fast["hardware"]["gpu"]["name"]
+    assert "comparar PCs" in tc.get("/admin").text
+    page = tc.get("/admin/pcs", params={"gpu": gpu})
+    assert page.status_code == 200
+    assert page.text.count("<tr") == 3, "a header and the two PCs"
+    assert "tr class=best" in page.text, "the faster PC is the reference"
+    assert page.text.count('class="diff"') >= 2, "RAM and texture setting differ"
+    assert "27.0" in page.text and "19.0" in page.text
+
+
+def test_fps_is_read_from_the_log_when_the_report_has_none(make_app):
+    tc, _, _ = make(make_app)
+    r = report()
+    r["session"]["avg_fps"] = None
+    r["log"]["lines"] = [
+        "INFO victory_gpu::host: 24.0 fps, 41.7 ms/frame (0.2 preparing)",
+        "INFO victory_gpu::host: 30.0 fps, 33.3 ms/frame (1.0 preparing)",
+        "INFO victory_gpu::frame_times: frame times: 30 frames, median 33.3 ms, p95 40.0, p99 50.0, longest 50.0; 0 over 50 ms",
+    ]
+    sid = post_session(tc, r).json()["id"]
+    tc.post("/admin/login", data={"token": TOKEN})
+    page = tc.get(f"/admin/sessions/{sid}").text
+    assert "27.0" in page and "fps_from_log" in page
+    got = S.fps_from_log(r["log"]["lines"])
+    assert got == {"avg_fps": 27.0, "min_fps": 24.0, "max_fps": 30.0, "p1_low_fps": 20.0}
+    assert S.fps_from_log(["no fps here"])["avg_fps"] is None
 
 
 def test_best_combo_is_highlighted(make_app):
