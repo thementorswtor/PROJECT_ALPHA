@@ -29,6 +29,8 @@ log = logging.getLogger("projectalpha")
 
 CLIENT_HEADER = "x-project-alpha"
 _BUILD_ID = re.compile(r"^[0-9A-Za-z.+_\-]{1,64}$")
+# GET /v1/health "features"
+FEATURES = ("experiment",)
 
 
 def _env(name: str, default: str) -> str:
@@ -237,7 +239,10 @@ def create_app(config: Config | None = None, client: Any = None) -> FastAPI:
 
     @app.get("/v1/health")
     async def health() -> dict:
-        return {"ok": True, "model": cfg.model, "configured": configured, "budget_left_usd": round(store.budget_left(), 4)}
+        # features: what POST /v1/sessions accepts beyond the first schema (the launcher sends the
+        # optional `experiment` field only when it is listed here; else the tag goes as the
+        # VICTORY_AB_TAG override, which every version stores)
+        return {"ok": True, "model": cfg.model, "configured": configured, "budget_left_usd": round(store.budget_left(), 4), "features": list(FEATURES)}
 
     @app.post("/v1/recommend")
     async def recommend(request: Request) -> JSONResponse:
@@ -360,7 +365,7 @@ def create_app(config: Config | None = None, client: Any = None) -> FastAPI:
             log.info("sessions: %s limit reached", over)
             return error(429, "rate_limit", headers={"Retry-After": str(seconds_to_midnight())}, scope=over)
         sid = await asyncio.to_thread(sstore.add, report)
-        log.info("sessions: stored (%d log lines, exit %s)", len(report.log.lines), report.session.exit_reason)
+        log.info("sessions: stored (%d log lines, exit %s%s)", len(report.log.lines), report.session.exit_reason, ", experiment" if sessions.experiment_of(report.experiment, report.settings.overrides) else "")
         return JSONResponse({"id": sid}, status_code=201)
 
     @app.delete("/v1/sessions/mine")

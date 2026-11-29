@@ -171,6 +171,8 @@ form.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end}label{display:f
 input,select,button{background:#0b0d11;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}button{cursor:pointer;background:#1f2633}
 .chart{width:100%;height:auto}.chart text{fill:var(--muted);font-size:10px}.chart .ok{fill:var(--accent)}.chart .crash{fill:var(--bad)}.chart .track{fill:#232834}.chart.small{max-width:420px}
 .tag{display:inline-block;padding:1px 6px;border-radius:999px;background:#233;color:var(--good);font-size:11px}
+.check{flex-direction:row;align-items:center;gap:6px}form.inline{display:inline}nav{display:flex;gap:12px;align-items:center}.note{margin:10px 0 0}
+tr.base td{background:rgba(90,169,255,.10)}.up{color:var(--good)}.down{color:var(--bad)}
 .login{max-width:360px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px}.login input{width:100%;margin:8px 0 12px}.err{color:var(--bad)}
 """
 
@@ -292,7 +294,37 @@ def register(app: FastAPI, cfg: Any, store: S.SessionStore, client_ip: Callable[
         f = S.Filters.from_query(request.query_params)
         rows = store.rows(f)
         data = S.dashboard_data(rows, cfg.admin_min_combo)
-        return page("Project Alpha · painel", render_dashboard(data, rows, f, store))
+        hidden = store.count(f.but("only")) if f.experiments == "exclude" else 0
+        return page("Project Alpha · painel", render_dashboard(data, rows, f, store, hidden))
+
+    def baseline_of(request: Request) -> str:
+        b = (request.query_params.get("base") or "").strip()
+        return b if S.EXPERIMENT.match(b) else S.EXPERIMENT_BASELINE
+
+    @app.get("/admin/experiments")
+    async def experiments_page(request: Request) -> Response:
+        state = check(request)
+        if state != "ok":
+            return deny(state, html_page=True)
+        f = S.Filters.from_query(request.query_params).but("only")
+        data = S.experiments_data(store.rows(f), baseline_of(request))
+        return page("Project Alpha · experimentos A/B", render_experiments(data, f, store))
+
+    @app.get("/admin/experiments.csv")
+    async def experiments_csv(request: Request) -> Response:
+        state = check(request)
+        if state != "ok":
+            return deny(state, html_page=False)
+        rows = store.rows(S.Filters.from_query(request.query_params).but("only"))
+        cols = ("experiment", "prefix") + tuple(c for c in S.CSV_COLUMNS if c != "experiment")
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(cols)
+        for r in sorted(rows, key=lambda r: (r["experiment"], r["created_at"])):
+            r = {**r, "prefix": S.experiment_prefix(r["experiment"]), "install": r["install_hash"][:16], "created_at": datetime.fromtimestamp(r["created_at"], timezone.utc).isoformat().replace("+00:00", "Z")}
+            w.writerow([csv_safe(r.get(c)) for c in cols])
+        name = f"project-alpha-experimentos-{datetime.now(timezone.utc):%Y%m%d}.csv"
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={**SECURITY_HEADERS, "Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/admin/sessions/{sid}")
     async def session_page(request: Request, sid: str) -> Response:
@@ -335,7 +367,7 @@ def register(app: FastAPI, cfg: Any, store: S.SessionStore, client_ip: Callable[
 # ---------------------------------------------------------------------------------------------
 
 
-def render_dashboard(d: dict, rows: list[dict], f: S.Filters, store: S.SessionStore) -> str:
+def render_dashboard(d: dict, rows: list[dict], f: S.Filters, store: S.SessionStore, hidden: int = 0) -> str:
     t = d["totals"]
     q = urlencode(f.query())
     filters = f"""<form class="filters" method="get" action="/admin">
@@ -346,7 +378,15 @@ def render_dashboard(d: dict, rows: list[dict], f: S.Filters, store: S.SessionSt
 {options("ram", "RAM (GB)", list(S.RAM_CLASSES), f.ram)}
 {options("version", "Launcher", store.distinct("launcher_version"), f.version)}
 {options("commit", "Runtime", store.distinct("runtime_commit"), f.commit)}
+<label class="check"><input type="checkbox" name="exp" value="1"{" checked" if f.experiments == "include" else ""}> incluir experimentos</label>
 <button type="submit">Filtrar</button> <a href="/admin">limpar</a> · <a href="/admin/export.csv{'?' + esc(q) if q else ''}">exportar CSV</a></form>"""
+    if f.experiments == "include":
+        exp_note = '<p class="note">Incluindo sessões de experimentos A/B (efeitos desligados de propósito): os números abaixo não valem como dados da comunidade.</p>'
+    elif hidden:
+        q_inc = urlencode({**f.query(), "exp": "1"})
+        exp_note = f'<p class="note muted">{hidden} sessões de experimentos A/B ficaram fora destes números · <a href="/admin?{esc(q_inc)}">incluir experimentos</a> · <a href="/admin/experiments">ver experimentos</a></p>'
+    else:
+        exp_note = ""
 
     cards = "".join(
         f'<div class="card"><b>{v}</b><span>{esc(k)}</span></div>'
@@ -388,13 +428,13 @@ def render_dashboard(d: dict, rows: list[dict], f: S.Filters, store: S.SessionSt
     recent = table(
         ["Quando (UTC)", "GPU", "VRAM/RAM", "Console · DLSS · FG · mip", "Controle", "Duração", "Saída", "fps médio", "Launcher", ""],
         [
-            [when(r["created_at"]), esc(r["gpu_name"]), f'{esc(r["vram_class"])} / {esc(r["ram_class"])}', esc(r["combo"].replace("|", " · ")), esc(r["controller"]), dur(r["duration_s"]), esc(r["exit_reason"]), num(r["avg_fps"]), esc(r["launcher_version"]), f'<a href="/admin/sessions/{esc(r["id"])}">abrir</a>']
+            [when(r["created_at"]), esc(r["gpu_name"]), f'{esc(r["vram_class"])} / {esc(r["ram_class"])}', esc(r["combo"].replace("|", " · ")), esc(r["controller"]), dur(r["duration_s"]), esc(r["exit_reason"]) + (f' <span class="tag">{esc(r["experiment"])}</span>' if r.get("experiment") else ""), num(r["avg_fps"]), esc(r["launcher_version"]), f'<a href="/admin/sessions/{esc(r["id"])}">abrir</a>']
             for r in rows[:100]
         ],
     )
 
-    return f"""<header><h1>Project Alpha · sessões</h1><form method="post" action="/admin/logout"><button type="submit">Sair</button></form></header>
-<main>{filters}<div class="cards">{cards}</div>
+    return f"""<header><h1>Project Alpha · sessões</h1><nav><a href="/admin/experiments">Experimentos A/B</a> <form method="post" action="/admin/logout" class="inline"><button type="submit">Sair</button></form></nav></header>
+<main>{filters}{exp_note}<div class="cards">{cards}</div>
 <h2>Sessões por dia <span class="muted">(vermelho: terminaram em crash / gpu_hung / out_of_ram / gpu_command)</span></h2><div class="panel">{svg_per_day(d["per_day"])}</div>
 <div class="grid2"><div><h2>Por classe de VRAM</h2><div class="panel">{svg_hbars(d["by_vram"], "Crash por VRAM")}{class_table(d["by_vram"])}</div></div>
 <div><h2>Por classe de RAM</h2><div class="panel">{svg_hbars(d["by_ram"], "Crash por RAM")}{class_table(d["by_ram"])}</div></div></div>
@@ -418,3 +458,48 @@ def render_session(r: dict, log_text: str) -> str:
 <div><h2>Switches (overrides)</h2><pre>{esc(overrides)}</pre><h2>Linhas de orçamento</h2><pre>{esc(budget) or "—"}</pre></div></div>
 <h2>Log <span class="muted">({len(lines)} linhas{", truncado pelo launcher" if r["log_truncated"] else ""}; últimas 300 abaixo)</span> · <a href="/admin/sessions/{esc(r["id"])}/log.txt">baixar .txt</a></h2>
 <pre>{esc(tail) or "—"}</pre></main>"""
+
+
+def delta_cell(x: float | None) -> str:
+    if x is None:
+        return "—"
+    tone = "up" if x > 0.005 else "down" if x < -0.005 else "muted"
+    return f'<span class="{tone}">{x * 100:+.1f}%</span>'
+
+
+def render_experiments(d: dict, f: S.Filters, store: S.SessionStore) -> str:
+    q = urlencode(f.query())
+    base = d["baseline"]
+    tags = d["tags"] if base in d["tags"] else [base] + d["tags"]
+    base_opts = "".join(f'<option value="{esc(t)}"{" selected" if t == base else ""}>{esc(t)}</option>' for t in tags)
+    filters = f"""<form class="filters" method="get" action="/admin/experiments">
+<label>De<input type="date" name="from" value="{esc(f.date_from)}"></label>
+<label>Até<input type="date" name="to" value="{esc(f.date_to)}"></label>
+{options("vendor", "Fabricante", store.distinct("gpu_vendor"), f.vendor)}
+{options("version", "Launcher", store.distinct("launcher_version"), f.version)}
+{options("commit", "Runtime", store.distinct("runtime_commit"), f.commit)}
+<label>Referência<select name="base">{base_opts}</select></label>
+<button type="submit">Aplicar</button> <a href="/admin/experiments">limpar</a> · <a href="/admin/experiments.csv{'?' + esc(q) if q else ''}">exportar CSV</a></form>"""
+    missing = "" if d["baseline_found"] or not d["sessions"] else f'<p class="note muted">Nenhuma sessão com a referência <code>{esc(base)}</code> no período: sem Δ.</p>'
+    groups = []
+    for g in d["groups"]:
+        rows_html, cls = [], []
+        for t in g["tags"]:
+            links = " ".join(f'<a href="/admin/sessions/{esc(i)}">{esc(i[:6])}</a>' for i in t["ids"][:12]) + (" …" if len(t["ids"]) > 12 else "")
+            runtimes = ", ".join(f"<code>{esc(c)}</code>" for c in t["runtimes"][:3]) + (" …" if len(t["runtimes"]) > 3 else "")
+            rows_html.append([
+                f"<code>{esc(t['tag'])}</code>" + (' <span class="tag">referência</span>' if t["tag"] == base else ""),
+                str(t["sessions"]), num(t["median_fps"]), num(t["p5_fps"]), "—" if t["tag"] == base else delta_cell(t["delta"]),
+                num(t["median_p1_low_fps"]), crash_cell(t["crash_rate"]), pct(t["crash_upper"]), dur(t["median_duration_s"]),
+                num(t["median_vram_peak_mb"], 0), runtimes, links,
+            ])  # fmt: skip
+            cls.append("base" if t["tag"] == base else "")
+        groups.append(
+            f'<h3><code>{esc(g["prefix"])}</code> — {g["sessions"]} sessões</h3>'
+            + table(["Experimento", "Sessões", "fps mediano", "fps p5", f"Δ vs {base}", "1% low mediano", "Crash", "Crash (limite sup. 95%)", "Duração mediana", "VRAM pico mediano (MB)", "Runtime", "Sessões"], rows_html, row_cls=cls)
+        )
+    body = "".join(groups) or '<p class="muted">Nenhuma sessão de experimento no período. O launcher marca uma sessão com <code>--experiment &lt;tag&gt;</code>.</p>'
+    return f"""<header><h1>Project Alpha · experimentos A/B</h1><nav><a href="/admin">← painel</a> <form method="post" action="/admin/logout" class="inline"><button type="submit">Sair</button></form></nav></header>
+<main>{filters}
+<p class="note muted">Sessões marcadas com uma tag de experimento (<code>--experiment</code> do launcher, ou o override VICTORY_AB_TAG de launchers mais antigos): {d["sessions"]} no período. Ficam fora dos números da comunidade (painel, /v1/insights e a recomendação por IA). fps: a média de cada sessão; mediana e p5 entre as sessões da tag. Δ: a mediana contra a da referência. Crash: crash / gpu_hung / out_of_ram / gpu_command.</p>
+{missing}<div class="panel">{body}</div></main>"""
