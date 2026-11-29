@@ -1,5 +1,5 @@
-//! Opt-in session reports to the project's server (`POST <server>/v1/sessions`, the same
-//! server as the AI page): off by default and never sent unless the player turned them on. After a
+//! Session reports to the project's server (`POST <server>/v1/sessions`, the same server as
+//! the AI page): on by default, never sent once the player turns them off. After a
 //! run this launcher started (or followed) ends, a report is built (hardware, settings, controller
 //! type, the run's numbers, a filtered and scrubbed log), gzip-compressed and sent off the UI
 //! thread; one that cannot go waits in %LOCALAPPDATA%\victory\outbox\ for the next start. The

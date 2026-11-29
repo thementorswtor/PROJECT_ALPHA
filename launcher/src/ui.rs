@@ -1453,7 +1453,7 @@ impl App {
 
     // ------------------------------------------------------------------ session reports
 
-    /// The consent switch (off by default), what is sent, the preview, "Apagar meus dados".
+    /// The session-report switch (on by default), what is sent, the preview, "Apagar meus dados".
     fn sessions_card(&mut self, ui: &mut Ui, w: f32) {
         let mut on = self.cfg.share_sessions;
         let mut act = None;
@@ -1466,8 +1466,8 @@ impl App {
                 &mut on,
                 t!("Enviar relatórios das sessões para ajudar a otimizar o Project Alpha", "Send session reports to help optimize Project Alpha"),
                 t!(
-                    "Desligado até você ligar. Depois de cada sessão vai para o servidor do projeto: o hardware (GPU, VRAM, RAM, CPU, Windows), as configurações usadas, o tipo de controle, a duração, o motivo do fim, o FPS, a VRAM usada e um trecho do log (avisos, erros e o final). Sem nome de usuário, nome do PC, pastas ou e-mails: são trocados por marcadores antes de sair.",
-                    "Off until you turn it on. After each session it goes to the project's server: the hardware (GPU, VRAM, RAM, CPU, Windows), the settings used, the controller type, the duration, why it ended, the FPS, the VRAM used and part of the log (warnings, errors and the end). No user name, PC name, folders or e-mails: they are replaced by placeholders before anything leaves."
+                    "Ligado por padrão; desligue quando quiser. Depois de cada sessão vai para o servidor do projeto: o hardware (GPU, VRAM, RAM, CPU, Windows), as configurações usadas, o tipo de controle, a duração, o motivo do fim, o FPS, a VRAM usada e um trecho do log (avisos, erros e o final). Sem nome de usuário, nome do PC, pastas ou e-mails: são trocados por marcadores antes de sair.",
+                    "On by default; turn it off any time. After each session it goes to the project's server: the hardware (GPU, VRAM, RAM, CPU, Windows), the settings used, the controller type, the duration, why it ended, the FPS, the VRAM used and part of the log (warnings, errors and the end). No user name, PC name, folders or e-mails: they are replaced by placeholders before anything leaves."
                 ),
             ) {
                 act = Some(0);
