@@ -135,6 +135,7 @@ pub struct PadWizard {
 }
 
 /// The AI page's last answer, checked and ready for the player's OK.
+#[derive(Clone)]
 pub struct AiResult {
     pub summary: String,
     pub warnings: Vec<String>,
@@ -228,6 +229,8 @@ pub struct App {
     commands_for: Option<PathBuf>,
     pub update: Option<Result<update::Info, String>>,
     pub update_busy: bool,
+    /// When this window last asked GitHub (it asks again while open, see `update_due`).
+    update_last: Option<Instant>,
     pub modal: Option<Modal>,
     close_queue: VecDeque<HeavyApp>,
     pub status: (String, Level),
@@ -274,7 +277,13 @@ pub struct App {
     pub ai_preview_busy: bool,
     pub ai_key_edit: String,
     pub ai_note: (String, Level),
-    pub ai_server_edit: String,
+    /// "Pedir recomendação" was clicked: send when the gathered data arrives.
+    ai_ask_pending: bool,
+    /// Asked from the wizard: the answer's safe items are applied as soon as it arrives.
+    pub ai_auto: bool,
+    /// The answer applied automatically (its ticked items are what changed), for the summary
+    /// and "Desfazer".
+    pub ai_applied: Option<AiResult>,
     /// Controle: the pads connected (looked at every second), the one picked, the generic pads
     /// seen so far (a new one gets a notice), the mappings file, the wizard, a notice.
     pub pads: Vec<crate::pad::Pad>,
@@ -372,6 +381,7 @@ impl App {
             commands_for: None,
             update: None,
             update_busy: false,
+            update_last: None,
             modal: None,
             close_queue: VecDeque::new(),
             status: (String::new(), Level::Ok),
@@ -407,7 +417,9 @@ impl App {
             ai_preview_busy: false,
             ai_key_edit: String::new(),
             ai_note: (String::new(), Level::Ok),
-            ai_server_edit: String::new(),
+            ai_ask_pending: false,
+            ai_auto: false,
+            ai_applied: None,
             pads: Vec::new(),
             pads_at: None,
             pad_sel: 0,
@@ -446,16 +458,11 @@ impl App {
         app.detect();
         app.ask_commands();
         if app.cfg.check_updates && app.shot.is_none() {
-            // a release folder asks GitHub at most once a day (a repository at every start, for
-            // its commits)
-            let portable = app.install.as_ref().is_some_and(|i| i.portable());
-            let now = config::now_unix();
-            if !portable || now.saturating_sub(app.cfg.update_checked_at) >= 86_400 {
+            if app.update_due() {
                 app.check_update();
-                if portable {
-                    app.cfg.update_checked_at = now;
-                    let _ = config::save(&paths::config_path(), &app.cfg);
-                }
+            } else if let Some((tag, url)) = app.cfg.update_release.clone().filter(|(t, _)| update::newer(t, VERSION)) {
+                // asked GitHub less than a day ago: the release it found still shows at the top
+                app.update = Some(Ok(update::Info { release: Some((tag, url)), ..Default::default() }));
             }
         }
         if let Some(p) = opt("--page").and_then(|p| Page::from_name(&p)) {
@@ -472,7 +479,6 @@ impl App {
             app.cfg.install_id = crate::ai::new_install_id();
             let _ = config::save(&paths::config_path(), &app.cfg);
         }
-        app.ai_server_edit = app.cfg.server_url.clone();
         app.ai_show_preview = args.iter().any(|a| a == "--ai-preview");
         app.use_source = args.iter().any(|a| a == "--setup-source");
         // the language: --lang, else the saved one, else Windows' (saved on the first start)
@@ -567,8 +573,23 @@ impl App {
         ["preload", "shaders", "warm"].into_iter().filter(|c| self.has_command(c)).collect()
     }
 
+    /// Time to ask GitHub again: a repository every hour (its commits; a few of GitHub's 60
+    /// requests an hour), a release folder once a day (kept across starts).
+    pub fn update_due(&self) -> bool {
+        if self.install.as_ref().is_some_and(|i| i.portable()) {
+            config::now_unix().saturating_sub(self.cfg.update_checked_at) >= 86_400
+        } else {
+            self.update_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600))
+        }
+    }
+
     pub fn check_update(&mut self) {
         self.update_busy = true;
+        self.update_last = Some(Instant::now());
+        if self.install.as_ref().is_some_and(|i| i.portable()) {
+            self.cfg.update_checked_at = config::now_unix();
+            let _ = config::save(&paths::config_path(), &self.cfg);
+        }
         let head = self.repo.as_deref().and_then(update::local_head);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -631,9 +652,12 @@ impl App {
 
     // ------------------------------------------------------------------ AI
 
-    /// The server the AI page uses: PROJECT_ALPHA_SERVER, else the one set in the page.
+    /// The project's server: PROJECT_ALPHA_SERVER, else `server_url` from project-alpha.json,
+    /// else the built-in one. Never shown in the UI.
     pub fn ai_server(&self) -> String {
-        std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| self.cfg.server_url.trim().to_string())
+        let env = std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty());
+        let saved = Some(self.cfg.server_url.trim().to_string()).filter(|s| !s.is_empty());
+        env.or(saved).unwrap_or_else(|| config::DEFAULT_SERVER.to_string()).trim_end_matches('/').to_string()
     }
 
     pub fn ai_key(&self) -> Option<String> {
@@ -677,19 +701,21 @@ impl App {
         !crate::i18n::en()
     }
 
-    /// Asks for a recommendation with the preview's data (built first when missing).
+    /// Asks for a recommendation: the data is gathered again first (the settings may have
+    /// changed since the preview, e.g. in the wizard), and sent as soon as it is ready.
     pub fn ai_ask(&mut self) {
-        let Some(body) = self.ai_preview.clone() else {
-            self.ai_build_preview();
-            self.ai_note = (t!("Montando os dados; clique de novo em instantes.", "Gathering the data; click again in a moment.").into(), Level::Warn);
-            return;
-        };
-        if self.ai_busy {
+        if self.ai_busy || self.hw.is_none() {
             return;
         }
         self.ai_busy = true;
+        self.ai_ask_pending = true;
         self.ai_result = None;
         self.ai_note = (String::new(), Level::Ok);
+        self.ai_build_preview();
+    }
+
+    /// Sends the gathered data (the preview's) to the server or to Anthropic.
+    fn ai_send(&mut self, body: serde_json::Value) {
         let tx = self.tx.clone();
         let lang = crate::ai::lang_code(self.portuguese());
         if self.cfg.ai_byok {
@@ -738,17 +764,39 @@ impl App {
         }
         let n = r.items.iter().filter(|i| i.checked).count();
         let items = r.items.clone();
+        self.ai_apply_items(&items);
+        self.ai_result = None;
+        self.set_status(tf!("{n} mudança(s) da IA aplicada(s).", "{n} AI change(s) applied."), Level::Ok);
+    }
+
+    /// The wizard's way: the answer's ticked items (the ones within this PC's rules; risky and
+    /// experimental ones arrive unticked) applied right away, kept for the summary and undo.
+    pub fn ai_auto_apply(&mut self) {
+        let Some(Ok(r)) = self.ai_result.take() else { return };
+        let n = r.items.iter().filter(|i| i.checked).count();
+        self.ai_apply_items(&r.items);
+        self.ai_applied = Some(r);
+        self.set_status(tf!("A IA configurou {n} item(ns).", "The AI set {n} item(s)."), Level::Ok);
+    }
+
+    /// Puts back the values the automatic answer changed.
+    pub fn ai_undo(&mut self) {
+        let Some(r) = self.ai_applied.take() else { return };
+        let back: Vec<crate::ai::Item> = r.items.iter().filter(|i| i.checked).map(|i| crate::ai::Item { proposed: i.current.clone(), ..i.clone() }).collect();
+        self.ai_apply_items(&back);
+        self.set_status(t!("Configurações da IA desfeitas.", "The AI's settings were undone."), Level::Ok);
+    }
+
+    fn ai_apply_items(&mut self, items: &[crate::ai::Item]) {
         let mnk_before = self.cfg.mnk;
-        crate::ai::apply(&items, &mut self.cfg);
+        crate::ai::apply(items, &mut self.cfg);
         if self.cfg.mnk && !mnk_before {
             let _ = crate::keys::ensure_file(&paths::mnk_bindings_path());
         }
         *self.adv_base.borrow_mut() = None;
         self.save_choices();
         self.refresh_paths();
-        self.ai_result = None;
         self.ai_preview = None;
-        self.set_status(tf!("{n} mudança(s) da IA aplicada(s).", "{n} AI change(s) applied."), Level::Ok);
     }
 
     // ------------------------------------------------------------------ installation
@@ -1556,22 +1604,11 @@ impl App {
     /// victory.exe preload / shaders / warm over the game folder, with the start's environment.
     pub fn start_prep(&mut self, cmd: &str) {
         let (Some(install), Some(exe)) = (self.install.clone(), self.exe().filter(|e| e.is_file())) else { return };
-        let repo = install.dir().to_path_buf();
         if !hw::victory_running().is_empty() {
             self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.", "Close the game before preparing shaders: both together run out of memory."));
             return;
         }
-        let (choices, _, set, _) = launch::plan(&self.cfg, &install);
-        let env: Vec<(String, String)> = set.iter().filter(|(k, _)| !k.starts_with("VICTORY_MENU_")).cloned().collect();
-        let mut args = vec![cmd.to_string()];
-        if cmd != "warm" && !choices.game_dir.is_empty() {
-            args.push(choices.game_dir.clone());
-        }
-        if self.cfg.prep_light {
-            let jobs = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) / 2).max(1);
-            args.extend(["--jobs".into(), jobs.to_string()]);
-        }
-        let dir = exe.parent().map(Path::to_path_buf).unwrap_or(repo);
+        let launch::Prep { args, dir, env, .. } = launch::prep(&self.cfg, &install, cmd);
         let title = match cmd {
             "preload" => t!("Preparando shaders e pipelines (preload)", "Preparing shaders and pipelines (preload)"),
             "shaders" => t!("Traduzindo os shaders", "Translating the shaders"),
@@ -1656,7 +1693,7 @@ impl App {
     fn launch(&mut self, ctx: &egui::Context) {
         let Some(install) = self.install.clone() else { return };
         self.save_choices();
-        match launch::start(&self.cfg, &install, false) {
+        match launch::start(&self.cfg, &install) {
             Ok(s) => {
                 let setup = launch::describe(&s.choices, &s.framegen);
                 let mut note = tf!("Jogo rodando (pid {}): {setup}. Variáveis: {}. Log: {}.", "Game running (pid {}): {setup}. Variables: {}. Log: {}.", s.pid, s.switch_source, s.log.display());
@@ -1890,6 +1927,12 @@ impl App {
                 }
                 Msg::Update(r) => {
                     self.update_busy = false;
+                    if let Ok(info) = &r {
+                        if self.cfg.update_release != info.release {
+                            self.cfg.update_release = info.release.clone();
+                            let _ = config::save(&paths::config_path(), &self.cfg);
+                        }
+                    }
                     self.update = Some(r);
                 }
                 Msg::Job(jobs::Event::Line(l)) if l.trim_start().starts_with("Compiling ") => {
@@ -1985,7 +2028,10 @@ impl App {
                 }
                 Msg::AiPreview(v) => {
                     self.ai_preview_busy = false;
-                    self.ai_preview = Some(v);
+                    self.ai_preview = Some(v.clone());
+                    if std::mem::take(&mut self.ai_ask_pending) {
+                        self.ai_send(v);
+                    }
                 }
                 Msg::Ai(r) => {
                     self.ai_busy = false;
@@ -1993,6 +2039,9 @@ impl App {
                         let (items, dropped) = crate::ai::validate(&a.proposal, &self.cfg, self.rec.as_ref());
                         AiResult { summary: a.proposal.summary, warnings: a.proposal.warnings, items, dropped, model: a.model, usage: a.usage, cached: a.proposal.cached }
                     }));
+                    if self.ai_auto && matches!(self.ai_result, Some(Ok(_))) {
+                        self.ai_auto_apply();
+                    }
                 }
                 Msg::AiKeyTest(r) => {
                     self.ai_note = match r {
@@ -2001,6 +2050,9 @@ impl App {
                     }
                 }
             }
+        }
+        if self.cfg.check_updates && self.shot.is_none() && !self.update_busy && self.update_due() {
+            self.check_update();
         }
         self.poll_game(ctx);
         self.pads_poll();

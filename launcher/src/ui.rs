@@ -26,6 +26,20 @@ fn level_color(l: Level) -> Color32 {
     }
 }
 
+/// The name of an AI proposal's item ("console", "dlss", ... or a VICTORY_* switch).
+fn ai_label(key: &str) -> &str {
+    match key {
+        "console" => "Console",
+        "dlss" => "DLSS",
+        "framegen" => t!("Geração de quadros", "Frame generation"),
+        "ray_tracing" => "Ray tracing",
+        "mip_drop" => "Mip drop",
+        "residency" => t!("Despejo por prioridade", "Eviction by priority"),
+        "keyboard_mouse" => t!("Teclado e mouse", "Keyboard and mouse"),
+        other => other,
+    }
+}
+
 fn take(ui: &mut Ui, w: f32, h: f32) -> Rect {
     ui.allocate_exact_size(vec2(w, h), Sense::hover()).0
 }
@@ -285,7 +299,8 @@ impl App {
         }
         right -= 38. + 14.;
         let mut chip_button = |ui: &mut Ui, label: String, tone: Color32, id: &str| -> bool {
-            let w = glass::chip_width(ui, &label, true) + 8.;
+            // measured in the font it is drawn in: dot at 15, text from 26, 14 to the right edge
+            let w = text_width(ui, &label, font(12.5, "semibold")) + 26. + 14.;
             let rect = Rect::from_min_size(pos2(right - w, cy - 15.), vec2(w, 30.));
             right -= w + 8.;
             let hit = ui.interact(rect, ui.id().with(id), Sense::click());
@@ -305,16 +320,18 @@ impl App {
                 self.page = Page::Play;
             }
         }
-        if let Some(Ok(info)) = &self.update {
-            if info.has_news() {
-                let label = match (&info.release, info.commits_ahead) {
-                    (Some((tag, _)), _) => tf!("Nova versão {tag}", "New version {tag}"),
-                    (None, Some(n)) => tf!("{n} atualização(ões) no GitHub", "{n} update(s) on GitHub"),
-                    _ => String::new(),
-                };
-                let url = info.release.as_ref().map(|r| r.1.clone()).unwrap_or_else(|| info.commits_url.clone());
-                if chip_button(ui, label, ACCENT, "pill-upd") {
-                    paths::open_url(&url);
+        // updates: the release zip -> a newer launcher (opens its page); from source -> the
+        // commits this repository lacks (Instalação, where "Atualizar código-fonte" is)
+        if let Some(Ok(info)) = self.update.clone() {
+            if let Some((tag, url)) = &info.release {
+                if chip_button(ui, tf!("Atualizar launcher · {tag}", "Update the launcher · {tag}"), ACCENT, "pill-upd") {
+                    paths::open_url(url);
+                }
+            }
+            if let Some(n) = info.commits_ahead.filter(|n| *n > 0) {
+                if chip_button(ui, tf!("Atualizar código · {n} commit(s)", "Update the code · {n} commit(s)"), ACCENT, "pill-upd-src") {
+                    self.use_source = true;
+                    self.page = Page::Setup;
                 }
             }
         }
@@ -405,18 +422,21 @@ impl App {
         let half = (w - gap) / 2.;
         let rh = 68.;
         if let Some(Ok(info)) = self.update.clone() {
-            if info.has_news() {
+            if let Some((tag, url)) = &info.release {
                 let r = take(ui, w, rh);
-                let (title, meta, url) = match &info.release {
-                    Some((tag, url)) => (tf!("Nova versão: {tag}", "New version: {tag}"), t!("Abra a página para ver o que mudou e baixar.", "Open the page to see what changed and download it.").to_string(), url.clone()),
-                    None => (
-                        tf!("{} atualização(ões) novas no GitHub", "{} new update(s) on GitHub", info.commits_ahead.unwrap_or(0)),
-                        tf!("O branch {} tem commits que este repositório ainda não tem: git pull e compile de novo.", "Branch {} has commits this repository does not have yet: git pull and build again.", info.branch),
-                        info.commits_url.clone(),
-                    ),
-                };
-                if section_row(ui, r, "row-upd", Icon::Download, &title, &meta, Status { text: t!("Abrir página", "Open page"), color: Some(ACCENT) }, true) {
-                    paths::open_url(&url);
+                let title = tf!("Nova versão do launcher: {tag}", "New launcher version: {tag}");
+                let meta = t!("Baixe o zip novo e extraia por cima desta pasta (configurações e saves ficam). Depois, prepare os shaders de novo.", "Download the new zip and extract it over this folder (settings and saves stay). Then prepare the shaders again.");
+                if section_row(ui, r, "row-upd", Icon::Download, &title, meta, Status { text: t!("Baixar", "Download"), color: Some(ACCENT) }, true) {
+                    paths::open_url(url);
+                }
+            }
+            if let Some(n) = info.commits_ahead.filter(|n| *n > 0) {
+                let r = take(ui, w, rh);
+                let title = tf!("Código novo no GitHub: {n} commit(s)", "New code on GitHub: {n} commit(s)");
+                let meta = tf!("O branch {} tem mudanças que este repositório não tem. Em Instalação, \"Atualizar código-fonte\" baixa e compila.", "Branch {} has changes this repository lacks. In Setup, \"Update the source\" pulls and builds.", info.branch);
+                if section_row(ui, r, "row-upd-src", Icon::Refresh, &title, &meta, Status { text: t!("Atualizar", "Update"), color: Some(ACCENT) }, true) {
+                    self.use_source = true;
+                    self.page = Page::Setup;
                 }
             }
         }
@@ -1092,7 +1112,7 @@ impl App {
             None => t!("Ainda não verificado.", "Not checked yet.").to_string(),
             Some(Err(e)) => tf!("Não foi possível verificar: {e}", "Could not check: {e}"),
             Some(Ok(i)) if i.has_news() => match (&i.release, i.commits_ahead) {
-                (Some((tag, _)), _) => tf!("Nova versão disponível: {tag}.", "New version available: {tag}."),
+                (Some((tag, _)), _) => tf!("Nova versão do launcher disponível: {tag}.", "New launcher version available: {tag}."),
                 (None, Some(n)) => tf!("{n} commit(s) novos no GitHub (branch {}).", "{n} new commit(s) on GitHub (branch {}).", i.branch),
                 _ => String::new(),
             },
@@ -1694,7 +1714,6 @@ impl App {
 
     fn ai_page(&mut self, ui: &mut Ui, w: f32) {
         let w = w.min(1000.);
-        let en = !self.portuguese();
         glass_card(ui, w, |ui, iw| {
             let r = take(ui, iw, 26.);
             icon(ui.painter(), Icon::Sparkle, pos2(r.min.x + 10., r.center().y), 18., ACCENT);
@@ -1712,23 +1731,10 @@ impl App {
             self.save();
         }
         if !byok {
-            let env_url = std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty());
+            // The server's address is never shown (PROJECT_ALPHA_SERVER or project-alpha.json
+            // can still point elsewhere).
             glass_card(ui, w, |ui, iw| {
-                ui.spacing_mut().item_spacing.y = 10.;
-                let r = take(ui, iw, 50.);
-                let resp = text_field(ui, Rect::from_min_size(r.min, vec2(iw - 140., 50.)), "ai-server", &mut self.ai_server_edit, t!("Endereço do servidor (https://...)", "Server address (https://...)"), Some(Icon::Server), env_url.is_none());
-                let save = button(ui, Rect::from_min_size(pos2(r.max.x - 128., r.center().y - 19.), vec2(128., 38.)), "ai-server-save", t!("Salvar", "Save"), Kind::Secondary, self.ai_server_edit.trim() != self.cfg.server_url, Some(Icon::Check));
-                if save || (resp.lost_focus() && self.ai_server_edit.trim() != self.cfg.server_url) {
-                    self.cfg.server_url = self.ai_server_edit.trim().trim_end_matches('/').to_string();
-                    self.ai_server_edit = self.cfg.server_url.clone();
-                    self.save();
-                }
-                let note = match (&env_url, self.ai_server().is_empty()) {
-                    (Some(u), _) => tf!("Usando PROJECT_ALPHA_SERVER = {u}.", "Using PROJECT_ALPHA_SERVER = {u}."),
-                    (None, true) => t!("Nenhum servidor configurado: as regras do launcher continuam valendo.", "No server set: the launcher's rules stay in charge.").to_string(),
-                    (None, false) => t!("A chave da API fica no servidor, nunca neste PC. O servidor tem um limite diário de pedidos.", "The API key stays on the server, never on this PC. The server has a daily request limit.").to_string(),
-                };
-                para(ui, iw, &note, 12.5, if self.ai_server().is_empty() { WARNING } else { TEXT_MUTED });
+                para(ui, iw, t!("Usa o servidor do Project Alpha, sem configurar nada. A chave da API fica no servidor, nunca neste PC. O servidor tem um limite diário de pedidos.", "Uses the Project Alpha server, with nothing to set up. The API key stays on the server, never on this PC. The server has a daily request limit."), 13., TEXT_MUTED);
             });
         } else {
             let has_key = !self.cfg.api_key.is_empty();
@@ -1784,6 +1790,55 @@ impl App {
                 self.save();
             }
         }
+        self.ai_ask_section(ui, w, false);
+    }
+
+    /// The wizard's Seu PC step: the AI sets the settings and the switches itself (only what is
+    /// within this PC's rules), with what changed and why, and an undo.
+    fn ai_wizard_card(&mut self, ui: &mut Ui, w: f32) {
+        glass_card(ui, w, |ui, iw| {
+            let r = take(ui, iw, 26.);
+            icon(ui.painter(), Icon::Sparkle, pos2(r.min.x + 10., r.center().y), 18., ACCENT);
+            ui.painter().text(pos2(r.min.x + 30., r.center().y), Align2::LEFT_CENTER, t!("Configurar com IA", "Set up with AI"), font(16., "semibold"), TEXT);
+            ui.add_space(-4.);
+            para(ui, iw, t!("O Claude (Anthropic) lê o hardware e as configurações abaixo e ajusta sozinho as configurações e as variáveis do VIctory, com o motivo de cada uma. O que passar das regras seguras deste PC não é aplicado. Opcional: sem internet, as regras do launcher continuam valendo.", "Claude (Anthropic) reads the hardware and the settings below and sets the settings and VIctory's variables itself, with the reason for each. Anything above this PC's safe rules is not applied. Optional: without the internet, the launcher's rules stay in charge."), 13., TEXT_MUTED);
+        });
+        self.ai_ask_section(ui, w, true);
+        let Some(res) = self.ai_applied.clone() else { return };
+        let mut undo = false;
+        glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(SUCCESS), |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            para(ui, iw, &res.summary, 14., TEXT);
+            let applied: Vec<&crate::ai::Item> = res.items.iter().filter(|i| i.checked).collect();
+            let skipped: Vec<&crate::ai::Item> = res.items.iter().filter(|i| !i.checked).collect();
+            if applied.is_empty() {
+                para(ui, iw, t!("Nada a mudar: a IA concorda com as configurações atuais.", "Nothing to change: the AI agrees with the current settings."), 13., SUCCESS);
+            }
+            let show = |v: &str| if v.is_empty() { t!("(padrão)", "(default)").to_string() } else { v.to_string() };
+            for it in &applied {
+                let line = format!("✓ {}: {} → {}{}", ai_label(&it.key), show(&it.current), show(&it.proposed), if it.reason.is_empty() { String::new() } else { format!(" · {}", it.reason) });
+                para(ui, iw, &line, 12.5, TEXT_MUTED);
+            }
+            for it in &skipped {
+                para(ui, iw, &tf!("Não aplicado (acima das regras seguras): {} → {} · {}", "Not applied (above the safe rules): {} → {} · {}", ai_label(&it.key), show(&it.proposed), it.reason), 12.5, WARNING);
+            }
+            for warn in &res.warnings {
+                para(ui, iw, &format!("• {warn}"), 12.5, WARNING);
+            }
+            if !applied.is_empty() {
+                let r = take(ui, iw, 38.);
+                undo = button(ui, Rect::from_min_size(r.min, vec2(150., 38.)), "ai-undo", t!("Desfazer", "Undo"), Kind::Secondary, true, Some(Icon::Refresh));
+            }
+        });
+        if undo {
+            self.ai_undo();
+        }
+    }
+
+    /// The ask button, what is sent and the answer. `auto` (the wizard): the answer is applied
+    /// as it arrives instead of waiting for the player's ticks.
+    fn ai_ask_section(&mut self, ui: &mut Ui, w: f32, auto: bool) {
+        let en = !self.portuguese();
         if !self.ai_note.0.is_empty() {
             let (t, l) = self.ai_note.clone();
             para(ui, w, &t, 13., level_color(l));
@@ -1792,7 +1847,14 @@ impl App {
         // what is sent
         let r = take(ui, w, 44.);
         let ready = self.ai_ready() && !self.ai_busy;
-        if button(ui, Rect::from_min_size(r.min, vec2(250., 44.)), "ai-ask", if self.ai_busy { t!("Perguntando...", "Asking...") } else { t!("Pedir recomendação", "Ask for a recommendation") }, Kind::Primary, ready, Some(Icon::Sparkle)) {
+        let label = match (self.ai_busy, auto) {
+            (true, _) => t!("Perguntando...", "Asking..."),
+            (false, true) => t!("Configurar com IA", "Set up with AI"),
+            (false, false) => t!("Pedir recomendação", "Ask for a recommendation"),
+        };
+        if button(ui, Rect::from_min_size(r.min, vec2(250., 44.)), "ai-ask", label, Kind::Primary, ready, Some(Icon::Sparkle)) {
+            self.ai_auto = auto;
+            self.ai_applied = None;
             self.ai_ask();
         }
         let label = if self.ai_show_preview { t!("Esconder o que será enviado", "Hide what will be sent") } else { t!("Ver o que será enviado", "See what will be sent") };
@@ -1814,7 +1876,7 @@ impl App {
             let extra = if self.cfg.ai_byok {
                 tf!("\n\nCom a sua chave isso vai como a mensagem do usuário para {}, junto com instruções fixas e o catálogo de {} variáveis (parte em cache). Sem nome de usuário nem pastas.", "\n\nWith your key this goes as the user message to {}, along with fixed instructions and the catalog of {} variables (the cached part). No user name, no folders.", crate::ai::API_URL, crate::switches::catalog().len())
             } else {
-                tf!("\n\nPara {}/v1/recommend. Sem nome de usuário nem pastas.", "\n\nTo {}/v1/recommend. No user name, no folders.", if self.ai_server().is_empty() { t!("<servidor>", "<server>").into() } else { self.ai_server() })
+                t!("\n\nPara o servidor do Project Alpha. Sem nome de usuário nem pastas.", "\n\nTo the Project Alpha server. No user name, no folders.").to_string()
             };
             glass_card(ui, w, |ui, iw| {
                 let r = take(ui, iw, 300.);
@@ -1871,16 +1933,7 @@ impl App {
                             if n > 0 {
                                 hairline(ui, iw);
                             }
-                            let label = match it.key.as_str() {
-                                "console" => "Console",
-                                "dlss" => "DLSS",
-                                "framegen" => t!("Geração de quadros", "Frame generation"),
-                                "ray_tracing" => "Ray tracing",
-                                "mip_drop" => "Mip drop",
-                                "residency" => t!("Despejo por prioridade", "Eviction by priority"),
-                                "keyboard_mouse" => t!("Teclado e mouse", "Keyboard and mouse"),
-                                other => other,
-                            };
+                            let label = ai_label(&it.key);
                             let show = |v: &str| if v.is_empty() { t!("(padrão)", "(default)").to_string() } else { v.to_string() };
                             let rh = text_height(ui, &it.reason, 12.5, iw - 60.);
                             let r = take(ui, iw, 26. + rh);
@@ -2338,11 +2391,12 @@ impl App {
     // ------------------------------------------------------------------ first run
 
     fn wizard_page(&mut self, ui: &mut Ui, area: Rect) {
-        let steps: [&str; 6] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Instalação", "Setup"), t!("Verificação", "Checks"), t!("Relatórios", "Reports"), t!("Pronto", "Ready")];
-        let step = self.wizard_step.min(5);
+        let steps: [&str; 7] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Instalação", "Setup"), t!("Verificação", "Checks"), "Shaders", t!("Relatórios", "Reports"), t!("Pronto", "Ready")];
+        let last = steps.len() - 1;
+        let step = self.wizard_step.min(last);
         let p = ui.painter().clone();
         let bar = Rect::from_min_size(pos2(area.min.x, area.min.y + 4.), vec2(area.width(), 40.));
-        let sw = (bar.width() - 50.) / 6.;
+        let sw = (bar.width() - 10. * last as f32) / steps.len() as f32;
         for (k, s) in steps.iter().enumerate() {
             let r = Rect::from_min_size(pos2(bar.min.x + (sw + 10.) * k as f32, bar.min.y), vec2(sw, 40.));
             let (tone, fill) = if k < step { (SUCCESS, 0.10) } else if k == step { (ACCENT, 0.20) } else { (TEXT_FAINT, 0.06) };
@@ -2365,6 +2419,7 @@ impl App {
                 let w = w.min(1000.);
                 para(ui, w, t!("O launcher leu o seu PC e escolheu as configurações com regras testadas numa RTX 4060 8 GB com 16 GB de RAM. Cada uma diz por quê; dá para mudar agora ou depois em Seu PC.", "The launcher read your PC and picked the settings with rules tested on an RTX 4060 8 GB with 16 GB of RAM. Each one says why; you can change them now or later in Your PC."), 13.5, TEXT_MUTED);
                 me.hardware_summary(ui, w, false);
+                me.ai_wizard_card(ui, w);
                 me.settings_cards(ui, w, true);
             }
             2 => {
@@ -2380,6 +2435,10 @@ impl App {
                 }
             }
             4 => {
+                let w = w.min(1000.);
+                me.wizard_shaders(ui, w);
+            }
+            5 => {
                 let w = w.min(1000.);
                 me.sessions_card(ui, w);
             }
@@ -2401,7 +2460,7 @@ impl App {
         if step > 0 && button(ui, Rect::from_min_size(foot.min, vec2(116., 44.)), "wiz-back", t!("Voltar", "Back"), Kind::Ghost, true, None) {
             self.wizard_step -= 1;
         }
-        if step < 5 && button(ui, Rect::from_min_size(pos2(foot.min.x + 126., foot.min.y), vec2(180., 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
+        if step < last && button(ui, Rect::from_min_size(pos2(foot.min.x + 126., foot.min.y), vec2(180., 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
             self.finish_wizard();
         }
         let next = Rect::from_min_size(pos2(foot.max.x - 190., foot.min.y), vec2(190., 44.));
@@ -2418,7 +2477,7 @@ impl App {
                     self.wizard_step = 2;
                 }
             }
-            2..=4 => {
+            s if s < last => {
                 if button(ui, next, "wiz-next", t!("Próximo", "Next"), Kind::Primary, true, Some(Icon::Chevron)) {
                     self.wizard_step = step + 1;
                 }
@@ -2434,6 +2493,112 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The wizard's Shaders step: the preparation before the first play (recommended, can be
+    /// skipped). On a fresh install `preload` does what `shaders` does (no session has noted
+    /// pipelines yet); later it also warms the pipelines.
+    fn wizard_shaders(&mut self, ui: &mut Ui, w: f32) {
+        para(ui, w, t!("Os shaders são os pequenos programas que desenham cada efeito do jogo. Os do console precisam ser traduzidos para a sua placa, e o driver ainda precisa montar cada combinação (as pipelines). Sem preparar, isso acontece durante o jogo: as primeiras sessões travam, coisas aparecem atrasadas e, com 16 GB de RAM, sobra menos memória (já derrubou o driver num teste). Preparando agora, o jogo já abre com tudo traduzido.", "Shaders are the small programs that draw each of the game's effects. The console's have to be translated for your card, and the driver still has to build each combination (the pipelines). Without preparing, this happens while you play: the first sessions stutter, things show up late and, with 16 GB of RAM, less memory is left (it brought the driver down in a test). Preparing now, the game opens with everything translated."), 13.5, TEXT_MUTED);
+        Self::shaders_learn_more(ui, w);
+        let cmds = self.prep_commands();
+        if cmds.is_empty() {
+            glass_card(ui, w, |ui, iw| para(ui, iw, t!("Este victory.exe não tem o comando de preparação: o jogo vai traduzir os shaders enquanto roda (as primeiras sessões travam mais). Pode seguir.", "This victory.exe has no preparation command: the game will translate the shaders while it runs (the first sessions stutter more). You can go on."), 13.5, WARNING));
+            return;
+        }
+        let cmd = if cmds.contains(&"preload") { "preload" } else { "shaders" };
+        let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
+        let idle = self.job.is_none() && self.running.is_none() && game_ok;
+        let mut light = self.cfg.prep_light;
+        let (start, light_flip) = glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 10.;
+            let r = take(ui, iw, 24.);
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Preparar os shaders agora (recomendado)", "Prepare the shaders now (recommended)"), font(15.5, "semibold"), TEXT);
+            para(ui, iw, t!("Leva alguns minutos (depende mais do processador) e só precisa de novo depois de atualizar o tradutor ou o driver de vídeo. Pode parar quando quiser: da próxima vez continua de onde parou. Dá para avançar no assistente enquanto prepara; só não abra o jogo junto.", "It takes a few minutes (mostly up to the processor) and is only needed again after updating the translator or the graphics driver. You can stop whenever you want: next time it goes on from where it stopped. You can move on in the wizard while it prepares; just do not open the game at the same time."), 13., TEXT_MUTED);
+            let r = take(ui, iw, 44.);
+            let start = button(ui, Rect::from_min_size(r.min, vec2(230., 44.)), "wiz-prep", t!("Preparar agora", "Prepare now"), Kind::Primary, idle, Some(Icon::Play));
+            let flip = toggle_row(ui, iw, "wiz-prep-light", &mut light, t!("Deixar metade da CPU livre", "Leave half of the CPU free"), t!("Demora mais, mas o PC continua usável enquanto prepara.", "Takes longer, but the PC stays usable while it prepares."));
+            (start, flip)
+        });
+        if light_flip {
+            self.cfg.prep_light = light;
+            self.save();
+        }
+        if start {
+            self.start_prep(cmd);
+        }
+        if !game_ok {
+            para(ui, w, t!("Escolha a pasta do jogo primeiro (passo 1).", "Choose the game folder first (step 1)."), 13., WARNING);
+        }
+        para(ui, w, t!("Depois de jogar uma ou duas vezes, rode \"Preparar tudo\" em Shaders e pipelines: aí ele também monta as pipelines que as sessões anotaram, e o início fica ainda mais liso.", "After playing once or twice, run \"Prepare everything\" in Shaders and pipelines: then it also builds the pipelines the sessions noted, and the start gets smoother still."), 12.5, TEXT_FAINT);
+        if self.job.is_some() || self.job_result.is_some() {
+            self.job_panel(ui, w);
+        }
+    }
+
+    /// "Saiba mais" in the wizard's Shaders step: what shaders are and how to play without
+    /// stutter, for any player (open or closed is kept for the session in egui's memory).
+    fn shaders_learn_more(ui: &mut Ui, w: f32) {
+        let id = egui::Id::new("wiz-shaders-more");
+        let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let r = take(ui, w, 40.);
+        let label = if open { t!("Mostrar menos", "Show less") } else { t!("Saiba mais", "Learn more") };
+        if button(ui, Rect::from_min_size(r.min, vec2(180., 40.)), "wiz-shaders-more", label, Kind::Ghost, true, Some(Icon::Info)) {
+            ui.data_mut(|d| d.insert_temp(id, !open));
+        }
+        if !open {
+            return;
+        }
+        let sections: [(&str, &[&str]); 4] = [
+            (
+                t!("O que é um shader?", "What is a shader?"),
+                &[t!("Cada coisa que você vê no jogo (luz, sombra, água, fumaça, a pele de um personagem) é desenhada por um pequeno programa chamado shader. Um jogo tem milhares deles.", "Everything you see in the game (light, shadow, water, smoke, a character's skin) is drawn by a small program called a shader. A game has thousands of them.")],
+            ),
+            (
+                t!("Por que eles precisam ser preparados?", "Why do they need preparing?"),
+                &[
+                    t!("Os shaders deste jogo foram feitos para o console, numa \"língua\" que a sua placa de vídeo não entende. Antes de usar cada um, o Project Alpha precisa:", "This game's shaders were made for the console, in a \"language\" your graphics card does not understand. Before using each one, Project Alpha has to:"),
+                    t!("1. Traduzir o shader do console para a língua da sua placa.", "1. Translate the console's shader into your card's language."),
+                    t!("2. Montar cada combinação de shader com o jeito de desenhar (uma pipeline). Quem monta é o driver da sua placa de vídeo.", "2. Build each combination of a shader with the way it draws (a pipeline). Your graphics driver does the building."),
+                    t!("É como receber um livro de receitas em outra língua: primeiro alguém traduz, depois a cozinha separa os ingredientes de cada prato.", "It is like getting a recipe book in another language: first someone translates it, then the kitchen gets each dish's ingredients ready."),
+                ],
+            ),
+            (
+                t!("E se eu não preparar antes?", "And if I do not prepare first?"),
+                &[
+                    t!("O jogo abre mesmo assim, mas faz esse trabalho na hora, enquanto você joga:", "The game opens anyway, but does this work on the spot, while you play:"),
+                    t!("• Travadinhas, principalmente nas primeiras sessões e em lugares novos.", "• Stutter, above all in the first sessions and in new places."),
+                    t!("• Coisas que aparecem atrasadas (um efeito ou uma luz que surge segundos depois).", "• Things that show up late (an effect or a light that appears seconds later)."),
+                    t!("• Mais uso de memória. Em PCs com 16 GB de RAM, traduzir tudo durante o jogo já fez o driver de vídeo cair num teste.", "• More memory use. On PCs with 16 GB of RAM, translating everything during play brought the graphics driver down in a test."),
+                    t!("O resultado fica guardado no seu PC. Só é preciso preparar de novo quando o Project Alpha atualizar o tradutor ou quando você atualizar o driver da placa de vídeo.", "The result is kept on your PC. You only need to prepare again when Project Alpha updates the translator or when you update your graphics driver."),
+                ],
+            ),
+            (
+                t!("O jeito mais liso de jogar", "The smoothest way to play"),
+                &[
+                    t!("1. Antes da primeira vez: clique em Preparar agora, aqui. Leva alguns minutos. Não abra o jogo ao mesmo tempo (os dois juntos esgotam a memória). Se precisar parar, pode: da próxima vez continua de onde parou.", "1. Before the first time: click Prepare now, here. It takes a few minutes. Do not open the game at the same time (both together run out of memory). If you need to stop, you can: next time it goes on from where it stopped."),
+                    t!("2. Jogue uma ou duas sessões. Durante o jogo, o Project Alpha anota quais pipelines o jogo realmente usa.", "2. Play once or twice. While you play, Project Alpha notes which pipelines the game really uses."),
+                    t!("3. Depois rode \"Preparar tudo\" em Shaders e pipelines. Ele monta antes as pipelines anotadas, e o começo das próximas sessões fica bem mais liso.", "3. Then run \"Prepare everything\" in Shaders and pipelines. It builds the noted pipelines ahead of time, and the start of the next sessions gets much smoother."),
+                    t!("4. Depois de atualizar o Project Alpha ou o driver de vídeo: rode \"Preparar tudo\" de novo, pelo launcher ou no jogo com F1 → PRELOAD SHADERS (o jogo fecha, prepara numa janela e abre de novo sozinho).", "4. After updating Project Alpha or the graphics driver: run \"Prepare everything\" again, from the launcher or in the game with F1 → PRELOAD SHADERS (the game closes, prepares in a window and opens again by itself)."),
+                    t!("Dicas: com 16 GB de RAM, feche o navegador e outros programas pesados antes de preparar e antes de jogar. Para usar o PC enquanto prepara, ligue \"Deixar metade da CPU livre\": demora mais, mas o PC não fica lento.", "Tips: with 16 GB of RAM, close the browser and other heavy programs before preparing and before playing. To use the PC while it prepares, turn on \"Leave half of the CPU free\": it takes longer, but the PC does not slow down."),
+                ],
+            ),
+        ];
+        glass_card(ui, w, |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 6.;
+            for (k, (title, lines)) in sections.iter().enumerate() {
+                if k > 0 {
+                    ui.add_space(4.);
+                    hairline(ui, iw);
+                    ui.add_space(4.);
+                }
+                let r = take(ui, iw, 22.);
+                ui.painter().text(r.left_center(), Align2::LEFT_CENTER, *title, font(14.5, "semibold"), TEXT);
+                for line in lines.iter() {
+                    para(ui, iw, line, 13., TEXT_MUTED);
+                }
+            }
+        });
     }
 
     /// The wizard's Instalação step: the GPU files and the choice of release or source.

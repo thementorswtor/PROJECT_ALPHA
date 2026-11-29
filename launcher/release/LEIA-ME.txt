@@ -1,0 +1,118 @@
+PROJECT ALPHA - LAUNCHER
+========================
+
+English version: README.txt
+
+O Project Alpha roda, no PC, o jogo de console que você já tem. Este launcher (ProjectAlpha.exe)
+detecta o seu PC, escolhe as configurações mais estáveis para ele, explica o motivo de cada uma,
+prepara tudo e abre o jogo.
+
+
+O QUE VOCÊ PRECISA
+------------------
+- Windows 10 ou 11 (64 bits) e um processador com AVX2.
+- Placa de vídeo com Direct3D 12: NVIDIA RTX (usa o DLSS) ou AMD e outras (usam o FSR 3). Os
+  testes foram feitos numa RTX 4060 8 GB com 16 GB de RAM.
+- 16 GB de RAM e um arquivo de paginação grande (32 GB ou mais). HAGS ligado para usar a geração
+  de quadros.
+- A sua própria cópia do jogo (a pasta com o game_scarlett_master.exe). Este pacote não traz
+  nenhum arquivo do jogo.
+- Internet só para baixar os arquivos que faltam na primeira vez (o launcher pergunta antes).
+
+
+INSTALAÇÃO
+----------
+1. Extraia o zip inteiro numa pasta sua, por exemplo C:\Jogos\ProjectAlpha.
+   Não use "Arquivos de Programas" (Program Files): o launcher precisa gravar arquivos ali.
+2. Deixe o ProjectAlpha.exe e o victory.exe juntos, na mesma pasta.
+3. Abra o ProjectAlpha.exe.
+
+Não precisa instalar mais nada. Se o Windows avisar sobre um programa desconhecido, clique em
+"Mais informações" e depois em "Executar assim mesmo".
+
+
+PRIMEIRO USO: O ASSISTENTE
+--------------------------
+Na primeira vez o launcher abre um assistente com 7 passos:
+
+1. Pasta do jogo - escolha a pasta do seu jogo (o launcher também procura sozinho).
+2. Seu PC - o launcher mostra o seu hardware e as configurações escolhidas, cada uma com o
+   motivo. Opcional: "Configurar com IA" pede uma segunda opinião ao Claude, que ajusta as
+   configurações sozinho (só o que for seguro para o seu PC) e tem "Desfazer".
+3. Instalação - os arquivos da sua placa de vídeo: clique em "Instalar tudo que falta". O
+   victory.exe baixa das fontes oficiais o DLSS (NVIDIA) ou o FSR 3 (AMD e outras) e, se
+   precisar, o Direct3D 12 da Microsoft. Nada é baixado sem o seu clique.
+4. Verificação - o que pode impedir o jogo de abrir ou derrubá-lo. Vermelho precisa de
+   correção; amarelo é aviso.
+5. Shaders - prepara os efeitos do jogo antes de jogar (recomendado; veja abaixo).
+6. Relatórios - um resumo anônimo de cada sessão, para ajudar a melhorar as configurações de
+   todo mundo. Você liga ou desliga ali mesmo.
+7. Pronto - aperte JOGAR.
+
+Tudo pode ser mudado depois, nas páginas do launcher. "Restaurar recomendado" volta às escolhas
+automáticas.
+
+
+SHADERS: PREPARE ANTES DE JOGAR
+-------------------------------
+Os shaders são os pequenos programas que desenham cada efeito do jogo (luz, sombra, água...).
+Os do console precisam ser traduzidos para a sua placa. Sem preparar, isso acontece durante o
+jogo: as primeiras sessões travam, coisas aparecem atrasadas e sobra menos memória.
+
+- Antes da primeira vez: no assistente, passo Shaders, clique em "Preparar agora". Leva alguns
+  minutos. Não abra o jogo ao mesmo tempo.
+- Depois de jogar uma ou duas vezes: rode "Preparar tudo" em "Shaders e pipelines". O começo das
+  sessões fica bem mais liso.
+- Depois de atualizar o Project Alpha ou o driver de vídeo: rode "Preparar tudo" de novo.
+- Pode parar quando quiser: da próxima vez continua de onde parou.
+
+O botão "Saiba mais", no passo Shaders, explica tudo com calma.
+
+
+NO JOGO
+-------
+- F1: menu de configurações. SAVE AND RESTART reabre o jogo pelo launcher com as mudanças.
+  PRELOAD SHADERS fecha o jogo, prepara os shaders numa janela e abre de novo.
+- F3: estatísticas (FPS e memória).
+- Com mouse e teclado ligados, o F1 também solta o mouse e tem as teclas configuráveis.
+
+
+SE DER PROBLEMA
+---------------
+Quando o jogo fecha, o launcher diz por quê. Os casos mais comuns:
+
+- "Faltou memória RAM": feche navegador, Discord e outros programas pesados; use Series S;
+  deixe geração de quadros e ray tracing desligados.
+- "A GPU travou (memória de vídeo)": use Series S; mip drop em automático ou 1; ray tracing
+  desligado.
+- Travadinhas: prepare os shaders (veja acima).
+
+Para pedir ajuda: em "Logs e histórico", clique em "Exportar logs" e mande o zip no Discord do
+Project Alpha (https://discord.gg/YhvqMpd7d) ou numa issue do GitHub
+(https://github.com/thementorswtor/PROJECT_ALPHA/issues). O zip não leva seu nome de usuário
+nem suas pastas.
+
+
+ONDE FICAM AS COISAS
+--------------------
+- Configurações, logs e cache de shaders: %LOCALAPPDATA%\victory\
+  (cole isso na barra de endereço do Explorador de Arquivos)
+- Saves: a página "Saves" do launcher mostra a pasta e faz cópias de segurança.
+
+Nada disso fica na pasta do launcher, então atualizar não apaga suas configurações nem seus
+saves.
+
+
+ATUALIZAÇÕES
+------------
+O launcher avisa quando há uma versão nova (procura no GitHub no máximo uma vez por dia, sem
+enviar nada sobre o seu PC). Para atualizar, baixe o zip novo e extraia por cima da pasta
+antiga. Depois, prepare os shaders de novo.
+
+
+PRIVACIDADE
+-----------
+- "Configurar com IA" envia só o hardware, as configurações e o resumo das últimas sessões. Sem
+  nome de usuário e sem pastas. "Ver o que será enviado" mostra tudo antes.
+- Os relatórios de sessão não levam nome de usuário nem pastas. Você liga ou desliga no passo
+  Relatórios ou nas Configurações, e "Apagar meus dados" apaga os seus do servidor.

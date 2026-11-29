@@ -346,6 +346,8 @@ pub fn message_box(title: &str, text: &str, error: bool) {
 /// (the game must not end with the launcher, nor get its Ctrl+C).
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+/// A console window of its own (the preload before a start shows its progress there).
+pub const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// A command that shows no console window.
 pub fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {

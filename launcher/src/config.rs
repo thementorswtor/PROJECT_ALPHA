@@ -138,6 +138,10 @@ pub struct Config {
     /// When a release folder last asked GitHub for a new version (unix seconds; once a day).
     #[serde(default)]
     pub update_checked_at: u64,
+    /// The newer launcher release that check found (tag, page), so the notice stays on the
+    /// starts that do not ask GitHub again.
+    #[serde(default)]
+    pub update_release: Option<(String, String)>,
     /// Session reports to the project's server: off unless the player turns them on (consent).
     #[serde(default)]
     pub share_sessions: bool,
@@ -198,6 +202,7 @@ impl Default for Config {
             lang: String::new(),
             share_sessions: false,
             update_checked_at: 0,
+            update_release: None,
         }
     }
 }
