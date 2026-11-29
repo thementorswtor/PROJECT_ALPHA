@@ -762,7 +762,7 @@ impl App {
         let mut picked = None;
         glass_card(ui, w, |ui, iw| {
             ui.spacing_mut().item_spacing.y = 8.;
-            let labels = [PRESETS[0].label(), PRESETS[1].label(), PRESETS[2].label(), PRESETS[3].label(), t!("Personalizado", "Custom")];
+            let labels = [PRESETS[0].label(), PRESETS[1].label(), PRESETS[2].label(), PRESETS[3].label(), "Custom"];
             let sel = current.and_then(|p| PRESETS.iter().position(|q| *q == p)).unwrap_or(4);
             let seg = take(ui, iw, 40.);
             if let Some(k) = segmented(ui, seg, "gfx-preset", &labels, Some(sel), idle) {
@@ -774,7 +774,7 @@ impl App {
             let rec_label = t!("Recomendado", "Recommended");
             let cw = glass::chip_width(ui, rec_label, true);
             glass::chip(ui.painter(), pos2(seg.min.x + 3. + sw + (sw - cw) / 2., row.center().y), rec_label, Some(SUCCESS));
-            para(ui, iw, &tf!("Equilibrado é o que as regras do launcher escolhem para este PC (VRAM {} GB / RAM {} GB), as mesmas da página Seu PC. Mudar qualquer item abaixo vira Personalizado. Vale no próximo início do jogo; o que estiver em Avançado vale por último.", "Balanced is what the launcher's rules pick for this PC (VRAM {} GB / RAM {} GB), the same as on the Your PC page. Changing any item below makes it Custom. Applies at the next game start; anything set in Advanced applies last.", hw.gpu.vram_class_gb, hw.ram.class_gb), 12.5, TEXT_MUTED);
+            para(ui, iw, &tf!("Balanced é o que as regras do launcher escolhem para este PC (VRAM {} GB / RAM {} GB), as mesmas da página Seu PC. Mudar qualquer item abaixo vira Custom. Vale no próximo início do jogo; o que estiver em Avançado vale por último.", "Balanced is what the launcher's rules pick for this PC (VRAM {} GB / RAM {} GB), the same as on the Your PC page. Changing any item below makes it Custom. Applies at the next game start; anything set in Advanced applies last.", hw.gpu.vram_class_gb, hw.ram.class_gb), 12.5, TEXT_MUTED);
         });
         if let Some(p) = picked {
             self.set_gfx(&gx::preset(p, &hw, &rec));

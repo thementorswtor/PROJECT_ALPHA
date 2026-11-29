@@ -1,6 +1,6 @@
 //! The Gráficos page's model: the levers the layer controls (the game itself has no PC graphics
 //! menu; it picks its quality by console profile), the presets per PC built on the rules of
-//! rules.rs (Equilibrado is the recommendation), the video memory estimate, and what the
+//! rules.rs (Balanced is the recommendation), the video memory estimate, and what the
 //! project's server measured for PCs like this one (GET /v1/insights).
 //!
 //! The estimate is a model, not a measurement. Its numbers come from this project's runs on an
@@ -74,9 +74,9 @@ pub const PRESETS: [Preset; 4] = [Preset::Low, Preset::Balanced, Preset::High, P
 impl Preset {
     pub fn label(self) -> &'static str {
         match self {
-            Preset::Low => t!("Baixo", "Low"),
-            Preset::Balanced => t!("Equilibrado", "Balanced"),
-            Preset::High => t!("Alto", "High"),
+            Preset::Low => "Low",
+            Preset::Balanced => "Balanced",
+            Preset::High => "High",
             Preset::Ultra => "Ultra",
         }
     }
@@ -126,7 +126,7 @@ fn sharper(dlss: &str) -> &str {
     }
 }
 
-/// A preset's choices on this PC. Equilibrado is the rules' recommendation as it is.
+/// A preset's choices on this PC. Balanced is the rules' recommendation as it is.
 pub fn preset(p: Preset, hw: &Hardware, rec: &Recommendation) -> Gfx {
     let s = &rec.settings;
     let v = hw.gpu.vram_class_gb;
@@ -162,7 +162,7 @@ pub fn preset(p: Preset, hw: &Hardware, rec: &Recommendation) -> Gfx {
     }
 }
 
-/// The preset the choices are (Equilibrado first when two agree); None: Personalizado.
+/// The preset the choices are (Balanced first when two agree); None: Custom.
 pub fn which(g: &Gfx, hw: &Hardware, rec: &Recommendation) -> Option<Preset> {
     [Preset::Balanced, Preset::Low, Preset::High, Preset::Ultra].into_iter().find(|p| preset(*p, hw, rec) == *g)
 }
@@ -482,7 +482,7 @@ mod tests {
             assert_eq!(which(&preset(p, &hw, &rec), &hw, &rec), Some(p), "{p:?}");
         }
         let custom = Gfx { vsync: true, ..preset(Preset::Balanced, &hw, &rec) };
-        assert_eq!(which(&custom, &hw, &rec), None, "a changed item: Personalizado");
+        assert_eq!(which(&custom, &hw, &rec), None, "a changed item: Custom");
         // a 16 GB RTX 50 with 32 GB: DLAA and ray tracing allowed in Ultra, 4x frame generation
         let hw = pc(16, 32, 50);
         let rec = recommend(&hw);
@@ -502,7 +502,7 @@ mod tests {
         let hw = pc(8, 16, 40);
         let rec = recommend(&hw);
         let mut c = Config::from_recommendation(&rec, &hw);
-        assert_eq!(Gfx::of(&c), preset(Preset::Balanced, &hw, &rec), "a new configuration is Equilibrado");
+        assert_eq!(Gfx::of(&c), preset(Preset::Balanced, &hw, &rec), "a new configuration is Balanced");
         let u = preset(Preset::Ultra, &hw, &rec);
         u.apply(&mut c);
         assert_eq!(Gfx::of(&c), u);
