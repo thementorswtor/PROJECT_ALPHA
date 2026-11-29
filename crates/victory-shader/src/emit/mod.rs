@@ -590,6 +590,56 @@ fn emit_once(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
+    let strict = emit_strict(c, native, p, st, io, res);
+    // A wave64 program left at 64 lanes on a 32-lane host is dropped.
+    let refused = |r: &Result<HostShader, ShaderError>| {
+        matches!(r, Err(ShaderError::Unsupported { what, .. }) if *what == "no wave32 lowering for this wave64 program")
+            && lower::host_max_wave() == 32
+    };
+    // First the wave-wide form ([`widen`]), which the listed scene kernels already take: tried
+    // only for a program that would be dropped, so none that translates changes.
+    let strict = if refused(&strict) && wide_fallback_on() && std::env::var_os("VICTORY_WAVE_WIDE").is_none() {
+        let wide = with_wide_fallback(|| emit_strict(c, native, p, st, io, res));
+        if wide.is_ok() { wide } else { strict }
+    } else {
+        strict
+    };
+    strict
+}
+
+thread_local! {
+    /// The wave-wide form as the last resort ([`with_wide_fallback`]).
+    static WIDE_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` (a translation) with the wave-wide form on, as `VICTORY_WAVE_WIDE=1` has it for
+/// every program.
+fn with_wide_fallback<T>(f: impl FnOnce() -> T) -> T {
+    let before = WIDE_FALLBACK.replace(true);
+    let out = f();
+    WIDE_FALLBACK.set(before);
+    out
+}
+
+/// `VICTORY_WAVE_WIDE_FALLBACK=0`: a wave64 compute program no other form lowers on a 32-lane
+/// host is dropped. On (the default), it is tried in the wave-wide form, as the listed scene
+/// kernels are: 77 of the 79 the title's set had refused translate so (the screen probes and
+/// their gather, the shadow and decal classification, the TAA and reflection resolves, the
+/// particles; 2026-11-28). Unlike `VICTORY_WAVE_WIDE=1`, the programs that translate without it
+/// are left as they are (that switch lost the card on two of those).
+fn wide_fallback_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_WIDE_FALLBACK").is_none_or(|v| v != "0"))
+}
+
+fn emit_strict(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+    st: &structure::Structured,
+    io: &io::Io,
+    res: &resource::Resources,
+) -> Result<HostShader, ShaderError> {
     // (what an earlier program's lowering on this thread left behind)
     lower::take_needs();
     let original = emit_program(c, native, p, st, io, res);
@@ -716,7 +766,7 @@ fn emit_once(
             )
             || matches!(native.io, crate::native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() == 128)
                 && c.digest == [0x50, 0xcf, 0x28, 0x32, 0x8b, 0x58, 0x05, 0x3d, 0xa8, 0x9a, 0x8d, 0xa0, 0x1a, 0xa1, 0x23, 0xc6];
-        let wide_on = wide_option.as_ref().map_or(scene_kernel, |v| v == "1");
+        let wide_on = WIDE_FALLBACK.get() || wide_option.as_ref().map_or(scene_kernel, |v| v == "1");
         // A single guest wave can iterate an active-lane loop until both host
         // halves have finished. The precise latch and convergence conditions
         // for the driver compute route are checked by widen().
