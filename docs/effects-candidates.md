@@ -249,8 +249,14 @@ passes) and the render scale with DLSS.
 For the main session, with the PC free (no cargo, no agents, no other game; three runs or more
 per configuration; the memory reaper would end unattended runs, so stay at the PC).
 
-1. Build this branch's diagnostics runtime: `cargo build --profile diag -p victory --features diagnostics --locked`.
-2. List the configurations: `.\scripts\effects-ab.ps1 -List` (and `-List -Live`).
+1. Build this branch's diagnostics runtime: `cargo build --profile diag -p victory --features diagnostics --locked`,
+   and the launcher: `cd launcher; cargo build --release`. Every run goes through the launcher
+   (`ProjectAlpha.exe --play --wait --report --experiment <config> --exe <diag victory.exe> --set ...`,
+   launcher/README.md): its saved settings start the game, the run lands in its history and its
+   session report reaches the server tagged with the configuration (admin: Experimentos A/B,
+   against `fx-base`; tagged sessions stay out of the community numbers). `-NoReport` sends none.
+2. List the configurations: `.\scripts\effects-ab.ps1 -List` (and `-List -Live`); `-DryRun`
+   prints every run's launcher command line and starts nothing.
 3. Cost first, in one scene per effect (live A/B; no run-to-run noise):
    `.\scripts\effects-ab.ps1 -Title <game folder> -Live -PhaseSeconds 20 -WorldSeconds 240 -Only fx-sunshadow-off,fx-volgather-off,fx-farshadow-off,fx-rtshadow-off,fx-mirror-off,fx-bloom-off,fx-ao-off,fx-heathaze-all`
    The summary's "live drawn ms" against "live left out ms" is the effect's cost.
