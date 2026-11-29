@@ -135,7 +135,7 @@ pub struct Config {
     /// The generic pads' stick dead zone (VICTORY_PAD_DEADZONE, 0..0.5).
     #[serde(default = "deadzone")]
     pub pad_deadzone: f32,
-    /// When a release folder last asked GitHub for a new version (unix seconds; once a day).
+    /// When a release folder last asked GitHub for a new version (unix seconds; once an hour).
     #[serde(default)]
     pub update_checked_at: u64,
     /// The newer launcher release that check found (tag, page), so the notice stays on the

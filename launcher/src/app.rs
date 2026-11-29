@@ -471,7 +471,7 @@ impl App {
         // this launcher runs `victory.exe --help` itself, which would look like a game). Not in
         // a screenshot run, which must leave the history alone.
         if app.shot.is_none() {
-            if let Some(pid) = hw::victory_running().into_iter().next() {
+            if let Some(pid) = hw::game_running().into_iter().next() {
                 app.attach(pid, launch::newest_log_since(SystemTime::UNIX_EPOCH), false);
             }
         }
@@ -618,10 +618,13 @@ impl App {
     }
 
     /// Time to ask GitHub again: a repository every hour (its commits; a few of GitHub's 60
-    /// requests an hour), a release folder once a day (kept across starts).
+    /// requests an hour), a release folder once an hour too (kept across starts).
     pub fn update_due(&self) -> bool {
+        // A release folder once asked at most once a day: a release published after that ask
+        // went unnoticed for up to a day (0.2.1 did not see 0.2.2). One request an hour is still
+        // far under GitHub's 60, and carries nothing about the PC.
         if self.install.as_ref().is_some_and(|i| i.portable()) {
-            config::now_unix().saturating_sub(self.cfg.update_checked_at) >= 86_400
+            config::now_unix().saturating_sub(self.cfg.update_checked_at) >= 3600
         } else {
             self.update_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600))
         }
@@ -1820,7 +1823,7 @@ impl App {
                 self.restart_watch = None;
                 self.set_status(t!("Reiniciado pelo menu F1, mas a nova sessão não foi encontrada.", "Restarted from the F1 menu, but the new session was not found."), Level::Warn);
             } else if since.elapsed().as_millis() % 1000 < 300 {
-                if let Some(pid) = hw::victory_running().into_iter().find(|p| *p != old) {
+                if let Some(pid) = hw::game_running().into_iter().find(|p| *p != old) {
                     if let Some(log) = launch::newest_log_since(from) {
                         self.restart_watch = None;
                         self.attach(pid, Some(log), true);

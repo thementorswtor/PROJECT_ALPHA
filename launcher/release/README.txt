@@ -105,7 +105,7 @@ saves.
 
 UPDATES
 -------
-The launcher tells you when there is a new version (it checks GitHub at most once a day, sending
+The launcher tells you when there is a new version (it checks GitHub at most once an hour, sending
 nothing about your PC). To update, download the new zip and extract it over the old folder.
 Then prepare the shaders again.
 
