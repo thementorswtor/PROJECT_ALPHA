@@ -10,10 +10,13 @@ prepara tudo e abre o jogo.
 
 O QUE VOCÊ PRECISA
 ------------------
-- Windows 10 ou 11 (64 bits).
-- Placa de vídeo NVIDIA (RTX recomendada, para o DLSS). Os testes foram feitos numa RTX 4060
-  8 GB com 16 GB de RAM.
-- A pasta do seu jogo (a que tem o game_scarlett_master.exe).
+- Windows 10 ou 11 (64 bits) e um processador com AVX2.
+- Placa de vídeo com Direct3D 12: NVIDIA RTX (usa o DLSS) ou AMD e outras (usam o FSR 3). Os
+  testes foram feitos numa RTX 4060 8 GB com 16 GB de RAM.
+- 16 GB de RAM e um arquivo de paginação grande (32 GB ou mais). HAGS ligado para usar a geração
+  de quadros.
+- A sua própria cópia do jogo (a pasta com o game_scarlett_master.exe). Este pacote não traz
+  nenhum arquivo do jogo.
 - Internet só para baixar os arquivos que faltam na primeira vez (o launcher pergunta antes).
 
 
@@ -36,8 +39,9 @@ Na primeira vez o launcher abre um assistente com 7 passos:
 2. Seu PC - o launcher mostra o seu hardware e as configurações escolhidas, cada uma com o
    motivo. Opcional: "Configurar com IA" pede uma segunda opinião ao Claude, que ajusta as
    configurações sozinho (só o que for seguro para o seu PC) e tem "Desfazer".
-3. Instalação - os arquivos da sua placa de vídeo. O DLSS (NVIDIA, ~70 MB) e o Direct3D 12
-   (Microsoft, ~22 MB) são baixados das fontes oficiais quando você clica.
+3. Instalação - os arquivos da sua placa de vídeo: clique em "Instalar tudo que falta". O
+   victory.exe baixa das fontes oficiais o DLSS (NVIDIA) ou o FSR 3 (AMD e outras) e, se
+   precisar, o Direct3D 12 da Microsoft. Nada é baixado sem o seu clique.
 4. Verificação - o que pode impedir o jogo de abrir ou derrubá-lo. Vermelho precisa de
    correção; amarelo é aviso.
 5. Shaders - prepara os efeitos do jogo antes de jogar (recomendado; veja abaixo).
@@ -84,7 +88,9 @@ Quando o jogo fecha, o launcher diz por quê. Os casos mais comuns:
 - Travadinhas: prepare os shaders (veja acima).
 
 Para pedir ajuda: em "Logs e histórico", clique em "Exportar logs" e mande o zip no Discord do
-Project Alpha (https://discord.gg/YhvqMpd7d). O zip não leva seu nome de usuário nem suas pastas.
+Project Alpha (https://discord.gg/YhvqMpd7d) ou numa issue do GitHub
+(https://github.com/thementorswtor/PROJECT_ALPHA/issues). O zip não leva seu nome de usuário
+nem suas pastas.
 
 
 ONDE FICAM AS COISAS
