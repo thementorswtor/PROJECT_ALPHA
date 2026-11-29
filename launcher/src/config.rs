@@ -142,8 +142,8 @@ pub struct Config {
     /// starts that do not ask GitHub again.
     #[serde(default)]
     pub update_release: Option<(String, String)>,
-    /// Session reports to the project's server: off unless the player turns them on (consent).
-    #[serde(default)]
+    /// Session reports to the project's server: on by default; the player can turn them off.
+    #[serde(default = "yes")]
     pub share_sessions: bool,
     /// "pt-BR" or "en" (empty: from Windows' display language at the first start).
     #[serde(default)]
@@ -200,7 +200,7 @@ impl Default for Config {
             pad_layout: s_ps(),
             pad_deadzone: deadzone(),
             lang: String::new(),
-            share_sessions: false,
+            share_sessions: true,
             update_checked_at: 0,
             update_release: None,
         }

@@ -186,8 +186,8 @@ skippable.
   código-fonte" runs `git pull --ff-only` and builds (local changes that block it are reported,
   never discarded). A "Tudo pronto?" summary lists the game folder, victory.exe (included vX or
   built at commit), the upscaler, Direct3D 12, the controller and the settings, with JOGAR.
-- **Session reports** (`src/sessions.rs`, opt-in): off by default (no pre-ticked consent); a step
-  of the first-run wizard and a switch in Configurações turn them on, with a plain list of what is
+- **Session reports** (`src/sessions.rs`, opt-out): on by default; a step of the first-run
+  wizard and a switch in Configurações turn them off, with a plain list of what is
   sent, "Ver o que será enviado" (the last run's report, exactly as it would go) and "Apagar meus
   dados" (`DELETE <server>/v1/sessions/mine` with `{"install_id"}`). After a run the launcher started or followed, a
   report in the shape of `server/app/sessions.py` `SessionReport` goes gzip-compressed to
