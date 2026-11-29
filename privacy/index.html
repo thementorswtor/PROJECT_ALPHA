@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy Policy · Project Alpha</title>
+<meta name="description" content="What the Project Alpha launcher sends, why, how long it is kept and how to turn it off or delete it.">
+<meta name="theme-color" content="#17141b">
+<link rel="icon" type="image/png" href="../assets/cover.png">
+<style>
+:root{--bg:#17141b;--surface:#201b25;--raised:#2a2430;--line:rgba(255,255,255,.08);--line-strong:rgba(255,255,255,.16);--text:#f4f2f6;--muted:#bdb6c4;--faint:#8e8797;--accent:#e8479f;--accent-soft:#ff7ec0;--good:#5ce69e;--r-sm:6px;--r-md:8px;--r-card:12px;
+--font:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;--font-title:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.7 var(--font);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:var(--accent-soft);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:820px;margin:0 auto;padding:0 20px}
+.bar{position:sticky;top:0;z-index:10;background:rgba(23,20,27,.85);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:16px;height:60px;max-width:1100px}
+.brand{display:flex;align-items:center;gap:10px;font:800 16px var(--font-title);color:var(--text)}.brand:hover{text-decoration:none}
+.brand img{width:30px;height:30px;border-radius:var(--r-md)}
+.nav{margin-left:auto;display:flex;gap:18px;align-items:center}.nav a{color:var(--muted);font-size:14px}
+.lang{display:flex;border:1px solid var(--line-strong);border-radius:var(--r-md);overflow:hidden}
+.lang button{background:none;border:0;color:var(--muted);font:600 12px var(--font);padding:5px 9px;cursor:pointer}
+.lang button[aria-pressed="true"]{background:var(--raised);color:var(--text)}
+header.page{padding:60px 0 20px}
+h1{font:900 clamp(34px,5.5vw,52px)/1.05 var(--font-title);letter-spacing:-.035em;margin:0 0 10px}
+.updated{color:var(--faint);font-size:13px}
+.summary{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--good);border-radius:var(--r-card);padding:18px 22px;margin:22px 0 10px}
+h2{font:800 21px/1.3 var(--font-title);margin:34px 0 8px}
+p,li{color:var(--muted)}p{margin:8px 0}
+ul{padding-left:20px;margin:8px 0}li{margin:4px 0}
+b,strong{color:var(--text)}
+code{overflow-wrap:anywhere;font:13px ui-monospace,"Cascadia Mono",Consolas,monospace;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:var(--r-sm);padding:1px 6px;color:var(--text)}
+.tbl{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;min-width:560px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--faint);font-weight:600}td{color:var(--muted)}td b{color:var(--text)}
+footer{padding:36px 0 52px;color:var(--faint);font-size:13px;border-top:1px solid var(--line);margin-top:40px}
+html:not([lang="en"]) [data-en],html[lang="en"] [data-pt]{display:none!important}
+@media (max-width:640px){.nav a{display:none}}
+</style>
+</head>
+<body>
+<div class="bar"><div class="wrap">
+  <a class="brand" href="../"><img src="../assets/cover.png" alt="" width="30" height="30">Project Alpha</a>
+  <nav class="nav">
+    <a href="../"><span data-en>Home</span><span data-pt>Início</span></a>
+    <a href="../download/">Download</a>
+    <div class="lang" role="group" aria-label="Language / Idioma"><button type="button" data-set="en" aria-pressed="true">EN</button><button type="button" data-set="pt-BR" aria-pressed="false">PT</button></div>
+  </nav>
+</div></div>
+
+<header class="page"><div class="wrap">
+  <h1><span data-en>Privacy Policy</span><span data-pt>Política de Privacidade</span></h1>
+  <div class="updated"><span data-en>Last updated: 29 November 2026</span><span data-pt>Última atualização: 29 de novembro de 2026</span></div>
+  <div class="summary">
+    <span data-en><b>In short:</b> Project Alpha has no accounts, no ads and no tracking. The launcher can send an anonymous session report (hardware, settings, how the session ended and the end of its log) to help tune the defaults. It never sends your name, user name, PC name, e-mail, folder paths or game files. You can turn reports off and delete what was sent from the launcher.</span>
+    <span data-pt><b>Resumo:</b> o Project Alpha não tem contas, anúncios nem rastreamento. O launcher pode enviar um relatório anônimo de sessão (hardware, configurações, como a sessão terminou e o fim do log) para ajustar os padrões. Ele nunca envia o seu nome, nome de usuário, nome do PC, e-mail, caminhos de pastas ou arquivos do jogo. Você pode desligar os relatórios e apagar o que foi enviado pelo próprio launcher.</span>
+  </div>
+</div></header>
+
+<main class="wrap">
+  <h2><span data-en>Who we are</span><span data-pt>Quem somos</span></h2>
+  <p><span data-en>Project Alpha is a free, open-source (GPL-3.0-or-later) launcher and compatibility runtime for Windows, maintained by the owner of the</span><span data-pt>O Project Alpha é um launcher e runtime de compatibilidade gratuito e open source (GPL-3.0-or-later) para Windows, mantido pelo dono do repositório</span> <a href="https://github.com/thementorswtor/PROJECT_ALPHA">thementorswtor/PROJECT_ALPHA</a> <span data-en>repository on GitHub. Questions and requests: open an issue there.</span><span data-pt>no GitHub. Dúvidas e pedidos: abra uma issue lá.</span></p>
+
+  <h2><span data-en>This website</span><span data-pt>Este site</span></h2>
+  <p><span data-en>This site is hosted on GitHub Pages. It sets no cookies and has no analytics. It remembers your language choice in your browser's local storage only. GitHub may log visits as described in the</span><span data-pt>Este site fica no GitHub Pages. Ele não usa cookies nem análise de visitas. Só guarda a sua escolha de idioma no armazenamento local do seu navegador. O GitHub pode registrar acessos, como descreve a</span> <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a>. <span data-en>The home page loads the Three.js library from cdnjs (Cloudflare).</span><span data-pt>A página inicial carrega a biblioteca Three.js do cdnjs (Cloudflare).</span></p>
+
+  <h2><span data-en>What the launcher sends, and when</span><span data-pt>O que o launcher envia, e quando</span></h2>
+  <div class="tbl"><table>
+    <tr><th><span data-en>Feature</span><span data-pt>Recurso</span></th><th><span data-en>What is sent</span><span data-pt>O que é enviado</span></th><th><span data-en>To</span><span data-pt>Para</span></th><th><span data-en>Control</span><span data-pt>Controle</span></th></tr>
+    <tr>
+      <td><b><span data-en>Session reports</span><span data-pt>Relatórios de sessão</span></b></td>
+      <td><span data-en>A random install ID; GPU, VRAM, RAM, CPU model and cores, Windows version, driver, page file, HAGS/ReBAR state; launcher and runtime versions; the launcher's settings; fps, frame times, VRAM use and how the session ended; the last lines of the runtime log, with user names and paths removed.</span><span data-pt>Um ID aleatório da instalação; GPU, VRAM, RAM, modelo e núcleos da CPU, versão do Windows, driver, arquivo de paginação, estado do HAGS/ReBAR; versões do launcher e do runtime; as configurações do launcher; fps, tempos de quadro, uso de VRAM e como a sessão terminou; as últimas linhas do log do runtime, sem nomes de usuário e caminhos.</span></td>
+      <td><span data-en>The project's server</span><span data-pt>O servidor do projeto</span></td>
+      <td><span data-en>On by default since launcher 0.2.4; off under Settings. "Delete my data" removes every report from your install.</span><span data-pt>Ligado por padrão desde o launcher 0.2.4; desliga em Configurações. "Apagar meus dados" remove todos os relatórios da sua instalação.</span></td>
+    </tr>
+    <tr>
+      <td><b><span data-en>AI recommendation</span><span data-pt>Recomendação por IA</span></b></td>
+      <td><span data-en>The same hardware summary and current settings (no log, no install ID in the prompt).</span><span data-pt>O mesmo resumo de hardware e as configurações atuais (sem log e sem o ID da instalação no pedido).</span></td>
+      <td><span data-en>The project's server, which asks Anthropic's Claude API. With your own API key, the launcher talks to Anthropic directly and the key stays on your PC.</span><span data-pt>O servidor do projeto, que consulta a API Claude da Anthropic. Com a sua própria chave, o launcher fala direto com a Anthropic e a chave fica no seu PC.</span></td>
+      <td><span data-en>Only when you finish the setup wizard or ask for it; you can skip it.</span><span data-pt>Só quando você termina o assistente ou pede; dá para pular.</span></td>
+    </tr>
+    <tr>
+      <td><b><span data-en>Update check</span><span data-pt>Verificação de atualização</span></b></td>
+      <td><span data-en>A standard request for the latest release.</span><span data-pt>Um pedido normal pela versão mais recente.</span></td>
+      <td>GitHub (api.github.com)</td>
+      <td><span data-en>When the launcher opens.</span><span data-pt>Quando o launcher abre.</span></td>
+    </tr>
+    <tr>
+      <td><b><span data-en>Component downloads</span><span data-pt>Download de componentes</span></b></td>
+      <td><span data-en>Standard download requests.</span><span data-pt>Pedidos normais de download.</span></td>
+      <td><span data-en>NVIDIA (DLSS/Streamline), AMD GPUOpen on GitHub (FidelityFX), Microsoft on nuget.org (Direct3D 12 Agility)</span><span data-pt>NVIDIA (DLSS/Streamline), AMD GPUOpen no GitHub (FidelityFX), Microsoft no nuget.org (Direct3D 12 Agility)</span></td>
+      <td><span data-en>Only when you click to install them.</span><span data-pt>Só quando você clica para instalar.</span></td>
+    </tr>
+  </table></div>
+  <p><span data-en>The game runs locally. Project Alpha does not read, upload or share your game files, saves or keys.</span><span data-pt>O jogo roda no seu PC. O Project Alpha não lê para enviar, não sobe e não compartilha os seus arquivos de jogo, saves ou chaves.</span></p>
+
+  <h2><span data-en>How reports are stored</span><span data-pt>Como os relatórios são guardados</span></h2>
+  <ul>
+    <li><span data-en>The install ID is stored only as a salted SHA-256 hash, so reports from one PC can be grouped without knowing which PC it is.</span><span data-pt>O ID da instalação é guardado só como hash SHA-256 com sal secreto, para agrupar os relatórios de um PC sem saber que PC é.</span></li>
+    <li><span data-en>Your IP address is not stored. It is used in memory only to limit abuse (a few requests per day), hashed with a salt that changes every day.</span><span data-pt>O seu endereço IP não é guardado. Ele só é usado na memória para limitar abuso (algumas requisições por dia), com hash e um sal que muda todo dia.</span></li>
+    <li><span data-en>Reports are deleted automatically after 90 days. AI recommendations are cached by hardware for up to 7 days so the same PC gets the same answer.</span><span data-pt>Os relatórios são apagados automaticamente depois de 90 dias. As recomendações da IA ficam em cache por hardware por até 7 dias, para o mesmo PC receber a mesma resposta.</span></li>
+    <li><span data-en>Only the project maintainer can see individual reports, in a password-protected panel. Aggregate, anonymous figures (for example, which settings run best on a card) may be shown in the launcher or published.</span><span data-pt>Só o mantenedor do projeto vê relatórios individuais, num painel protegido por senha. Números agregados e anônimos (por exemplo, quais configurações rodam melhor numa placa) podem aparecer no launcher ou ser publicados.</span></li>
+    <li><span data-en>No data is sold, rented or used for advertising.</span><span data-pt>Nenhum dado é vendido, alugado ou usado para publicidade.</span></li>
+  </ul>
+
+  <h2><span data-en>Third parties</span><span data-pt>Terceiros</span></h2>
+  <p><span data-en>The server is hosted on a rented server (Easypanel). AI recommendations are processed by Anthropic under its</span><span data-pt>O servidor fica numa máquina alugada (Easypanel). As recomendações por IA são processadas pela Anthropic segundo a</span> <a href="https://www.anthropic.com/legal/privacy"><span data-en>privacy policy</span><span data-pt>política de privacidade dela</span></a><span data-en>; API requests are not used to train its models. Downloads from GitHub, NVIDIA, AMD and Microsoft follow their own policies.</span><span data-pt>; pedidos pela API não são usados para treinar os modelos. Downloads do GitHub, NVIDIA, AMD e Microsoft seguem as políticas de cada um.</span></p>
+
+  <h2><span data-en>Code signing</span><span data-pt>Assinatura de código</span></h2>
+  <p><span data-en>Release programs are signed through SignPath (see the</span><span data-pt>Os programas das releases são assinados pelo SignPath (veja a</span> <a href="../download/#code-signing"><span data-en>download page</span><span data-pt>página de download</span></a>). <span data-en>Signing happens when a release is built; it involves no user data.</span><span data-pt>A assinatura acontece na montagem da release e não envolve dados de usuários.</span></p>
+
+  <h2><span data-en>Your choices and rights</span><span data-pt>Suas escolhas e direitos</span></h2>
+  <ul>
+    <li><span data-en><b>Turn off</b> session reports under the launcher's Settings.</span><span data-pt><b>Desligue</b> os relatórios de sessão em Configurações no launcher.</span></li>
+    <li><span data-en><b>Delete</b> every report of your install with "Delete my data" in the launcher; it takes effect at once.</span><span data-pt><b>Apague</b> todos os relatórios da sua instalação com "Apagar meus dados" no launcher; vale na hora.</span></li>
+    <li><span data-en><b>Ask</b> anything else (access, correction, deletion under GDPR or Brazil's LGPD) by opening an issue on GitHub. Because reports carry no name or contact, we may ask for your install ID (the <code>install_id</code> line in <code>%LOCALAPPDATA%\victory\project-alpha.json</code>) so we can find them.</span><span data-pt><b>Peça</b> qualquer outra coisa (acesso, correção, exclusão pela LGPD ou GDPR) abrindo uma issue no GitHub. Como os relatórios não têm nome nem contato, podemos pedir o ID da instalação (a linha <code>install_id</code> em <code>%LOCALAPPDATA%\victory\project-alpha.json</code>) para encontrá-los.</span></li>
+  </ul>
+  <p><span data-en>Project Alpha is not directed at children under 13.</span><span data-pt>O Project Alpha não é destinado a menores de 13 anos.</span></p>
+
+  <h2><span data-en>Changes</span><span data-pt>Mudanças</span></h2>
+  <p><span data-en>Changes to this policy are published on this page and in the repository history, with the date above updated.</span><span data-pt>Mudanças nesta política são publicadas nesta página e no histórico do repositório, com a data acima atualizada.</span></p>
+</main>
+
+<footer><div class="wrap">
+  Project Alpha · GPL-3.0-or-later · <a href="../">Home</a> · <a href="../download/">Download</a> · <a href="https://github.com/thementorswtor/PROJECT_ALPHA/issues"><span data-en>Contact (GitHub issues)</span><span data-pt>Contato (GitHub issues)</span></a>
+</div></footer>
+<script>
+(function(){var r=document.documentElement;function s(l){r.lang=l;document.querySelectorAll('.lang button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.set===l))});try{localStorage.setItem('pa-lang',l)}catch(e){}}
+var v=null;try{v=localStorage.getItem('pa-lang')}catch(e){}s(v||((navigator.language||'').toLowerCase().indexOf('pt')===0?'pt-BR':'en'));
+document.querySelectorAll('.lang button').forEach(function(b){b.addEventListener('click',function(){s(b.dataset.set)})});})();
+</script>
+</body>
+</html>
