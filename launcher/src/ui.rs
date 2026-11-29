@@ -909,9 +909,16 @@ impl App {
         }
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let idle = self.job.is_none() && self.running.is_none() && game_ok;
-        for (k, cmd) in cmds.iter().enumerate() {
+        // the quick preparation first (it needs both commands), then victory.exe's own
+        let mut options: Vec<&str> = Vec::new();
+        if cmds.contains(&"shaders") && cmds.contains(&"warm") {
+            options.push("quick");
+        }
+        options.extend(cmds.iter().copied());
+        for (k, cmd) in options.iter().enumerate() {
             let (title, desc) = match *cmd {
-                "preload" => (t!("Preparar tudo (preload)", "Prepare everything (preload)"), t!("shaders e depois warm sobre a pasta do jogo, mais as pipelines do carregamento guardadas na biblioteca que os inícios usam. O mesmo que o PRELOAD SHADERS do menu F1. Pode demorar.", "shaders and then warm over the game folder, plus the loading pipelines kept in the library the starts use. The same as the F1 menu's PRELOAD SHADERS. It can take a while.")),
+                "quick" => (t!("Preparação rápida (recomendado)", "Quick preparation (recommended)"), t!("Traduz os shaders e monta só as pipelines que o jogo já usou nas suas sessões. Leva uns 6 minutos (medido numa RTX 4060; depende do processador) e cobre o que você já jogou; lugares novos compilam na primeira vez que aparecem.", "Translates the shaders and builds only the pipelines the game has used in your sessions. It takes about 6 minutes (measured on an RTX 4060; it depends on the processor) and covers what you have played; new places compile the first time they show up.")),
+                "preload" => (t!("Preparação completa (preload)", "Full preparation (preload)"), t!("Shaders e todas as pipelines que o jogo já criou (dezenas de milhares), mais as do carregamento na biblioteca que os inícios usam. O mesmo que o PRELOAD SHADERS do menu F1. Pode levar meia hora ou mais.", "Shaders and every pipeline the game has ever created (tens of thousands), plus the loading ones in the library the starts use. The same as the F1 menu's PRELOAD SHADERS. It can take half an hour or more.")),
                 "shaders" => (t!("Só os shaders", "Only the shaders"), t!("Traduz todos os shaders do jogo para o cache: alguns minutos, uma vez por mudança do tradutor.", "Translates all of the game's shaders into the cache: a few minutes, once per translator change.")),
                 _ => (t!("Só as pipelines (warm)", "Only the pipelines (warm)"), t!("Cria no cache do driver as pipelines que as sessões anteriores anotaram (VICTORY_PIPELINE_BOOK=1). Continua de onde parou.", "Creates in the driver's cache the pipelines earlier sessions noted (VICTORY_PIPELINE_BOOK=1). Continues where it stopped.")),
             };
@@ -924,7 +931,11 @@ impl App {
             para_at(&p, pos2(r.min.x + 22., r.min.y + 42.), text_w, desc, 13., TEXT_MUTED);
             let b = Rect::from_min_size(pos2(r.max.x - 20. - 156., r.center().y - 20.), vec2(156., 40.));
             if button(ui, b, ("prep", k), t!("Iniciar", "Start"), if k == 0 { Kind::Primary } else { Kind::Secondary }, idle, Some(Icon::Play)) {
-                self.start_prep(cmd);
+                if *cmd == "quick" {
+                    self.start_prep_quick();
+                } else {
+                    self.start_prep(cmd);
+                }
             }
         }
         if !game_ok {
@@ -2666,6 +2677,8 @@ impl App {
             glass_card(ui, w, |ui, iw| para(ui, iw, t!("Este victory.exe não tem o comando de preparação: o jogo vai traduzir os shaders enquanto roda (as primeiras sessões travam mais). Pode seguir.", "This victory.exe has no preparation command: the game will translate the shaders while it runs (the first sessions stutter more). You can go on."), 13.5, WARNING));
             return;
         }
+        // the quick preparation when this victory.exe has both of its commands
+        let quick = cmds.contains(&"shaders") && cmds.contains(&"warm");
         let cmd = if cmds.contains(&"preload") { "preload" } else { "shaders" };
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let idle = self.job.is_none() && self.running.is_none() && game_ok;
@@ -2674,7 +2687,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.;
             let r = take(ui, iw, 24.);
             ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Preparar os shaders agora (recomendado)", "Prepare the shaders now (recommended)"), font(15.5, "semibold"), TEXT);
-            para(ui, iw, t!("Leva alguns minutos (depende mais do processador) e só precisa de novo depois de atualizar o tradutor ou o driver de vídeo. Pode parar quando quiser: da próxima vez continua de onde parou. Dá para avançar no assistente enquanto prepara; só não abra o jogo junto.", "It takes a few minutes (mostly up to the processor) and is only needed again after updating the translator or the graphics driver. You can stop whenever you want: next time it goes on from where it stopped. You can move on in the wizard while it prepares; just do not open the game at the same time."), 13., TEXT_MUTED);
+            para(ui, iw, t!("Traduz os shaders e monta as pipelines que o jogo já usou nas suas sessões: leva uns 6 minutos (depende do processador) e só precisa de novo depois de atualizar o tradutor ou o driver de vídeo. Pode parar quando quiser: da próxima vez continua de onde parou. Dá para avançar no assistente enquanto prepara; só não abra o jogo junto.", "Translates the shaders and builds the pipelines the game has used in your sessions: it takes about 6 minutes (it depends on the processor) and is only needed again after updating the translator or the graphics driver. You can stop whenever you want: next time it goes on from where it stopped. You can move on in the wizard while it prepares; just do not open the game at the same time."), 13., TEXT_MUTED);
             let r = take(ui, iw, 44.);
             let start = button(ui, Rect::from_min_size(r.min, vec2(230., 44.)), "wiz-prep", t!("Preparar agora", "Prepare now"), Kind::Primary, idle, Some(Icon::Play));
             let flip = toggle_row(ui, iw, "wiz-prep-light", &mut light, t!("Deixar metade da CPU livre", "Leave half of the CPU free"), t!("Demora mais, mas o PC continua usável enquanto prepara.", "Takes longer, but the PC stays usable while it prepares."));
@@ -2685,12 +2698,16 @@ impl App {
             self.save();
         }
         if start {
-            self.start_prep(cmd);
+            if quick {
+                self.start_prep_quick();
+            } else {
+                self.start_prep(cmd);
+            }
         }
         if !game_ok {
             para(ui, w, t!("Escolha a pasta do jogo primeiro (passo 1).", "Choose the game folder first (step 1)."), 13., WARNING);
         }
-        para(ui, w, t!("Depois de jogar uma ou duas vezes, rode \"Preparar tudo\" em Shaders e pipelines: aí ele também monta as pipelines que as sessões anotaram, e o início fica ainda mais liso.", "After playing once or twice, run \"Prepare everything\" in Shaders and pipelines: then it also builds the pipelines the sessions noted, and the start gets smoother still."), 12.5, TEXT_FAINT);
+        para(ui, w, t!("Depois de jogar uma ou duas vezes, rode a preparação rápida de novo em Shaders e pipelines: ela passa a montar também o que essas sessões usaram. A preparação completa, com todas as pipelines, fica lá para quando houver tempo.", "After playing once or twice, run the quick preparation again in Shaders and pipelines: it then also builds what those sessions used. The full preparation, with every pipeline, is there for when there is time."), 12.5, TEXT_FAINT);
         if self.job.is_some() || self.job_result.is_some() {
             self.job_panel(ui, w);
         }
@@ -2736,10 +2753,10 @@ impl App {
             (
                 t!("O jeito mais liso de jogar", "The smoothest way to play"),
                 &[
-                    t!("1. Antes da primeira vez: clique em Preparar agora, aqui. Leva alguns minutos. Não abra o jogo ao mesmo tempo (os dois juntos esgotam a memória). Se precisar parar, pode: da próxima vez continua de onde parou.", "1. Before the first time: click Prepare now, here. It takes a few minutes. Do not open the game at the same time (both together run out of memory). If you need to stop, you can: next time it goes on from where it stopped."),
+                    t!("1. Antes da primeira vez: clique em Preparar agora, aqui. Leva uns 6 minutos. Não abra o jogo ao mesmo tempo (os dois juntos esgotam a memória). Se precisar parar, pode: da próxima vez continua de onde parou.", "1. Before the first time: click Prepare now, here. It takes about 6 minutes. Do not open the game at the same time (both together run out of memory). If you need to stop, you can: next time it goes on from where it stopped."),
                     t!("2. Jogue uma ou duas sessões. Durante o jogo, o Project Alpha anota quais pipelines o jogo realmente usa.", "2. Play once or twice. While you play, Project Alpha notes which pipelines the game really uses."),
-                    t!("3. Depois rode \"Preparar tudo\" em Shaders e pipelines. Ele monta antes as pipelines anotadas, e o começo das próximas sessões fica bem mais liso.", "3. Then run \"Prepare everything\" in Shaders and pipelines. It builds the noted pipelines ahead of time, and the start of the next sessions gets much smoother."),
-                    t!("4. Depois de atualizar o Project Alpha ou o driver de vídeo: rode \"Preparar tudo\" de novo, pelo launcher ou no jogo com F1 → PRELOAD SHADERS (o jogo fecha, prepara numa janela e abre de novo sozinho).", "4. After updating Project Alpha or the graphics driver: run \"Prepare everything\" again, from the launcher or in the game with F1 → PRELOAD SHADERS (the game closes, prepares in a window and opens again by itself)."),
+                    t!("3. Depois rode a \"Preparação rápida\" de novo em Shaders e pipelines. Ela monta antes as pipelines que essas sessões usaram, em uns 6 minutos, e o começo das próximas sessões fica bem mais liso. A \"Preparação completa\" monta todas as que o jogo já criou (dezenas de milhares): bom para deixar rodando quando houver tempo.", "3. Then run the \"Quick preparation\" again in Shaders and pipelines. It builds ahead of time the pipelines those sessions used, in about 6 minutes, and the start of the next sessions gets much smoother. The \"Full preparation\" builds every one the game has created (tens of thousands): good to leave running when there is time."),
+                    t!("4. Depois de atualizar o Project Alpha ou o driver de vídeo: rode a preparação de novo, pelo launcher ou no jogo com F1 → PRELOAD SHADERS (essa é a completa: o jogo fecha, prepara numa janela e abre de novo sozinho).", "4. After updating Project Alpha or the graphics driver: run the preparation again, from the launcher or in the game with F1 → PRELOAD SHADERS (that one is the full one: the game closes, prepares in a window and opens again by itself)."),
                     t!("Dicas: com 16 GB de RAM, feche o navegador e outros programas pesados antes de preparar e antes de jogar. Para usar o PC enquanto prepara, ligue \"Deixar metade da CPU livre\": demora mais, mas o PC não fica lento.", "Tips: with 16 GB of RAM, close the browser and other heavy programs before preparing and before playing. To use the PC while it prepares, turn on \"Leave half of the CPU free\": it takes longer, but the PC does not slow down."),
                 ],
             ),
