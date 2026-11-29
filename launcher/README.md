@@ -54,7 +54,7 @@ the next preload goes on from there), and starts the game when it ends.
 ### Headless runs for scripts (`src/headless.rs`)
 
 ```
-ProjectAlpha.exe --play --wait [--report] [--experiment <tag>] [--exe <victory.exe>] [--game <folder>]
+ProjectAlpha.exe --play --wait [--report | --no-report] [--experiment <tag>] [--exe <victory.exe>] [--game <folder>]
                  [--set VICTORY_X=value]... [--args "<victory args>"]
                  [--stay-in-world <s>] [--boot-timeout <s>] [--dry-run] [--lang en|pt-BR]
 ```
@@ -71,7 +71,7 @@ Messages for people go to stderr. The F1 menu's plain `--play` is unchanged.
 
 - `--report`: this run's session report is sent **even when session reports are off**. Whoever
   types it consents for that run only (the setting is not changed). Without it the saved choice
-  decides, as after a run from the window. The report is the same scrubbed, gzip-compressed one,
+  decides, as after a run from the window; `--no-report` sends none for that run. The report is the same scrubbed, gzip-compressed one,
   kept in the outbox when it cannot go. Nothing is sent with `--dry-run` or from tests.
 - `--experiment <tag>` (`[a-z0-9._-]{1,48}`): marks an A/B run. The tag goes in the overrides as
   `VICTORY_AB_TAG=<tag>` (every server stores it; the runtime ignores it) and as the report's

@@ -1,6 +1,6 @@
 //! The launcher without its window, for scripts (the effects A/B bench, scripts/effects-ab.ps1):
 //!
-//!   ProjectAlpha.exe --play --wait [--report] [--experiment <tag>] [--exe <victory.exe>]
+//!   ProjectAlpha.exe --play --wait [--report | --no-report] [--experiment <tag>] [--exe <victory.exe>]
 //!                    [--game <folder>] [--set VICTORY_X=value]... [--args "<victory args>"]
 //!                    [--stay-in-world <s>] [--boot-timeout <s>] [--dry-run] [--lang en|pt-BR]
 //!
@@ -14,7 +14,8 @@
 //! Session reports: without `--report` a run is reported only when the player turned session
 //! reports on (as after a run from the window). `--report` sends this run's report even when they
 //! are off: whoever types it consents for that run (the report is the same scrubbed, gzip-compressed
-//! one, kept in the outbox when it cannot go). Nothing is sent with `--dry-run` or from tests.
+//! one, kept in the outbox when it cannot go); `--no-report` sends none. Nothing is sent with
+//! `--dry-run` or from tests.
 //!
 //! `--experiment <tag>` marks the run as an A/B experiment ([a-z0-9._-]{1,48}): the tag goes to
 //! the game as VICTORY_AB_TAG (an override, so every server version stores it in the report's
@@ -47,6 +48,8 @@ const WORLD: &str = "fast boot: in world after ";
 pub struct PlayArgs {
     pub wait: bool,
     pub report: bool,
+    /// `--no-report`: no report for this run, whatever the saved choice.
+    pub no_report: bool,
     pub dry_run: bool,
     pub experiment: Option<String>,
     pub exe: Option<PathBuf>,
@@ -121,6 +124,7 @@ pub fn parse(args: &[String]) -> Result<PlayArgs, String> {
             "--play" => {}
             "--wait" => o.wait = true,
             "--report" => o.report = true,
+            "--no-report" => o.no_report = true,
             "--dry-run" => o.dry_run = true,
             "--experiment" => {
                 let t = value(&mut i)?;
@@ -154,6 +158,9 @@ pub fn parse(args: &[String]) -> Result<PlayArgs, String> {
             _ => return Err(tf!("argumento desconhecido para --play: {a}", "unknown argument for --play: {a}")),
         }
         i += 1;
+    }
+    if o.report && o.no_report {
+        return Err(t!("--report e --no-report juntos", "--report and --no-report together").into());
     }
     if !o.wait && !o.dry_run {
         for (on, flag) in [(o.report, "--report"), (o.experiment.is_some(), "--experiment"), (o.stay_in_world.is_some(), "--stay-in-world"), (o.boot_timeout.is_some(), "--boot-timeout")] {
@@ -378,6 +385,12 @@ fn fps_json(f: Option<FpsStats>, p1: Option<f64>) -> Value {
     })
 }
 
+/// Whether this run's report goes: `--report` (consent for this run), else not with
+/// `--no-report`, else the saved choice.
+pub fn sends(o: &PlayArgs, cfg: &Config) -> bool {
+    !o.no_report && (o.report || cfg.share_sessions)
+}
+
 /// `--play --wait` / `--dry-run`: the exit code of this program.
 pub fn run(o: &PlayArgs) -> i32 {
     language(o.lang.as_deref());
@@ -486,7 +499,7 @@ pub fn run(o: &PlayArgs) -> i32 {
     let commit = sessions::runtime_commit(&log, repo_of(&s.exe).as_deref().or(install.repo()), jobs::victory_version(&s.exe).as_deref());
 
     // ---- the session report
-    let send = o.report || cfg.share_sessions;
+    let send = sends(o, &cfg);
     let report = if !send {
         json!({ "status": "disabled" })
     } else {
@@ -515,6 +528,7 @@ pub fn run(o: &PlayArgs) -> i32 {
         "boot_s": world_at.map(|w| w.duration_since(began).as_secs()),
         "stopped_by": stopped_by,
         "experiment": o.experiment,
+        "setup": run.setup,
         "report": report,
         "runtime_commit": commit,
         "launcher_version": app::VERSION,
@@ -542,7 +556,7 @@ fn dry_run(o: &PlayArgs, cfg: &Config, fresh: bool, install: &paths::Install) ->
     let run = Run { started: win::local_display(), started_unix: config::now_unix(), seconds: 200, reason: exitreason::classify(log, Some(0)), fps: Some(FpsStats { average: 30., min: 24., max: 36., samples: 100 }), setup, log: String::new() };
     let commit = sessions::runtime_commit("", repo_of(&exe).as_deref().or(install.repo()), jobs::victory_version(&exe).as_deref());
     let server = app::server_for(cfg);
-    let send = o.report || cfg.share_sessions;
+    let send = sends(o, cfg);
     let features = if send { sessions::server_features(&server) } else { Vec::new() };
     let field = o.experiment.is_some() && features.iter().any(|f| f == "experiment");
     let id = if cfg.install_id.is_empty() { "00000000-0000-4000-8000-000000000000".to_string() } else { cfg.install_id.clone() };
@@ -562,7 +576,7 @@ fn dry_run(o: &PlayArgs, cfg: &Config, fresh: bool, install: &paths::Install) ->
         "wait": { "stay_in_world_s": o.stay_in_world, "boot_timeout_s": o.boot_timeout },
         "experiment": o.experiment,
         "would_send": send,
-        "consent": if o.report { "--report" } else if cfg.share_sessions { "share_sessions" } else { "none" },
+        "consent": if o.no_report { "--no-report" } else if o.report { "--report" } else if cfg.share_sessions { "share_sessions" } else { "none" },
         "server": server,
         "server_features": features,
         "experiment_field": field,
@@ -602,6 +616,13 @@ mod tests {
         // a later --set of the same name wins
         assert_eq!(parse(&args(&["--play", "--set", "VICTORY_A=1", "--set", "VICTORY_A=2"])).unwrap().sets, vec![("VICTORY_A".into(), "2".into())]);
         assert!(parse(&args(&["--play", "--dry-run", "--report", "--experiment", "fx-dry"])).unwrap().headless());
+        // who decides about the report
+        let on = Config { share_sessions: true, ..Config::default() };
+        let off = Config::default();
+        let p = |a: &[&str]| parse(&args(a)).unwrap();
+        assert!(sends(&p(&["--play", "--wait", "--report"]), &off), "--report is consent for this run");
+        assert!(!sends(&p(&["--play", "--wait"]), &off) && sends(&p(&["--play", "--wait"]), &on), "else the saved choice");
+        assert!(!sends(&p(&["--play", "--wait", "--no-report"]), &on));
     }
 
     #[test]
@@ -617,6 +638,7 @@ mod tests {
             (vec!["--play", "--wait", "--set", "VICTORY_X=a\u{7}"], "control"),
             (vec!["--play", "--wait", "--stay-in-world", "soon"], "invalid seconds"),
             (vec!["--play", "--report"], "needs --wait"),
+            (vec!["--play", "--wait", "--report", "--no-report"], "together"),
             (vec!["--play", "--experiment", "fx-base"], "needs --wait"),
             (vec!["--play", "--wiat"], "unknown argument"),
         ] {

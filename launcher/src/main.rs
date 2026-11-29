@@ -60,6 +60,7 @@ const HELP: &str = "Project Alpha launcher
                               (motivo de saída, duração, fps, relatório de sessão); opções:
       --report                envia o relatório desta sessão mesmo com o envio desligado
                               (quem digita consente para esta sessão; sem ele, vale a escolha salva)
+      --no-report             não envia o relatório desta sessão
       --experiment <tag>      marca a sessão como experimento A/B ([a-z0-9._-], até 48)
       --exe <victory.exe>     outro victory.exe só nesta vez (ex.: um build diag)
       --game <pasta>          outra pasta do jogo só nesta vez
