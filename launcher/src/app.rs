@@ -221,6 +221,9 @@ pub struct App {
     pub running: Option<Running>,
     pub live_fps: Option<f32>,
     fps_at: Instant,
+    /// Runs whose session report waits for their fps (read from the log off the UI thread), by
+    /// their log's base name: sent when `Msg::Fps` brings it.
+    report_after_fps: Vec<String>,
     pub history: Vec<Run>,
     /// After an F1 SAVE AND RESTART: when to look for the new run from, until when.
     restart_watch: Option<(Instant, SystemTime, u32)>,
@@ -402,6 +405,7 @@ impl App {
             running: None,
             live_fps: None,
             fps_at: Instant::now(),
+            report_after_fps: Vec::new(),
             history: history::load(&paths::history_path()),
             restart_watch: None,
             job: None,
@@ -1926,7 +1930,13 @@ impl App {
         self.live_fps = None;
         let entry = Run { started: run.started_display.clone(), started_unix: run.started_unix, seconds: secs, reason: reason.clone(), fps: None, setup: run.setup.clone(), log: run.base.clone() };
         if run.started_here {
-            self.send_session(&entry);
+            // The report carries the run's fps, read from its log below: sent when that comes
+            // (it went out before the fps was read, and every report had none).
+            if run.err_log.as_os_str().is_empty() || run.base.is_empty() {
+                self.send_session(&entry);
+            } else {
+                self.report_after_fps.push(run.base.clone());
+            }
         }
         history::push(&mut self.history, entry);
         history::save(&paths::history_path(), &self.history);
@@ -2110,9 +2120,17 @@ impl App {
                 }
                 Msg::Job(jobs::Event::Ended(kind, r)) => self.job_ended(kind, r),
                 Msg::Fps(base, stats) => {
+                    let mut done = None;
                     if let Some(h) = self.history.iter_mut().find(|h| h.log == base && !base.is_empty()) {
                         h.fps = stats;
+                        done = Some(h.clone());
                         history::save(&paths::history_path(), &self.history);
+                    }
+                    if let Some(i) = self.report_after_fps.iter().position(|b| *b == base) {
+                        self.report_after_fps.remove(i);
+                        if let Some(entry) = done {
+                            self.send_session(&entry);
+                        }
                     }
                 }
                 Msg::Picked(what, Some(dir)) => self.use_folder(what, dir),

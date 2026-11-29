@@ -115,8 +115,11 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
     let mip_drop = if v <= 6 {
         why.mip_drop = tf!("VRAM {v} GB: texturas grandes começam 2 níveis abaixo para caber.", "VRAM {v} GB: big textures start 2 levels down to fit.");
         "2"
-    } else if v <= 8 && r <= 16 {
-        why.mip_drop = tf!("VRAM {v} GB + RAM {r} GB: 1 nível fixo a menos nas texturas grandes ajuda placas de 8 GB.", "VRAM {v} GB + RAM {r} GB: 1 fixed level less on big textures helps 8 GB cards.");
+    } else if v <= 8 {
+        // The card's memory is the limit, not the PC's: with 32 GB of RAM an 8 GB card that
+        // overflows still moves textures over the bus each frame (an RTX 4060 + 32 GB ran below
+        // the same card + 16 GB on "auto", 2026-11-29).
+        why.mip_drop = tf!("VRAM {v} GB: 1 nível fixo a menos nas texturas grandes mantém uma placa de 8 GB dentro da memória dela, tenha o PC 16 ou 32 GB de RAM (o que passa da placa vai pela RAM e custa fps).", "VRAM {v} GB: 1 fixed level less on big textures keeps an 8 GB card within its own memory, whether the PC has 16 or 32 GB of RAM (what spills past the card goes through RAM and costs fps).");
         "1"
     } else {
         why.mip_drop = tf!("VRAM {v} GB / RAM {r} GB: adaptativo (o build escolhe 0/1/2 pelo orçamento da placa).", "VRAM {v} GB / RAM {r} GB: adaptive (the build picks 0/1/2 from the card's budget).");
@@ -282,7 +285,8 @@ mod tests {
         assert_eq!(m(6, 32), "2");
         assert_eq!(m(4, 8), "2");
         assert_eq!(m(8, 16), "1");
-        assert_eq!(m(8, 32), "auto");
+        assert_eq!(m(8, 32), "1", "an 8 GB card's memory is the limit whatever the RAM");
+        assert_eq!(m(8, 64), "1");
         assert_eq!(m(12, 16), "auto");
     }
 

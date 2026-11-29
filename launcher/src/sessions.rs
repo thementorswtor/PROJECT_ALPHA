@@ -204,6 +204,26 @@ pub fn controller(text: &str, mnk: bool) -> &'static str {
     }
 }
 
+/// The "1% low" of a run: 1000 / the median of the `p99` of the runtime's `frame times:` lines
+/// (one a second; the slowest 1% of frames in each), over the lines of 10 frames or more so the
+/// loading screens are left out. None without such lines.
+pub fn p1_low_fps(text: &str) -> Option<f64> {
+    let mut p99: Vec<f64> = text
+        .lines()
+        .filter(|l| l.contains("frame times:"))
+        .filter_map(|l| {
+            let frames: u32 = l.split("frame times:").nth(1)?.split_whitespace().next()?.parse().ok()?;
+            let ms: f64 = l.split(" p99 ").nth(1)?.split([',', ' ']).next()?.parse().ok()?;
+            (frames >= 10 && ms > 0.).then_some(ms)
+        })
+        .collect();
+    if p99.is_empty() {
+        return None;
+    }
+    p99.sort_by(|a, b| a.total_cmp(b));
+    Some((1000. / p99[p99.len() / 2]).clamp(0., 10_000.))
+}
+
 /// VRAM numbers from the budget lines: (largest in use, budget) in MB.
 pub fn vram(text: &str) -> (Option<u64>, Option<u64>) {
     let mut peak = None;
@@ -379,6 +399,7 @@ pub fn report(install_id: &str, hw: &Hardware, cfg: &Config, run: &Run, log: &st
             "avg_fps": run.fps.map(|f| r1(f.average)),
             "min_fps": run.fps.map(|f| r1(f.min)),
             "max_fps": run.fps.map(|f| r1(f.max)),
+            "p1_low_fps": p1_low_fps(log).map(|f| (f * 10.).round() / 10.),
             "frames": frames(log),
             "vram_budget_mb": budget,
             "vram_peak_mb": peak,
@@ -526,6 +547,20 @@ mod tests {
             computer: "DESKTOP-7QK2LMN".into(),
             user: "lsilva".into(),
         }
+    }
+
+    #[test]
+    fn the_one_percent_low_comes_from_the_frame_time_lines() {
+        let log = "\
+2026-11-29T17:26:42Z INFO victory_gpu::frame_times: frame times: 3 frames, median 518.9 ms, p95 538.9, p99 538.9, longest 538.9; 3 over 50 ms
+2026-11-29T17:58:44Z INFO victory_gpu::frame_times: frame times: 11 frames, median 71.4 ms, p95 132.9, p99 132.9, longest 132.9; 11 over 50 ms
+2026-11-29T17:58:45Z INFO victory_gpu::frame_times: frame times: 25 frames, median 33.0 ms, p95 124.8, p99 128.6, longest 128.6; 5 over 50 ms
+2026-11-29T17:58:46Z INFO victory_gpu::frame_times: frame times: 30 frames, median 33.3 ms, p95 40.0, p99 50.0, longest 50.0; 0 over 50 ms
+";
+        // the 3-frame loading line is left out; the median p99 of the other three is 128.6 ms
+        let p1 = p1_low_fps(log).unwrap();
+        assert!((p1 - 1000. / 128.6).abs() < 1e-9, "{p1}");
+        assert_eq!(p1_low_fps("no such lines"), None);
     }
 
     #[test]
