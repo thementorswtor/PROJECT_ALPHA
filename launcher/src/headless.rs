@@ -205,6 +205,25 @@ pub fn repo_of(exe: &Path) -> Option<PathBuf> {
     exe.ancestors().skip(1).take(6).find(|d| paths::is_repo(d)).map(Path::to_path_buf)
 }
 
+/// The runtime's id for the report, as sessions::runtime_commit finds it, except that a bare
+/// version number (`victory --version` says `victory 0.1.0`) gives way to the HEAD of the
+/// repository the exe was built in: builds of different worktrees are told apart.
+pub fn runtime_id(log: &str, exe: &Path, install: &paths::Install) -> String {
+    let repo = repo_of(exe).or_else(|| install.repo().map(Path::to_path_buf));
+    let head = repo.as_deref().and_then(crate::update::local_head).map(|(_, sha)| sha.chars().take(12).collect::<String>()).filter(|h| h.len() >= 7);
+    sessions::runtime_commit(log, repo.as_deref(), with_head(jobs::victory_version(exe), head).as_deref())
+}
+
+/// A version line with the commit added when it names none (`victory 0.1.0 (17ae49dbe6ca)`).
+pub fn with_head(version: Option<String>, head: Option<String>) -> Option<String> {
+    let names_commit = |v: &str| v.split(|c: char| !c.is_ascii_alphanumeric()).any(|t| t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit()));
+    match (version, head) {
+        (Some(v), Some(h)) if !names_commit(&v) => Some(format!("{v} ({h})")),
+        (None, Some(h)) => Some(h),
+        (v, _) => v,
+    }
+}
+
 /// `fast boot: in world after N frames, S s (why)`: N, and whether the world was reached (the
 /// render targets) rather than a frame or time limit.
 pub fn world_line(l: &str) -> Option<(u64, bool)> {
@@ -496,7 +515,7 @@ pub fn run(o: &PlayArgs) -> i32 {
     history::push(&mut list, run.clone());
     history::save(&paths::history_path(), &list);
     let log = std::fs::read_to_string(&s.err_log).unwrap_or_default();
-    let commit = sessions::runtime_commit(&log, repo_of(&s.exe).as_deref().or(install.repo()), jobs::victory_version(&s.exe).as_deref());
+    let commit = runtime_id(&log, &s.exe, &install);
 
     // ---- the session report
     let send = sends(o, &cfg);
@@ -554,7 +573,7 @@ fn dry_run(o: &PlayArgs, cfg: &Config, fresh: bool, install: &paths::Install) ->
     let log = "INFO victory: dry run, no game started\nINFO victory: window closed\n";
     let setup = launch::describe(&choices, set.get("VICTORY_MENU_FRAMEGEN").unwrap_or("0")) + &o.experiment.as_ref().map(|t| format!(", A/B {t}")).unwrap_or_default();
     let run = Run { started: win::local_display(), started_unix: config::now_unix(), seconds: 200, reason: exitreason::classify(log, Some(0)), fps: Some(FpsStats { average: 30., min: 24., max: 36., samples: 100 }), setup, log: String::new() };
-    let commit = sessions::runtime_commit("", repo_of(&exe).as_deref().or(install.repo()), jobs::victory_version(&exe).as_deref());
+    let commit = runtime_id("", &exe, install);
     let server = app::server_for(cfg);
     let send = sends(o, cfg);
     let features = if send { sessions::server_features(&server) } else { Vec::new() };
@@ -680,6 +699,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
         assert_eq!(sessions::features_of(&json!({ "ok": true, "features": ["experiment", 3] })), vec!["experiment".to_string()]);
         assert!(sessions::features_of(&json!({ "ok": true })).is_empty());
+        let head = Some("17ae49dbe6ca".to_string());
+        assert_eq!(sessions::runtime_commit("", None, with_head(Some("victory 0.1.0".into()), head.clone()).as_deref()), "17ae49dbe6ca");
+        assert_eq!(with_head(Some("victory 0.5.7 (ed5fb2d48fde)".into()), head.clone()).as_deref(), Some("victory 0.5.7 (ed5fb2d48fde)"), "a commit the exe names wins");
+        assert_eq!(with_head(None, head).as_deref(), Some("17ae49dbe6ca"));
+        assert_eq!(with_head(Some("victory 0.1.0".into()), None).as_deref(), Some("victory 0.1.0"));
     }
 
     /// The tag rides in the overrides always and in the `experiment` field when the server takes
