@@ -50,7 +50,7 @@ class Config:
     max_tokens: int = 16000
     daily_budget_usd: float = 5.0
     budget_reserve_usd: float = 0.25
-    per_install: int = 5
+    per_install: int = 20
     per_ip: int = 20
     cache_ttl_days: float = 7
     db_path: str = "/data/projectalpha.sqlite3"
@@ -86,7 +86,7 @@ class Config:
             max_tokens=int(_env("MAX_TOKENS", "16000")),
             daily_budget_usd=float(_env("DAILY_BUDGET_USD", "5")),
             budget_reserve_usd=float(_env("BUDGET_RESERVE_USD", "0.25")),
-            per_install=int(_env("LIMIT_PER_INSTALL", "5")),
+            per_install=int(_env("LIMIT_PER_INSTALL", "20")),
             per_ip=int(_env("LIMIT_PER_IP", "20")),
             cache_ttl_days=float(_env("CACHE_TTL_DAYS", "7")),
             db_path=_env("DB_PATH", "/data/projectalpha.sqlite3"),

@@ -115,7 +115,7 @@ ANTHROPIC_API_KEY=sk-ant-...
 DOMAIN=alpha.seudominio.com
 ```
 
-O resto já vem com valores seguros (modelo `claude-opus-5-5`, US$ 5 por dia, 5 pedidos por dia por
+O resto já vem com valores seguros (modelo `claude-opus-5-5`, US$ 5 por dia, 20 pedidos por dia por
 instalação, 20 por IP). O `.env` está no `.gitignore` e nunca vai para o git.
 
 ### 7. Subir
@@ -201,7 +201,7 @@ docker compose up -d            # recria o container com os novos valores
 |---|---|---|
 | `MODEL` | `claude-opus-5-5` | `claude-opus-5-5`, `claude-sonnet-5-5` ou `claude-haiku-5-5` (outro valor: o servidor não sobe) |
 | `DAILY_BUDGET_USD` | `5` | gasto máximo por dia (UTC); passou: `503 {"error":"budget"}` |
-| `LIMIT_PER_INSTALL` / `LIMIT_PER_IP` | `5` / `20` | pedidos por dia (UTC); respostas do cache não contam |
+| `LIMIT_PER_INSTALL` / `LIMIT_PER_IP` | `20` / `20` | pedidos por dia (UTC); respostas do cache não contam |
 | `FALLBACKS` | `default` | fallback da Anthropic quando o modelo recusa (`off` desliga; o Haiku não tem) |
 | `CACHE_TTL_DAYS` | `7` | validade das respostas guardadas |
 | `REQUIRE_CLIENT_HEADER` / `ALLOWED_BUILDS` | `1` / vazio | exige `X-Project-Alpha`; opcionalmente só estes builds |
