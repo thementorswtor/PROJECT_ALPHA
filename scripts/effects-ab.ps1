@@ -101,6 +101,19 @@ $configs = [ordered]@{
     'fx-particles-off'    = @{ Set = @('ptfx_ps'); Note = 'particle draws (simulation still runs)' }
     'fx-grass-off'        = @{ Set = @('9209777e8face9dd'); Note = 'probe: grass instance culling' }
     'fx-trails-off'       = @{ Set = @('TrailMap'); Note = 'trail and grass flattening maps' }
+    # What the reference PC title does with card memory (docs/reference-pc-title.md), one lever each
+    'rdr-budget-6000'     = @{ Set = @(); Env = @{ VICTORY_VRAM_BUDGET_MB = '6000' }; Note = 'a fixed, smaller budget: the reference keeps its pool far under the card' }
+    'rdr-margin-20'       = @{ Set = @(); Env = @{ VICTORY_VRAM_BUDGET_MARGIN_PCT = '20' }; Note = 'a fifth of the budget kept free of textures' }
+    'rdr-mip2'            = @{ Set = @(); Env = @{ VICTORY_TEXTURE_MIP_DROP = '2' }; Note = 'smallest levels first: two levels fewer on large textures' }
+    'rdr-ondemand'        = @{ Set = @(); Env = @{ VICTORY_LEVELS_ON_DEMAND = '1' }; Note = 'levels get memory only when read (tiled resources)' }
+    'rdr-slot-evict'      = @{ Set = @(); Env = @{ VICTORY_SLOT_EVICT = '1' }; Note = 'the runtime lets idle copies go itself, inside its budget' }
+    'rdr-stage-16'        = @{ Set = @(); Env = @{ VICTORY_TEXTURE_STAGE_MB = '16' }; Note = 'small transfers per frame (the reference: ~100 x 1 MB uploads a second)' }
+    # The smaller battery: this fork, upstream as it is, upstream + VIctory-Hydra's engine settings (pass -Exe per run)
+    'sm-ours'             = @{ Set = @(); Note = 'this fork (main of 2026-11-29)' }
+    'sm-upstream'         = @{ Set = @(); Note = 'trustno1-coder/VIctory-NVIDIA main + this fork''s bench mode' }
+    'sm-hydra-low'        = @{ Set = @(); Env = @{ VICTORY_LOW_SHADOWS = '1'; VICTORY_LOD_SCALE = '0.35'; VICTORY_SMALL_CULL = '2.5'; VICTORY_LOW_VOLUMETRIC = '1' }; Note = 'upstream + Hydra engine settings: 1280 px shadows, LOD 0.35, small cull 2.5, low volumetric' }
+    'hy-ours'             = @{ Set = @(); Note = 'this fork with the Hydra engine settings built in, all off' }
+    'hy-low'              = @{ Set = @(); Env = @{ VICTORY_LOW_SHADOWS = '1'; VICTORY_LOD_SCALE = '0.35'; VICTORY_SMALL_CULL = '2.5'; VICTORY_LOW_VOLUMETRIC = '1' }; Note = 'this fork + Hydra engine settings: 1280 px shadows, LOD 0.35, small cull 2.5, low volumetric' }
 }
 
 function ConvertFrom-Switches([string]$text) {

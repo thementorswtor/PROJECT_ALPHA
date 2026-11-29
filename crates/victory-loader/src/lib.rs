@@ -24,7 +24,10 @@
 #[cfg(windows)]
 mod console_insn;
 mod crash;
+// The engine's own graphics settings and the byte-checked patch core: from ToLIManl/VIctory-Hydra (GPL-3.0-or-later).
+pub mod engine;
 pub mod frame_rate;
+pub mod patch;
 pub mod prepare;
 pub(crate) mod publish;
 pub mod resolve;
