@@ -175,6 +175,7 @@ mod tests {
             vsync: false,
             heat_decals: false,
             effects_off: Vec::new(),
+            engine: Default::default(),
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,

@@ -108,6 +108,10 @@ pub struct Config {
     /// Gráficos: optional effects left out (graphics::EFFECTS keys; VICTORY_LEAVE_OUT_NAMES).
     #[serde(default)]
     pub effects_off: Vec<String>,
+    /// Gráficos: the engine's own settings (shadow size, detail distance, small-object cull,
+    /// volumetric map; graphics::Engine).
+    #[serde(default)]
+    pub engine: crate::graphics::Engine,
     /// The card, driver and launcher version the automatic AI recommendation was last asked for
     /// (app.rs ai_auto_maybe): asked again when one of them changes.
     #[serde(default)]
@@ -210,6 +214,7 @@ impl Default for Config {
             vsync: false,
             heat_decals: false,
             effects_off: Vec::new(),
+            engine: Default::default(),
             ai_auto_for: String::new(),
             wizard_done: false,
             check_updates: true,
@@ -258,12 +263,13 @@ impl Config {
         self.vsync = false;
         self.heat_decals = false;
         self.effects_off.clear();
+        self.engine = Default::default();
     }
 
     /// True when the choices are the recommended ones.
     pub fn is_recommended(&self, rec: &Recommendation) -> bool {
         let s = &rec.settings;
-        self.console == s.console && self.dlss == s.dlss && self.framegen == s.framegen && self.ray_tracing == s.ray_tracing && self.mip_drop == s.mip_drop && self.residency_off == s.residency_off && self.anisotropy.is_empty() && self.fps_limit.is_empty() && !self.vsync && !self.heat_decals && self.effects_off.is_empty()
+        self.console == s.console && self.dlss == s.dlss && self.framegen == s.framegen && self.ray_tracing == s.ray_tracing && self.mip_drop == s.mip_drop && self.residency_off == s.residency_off && self.anisotropy.is_empty() && self.fps_limit.is_empty() && !self.vsync && !self.heat_decals && self.effects_off.is_empty() && self.engine == crate::graphics::Engine::default()
     }
 
     pub fn choices(&self) -> Choices {
@@ -282,6 +288,7 @@ impl Config {
             vsync: self.vsync,
             heat_decals: self.heat_decals,
             effects_off: crate::graphics::tidy(&self.effects_off),
+            engine: self.engine.clone(),
             mnk: self.mnk,
             overrides: self.overrides.clone(),
             pad_generic: self.pad_generic,
@@ -312,6 +319,8 @@ pub struct Choices {
     pub heat_decals: bool,
     /// Gráficos: optional effects left out (graphics::EFFECTS keys).
     pub effects_off: Vec<String>,
+    /// Gráficos: the engine's own settings.
+    pub engine: crate::graphics::Engine,
     /// Mouse and keyboard.
     pub mnk: bool,
     /// Variables set by hand (Avançado), applied after everything else.

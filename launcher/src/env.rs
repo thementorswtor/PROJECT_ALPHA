@@ -248,6 +248,10 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
     if !names.is_empty() {
         set.set("VICTORY_LEAVE_OUT_NAMES", names);
     }
+    // Gráficos: the engine's own settings (each only when set)
+    for (k, v) in c.engine.switches() {
+        set.set(k, v);
+    }
     set.set("VICTORY_MENU_FPS", menu_fps(&c.fps_limit));
     set.set("VICTORY_MENU_CONSOLE", c.console.clone());
     set.set("VICTORY_MENU_DLSS", dlss);
@@ -287,6 +291,7 @@ mod tests {
             vsync: false,
             heat_decals: false,
             effects_off: Vec::new(),
+            engine: Default::default(),
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,

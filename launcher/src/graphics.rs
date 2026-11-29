@@ -92,6 +92,53 @@ pub struct Gfx {
     pub heat_decals: bool,
     /// The optional effects left out ([`EFFECTS`] keys, in table order).
     pub effects_off: Vec<String>,
+    /// The engine's own settings (VIctory-Hydra's patches; "" / false: the game's).
+    pub engine: Engine,
+}
+
+/// The engine's own graphics settings, patched into the title's code before it runs
+/// (victory-loader engine.rs, from VIctory-Hydra; byte-checked for build 1.0.2.1, so another
+/// build keeps the game's values). Empty / false: the game's own.
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Engine {
+    /// Shadow map size: "" (the game's), "2048", "1536", "1280" or "1024" (VICTORY_LOW_SHADOWS).
+    pub shadows: String,
+    /// World detail distance: "" (the game's 0.50 on Series S), "0.35" or "0.25" (VICTORY_LOD_SCALE).
+    pub lod: String,
+    /// Small distant objects culled: "" (the game's 1.0), "2.5" or "4.5" (VICTORY_SMALL_CULL).
+    pub small_cull: String,
+    /// The volumetric map at 128 px / 7 mips instead of 256 / 8 (VICTORY_LOW_VOLUMETRIC=1).
+    pub volumetric_low: bool,
+}
+
+pub const ENGINE_SHADOWS: [&str; 5] = ["", "2048", "1536", "1280", "1024"];
+pub const ENGINE_LOD: [&str; 3] = ["", "0.35", "0.25"];
+pub const ENGINE_SMALL_CULL: [&str; 3] = ["", "2.5", "4.5"];
+
+impl Engine {
+    /// Low's: the values the 2026-11-29 test ran with (all four patched, picture intact).
+    pub fn low() -> Engine {
+        Engine { shadows: "1280".into(), lod: "0.35".into(), small_cull: "2.5".into(), volumetric_low: true }
+    }
+
+    /// The switches for the start (only the ones set; values outside the lists are left out).
+    pub fn switches(&self) -> Vec<(&'static str, String)> {
+        let mut s = Vec::new();
+        if !self.shadows.is_empty() && ENGINE_SHADOWS.contains(&self.shadows.as_str()) {
+            s.push(("VICTORY_LOW_SHADOWS", self.shadows.clone()));
+        }
+        if !self.lod.is_empty() && ENGINE_LOD.contains(&self.lod.as_str()) {
+            s.push(("VICTORY_LOD_SCALE", self.lod.clone()));
+        }
+        if !self.small_cull.is_empty() && ENGINE_SMALL_CULL.contains(&self.small_cull.as_str()) {
+            s.push(("VICTORY_SMALL_CULL", self.small_cull.clone()));
+        }
+        if self.volumetric_low {
+            s.push(("VICTORY_LOW_VOLUMETRIC", "1".into()));
+        }
+        s
+    }
 }
 
 impl Gfx {
@@ -107,6 +154,7 @@ impl Gfx {
             vsync: c.vsync,
             heat_decals: c.heat_decals,
             effects_off: tidy(&c.effects_off),
+            engine: c.engine.clone(),
         }
     }
 
@@ -121,6 +169,7 @@ impl Gfx {
         c.vsync = self.vsync;
         c.heat_decals = self.heat_decals;
         c.effects_off = tidy(&self.effects_off);
+        c.engine = self.engine.clone();
     }
 }
 
@@ -205,6 +254,7 @@ pub fn preset(p: Preset, hw: &Hardware, rec: &Recommendation) -> Gfx {
         vsync: false,
         heat_decals: false,
         effects_off: Vec::new(),
+        engine: Engine::default(),
     };
     match p {
         Preset::Balanced => base,
@@ -215,6 +265,7 @@ pub fn preset(p: Preset, hw: &Hardware, rec: &Recommendation) -> Gfx {
             framegen: "0".into(),
             ray_tracing: false,
             effects_off: tidy(&LOW_OFF.map(String::from)),
+            engine: Engine::low(),
             ..base
         },
         Preset::High => Gfx {
@@ -531,7 +582,7 @@ mod tests {
 
     #[test]
     fn auto_textures_take_the_level_that_fits() {
-        let g = Gfx { console: "series-s".into(), mip_drop: "auto".into(), dlss: "performance".into(), framegen: "0".into(), ray_tracing: false, anisotropy: String::new(), fps_limit: String::new(), vsync: false, heat_decals: false, effects_off: Vec::new() };
+        let g = Gfx { console: "series-s".into(), mip_drop: "auto".into(), dlss: "performance".into(), framegen: "0".into(), ray_tracing: false, anisotropy: String::new(), fps_limit: String::new(), vsync: false, heat_decals: false, effects_off: Vec::new(), engine: Engine::default() };
         assert_eq!(estimate(&g, budget_gb(16.0)).auto_mip, Some(0));
         assert_eq!(estimate(&g, budget_gb(8.0)).auto_mip, Some(1));
         assert_eq!(estimate(&g, budget_gb(6.0)).auto_mip, Some(2));
@@ -632,6 +683,28 @@ mod tests {
         assert!(!c.is_recommended(&rec));
         c.apply_recommendation(&rec);
         assert!(c.effects_off.is_empty() && c.is_recommended(&rec));
+    }
+
+    #[test]
+    fn engine_settings() {
+        assert!(Engine::default().switches().is_empty(), "the game's own: no switch");
+        let low = Engine::low();
+        assert_eq!(
+            low.switches(),
+            vec![("VICTORY_LOW_SHADOWS", "1280".to_string()), ("VICTORY_LOD_SCALE", "0.35".to_string()), ("VICTORY_SMALL_CULL", "2.5".to_string()), ("VICTORY_LOW_VOLUMETRIC", "1".to_string())]
+        );
+        let odd = Engine { shadows: "999".into(), lod: "2".into(), small_cull: "x".into(), volumetric_low: false };
+        assert!(odd.switches().is_empty(), "values outside the lists are left out");
+        let hw = pc(8, 16, 40);
+        let rec = recommend(&hw);
+        assert_eq!(preset(Preset::Low, &hw, &rec).engine, low);
+        assert!([Preset::Balanced, Preset::High, Preset::Ultra].iter().all(|p| preset(*p, &hw, &rec).engine == Engine::default()));
+        let mut c = Config::from_recommendation(&rec, &hw);
+        preset(Preset::Low, &hw, &rec).apply(&mut c);
+        assert_eq!(c.choices().engine, low);
+        assert!(!c.is_recommended(&rec));
+        c.apply_recommendation(&rec);
+        assert_eq!(c.engine, Engine::default());
     }
 
     #[test]

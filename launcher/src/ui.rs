@@ -990,6 +990,36 @@ impl App {
             changed = true;
         }
 
+        // the engine's own settings (VIctory-Hydra's patches)
+        heading(ui, w, t!("Motor do jogo", "Game engine"));
+        para(ui, w, t!("Ajustes do próprio motor do jogo, aplicados antes de ele começar (da VIctory-Hydra). Mudam o que o jogo desenha: sombras menores, menos detalhe ao longe, menos objetos pequenos. Numa RTX 4060, onde o jogo é limitado pelo processador, não mudaram o fps; ajudam mais em placas de vídeo mais fracas. Só valem na versão 1.0.2.1 do jogo: em outra, o jogo fica como está. Vale no próximo início.", "Settings of the game's own engine, applied before it starts (from VIctory-Hydra). They change what the game draws: smaller shadows, less detail in the distance, fewer small objects. On an RTX 4060, where the game is limited by the processor, they did not change the fps; they help more on weaker graphics cards. Only for version 1.0.2.1 of the game: on another, the game stays as it is. Applies at the next start."), 12.5, TEXT_MUTED);
+        let eng_note = self.gfx_overridden(&["VICTORY_LOW_SHADOWS", "VICTORY_LOD_SCALE", "VICTORY_SMALL_CULL", "VICTORY_LOW_VOLUMETRIC"]);
+        let gpu_perf = (t!("Desempenho: placa de vídeo", "Performance: graphics card"), WARNING);
+        let shadow_list = [("", t!("Do jogo", "Game's")), ("2048", "2048"), ("1536", "1536"), ("1280", "1280"), ("1024", "1024")];
+        let row = GfxRow { id: "gfx-eng-shadows", title: t!("Resolução das sombras", "Shadow resolution"), list: &shadow_list, value: &g.engine.shadows, rec: &balanced.engine.shadows, bw: 80., enabled: idle, vram: mid, perf: gpu_perf, text: t!("O tamanho do mapa de sombras do sol, em pixels. Menor deixa as bordas das sombras mais serrilhadas e alivia a placa de vídeo (VICTORY_LOW_SHADOWS).", "The size of the sun's shadow map, in pixels. Smaller makes shadow edges more jagged and eases the graphics card (VICTORY_LOW_SHADOWS).").into(), note: eng_note.clone() };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.shadows = v.into();
+            changed = true;
+        }
+        let lod_list = [("", t!("Do jogo", "Game's")), ("0.35", t!("Média", "Medium")), ("0.25", t!("Baixa", "Low"))];
+        let row = GfxRow { id: "gfx-eng-lod", title: t!("Distância de detalhe", "Detail distance"), list: &lod_list, value: &g.engine.lod, rec: &balanced.engine.lod, bw: 96., enabled: idle, vram: none, perf: gpu_perf, text: t!("Até onde o jogo desenha os modelos detalhados. Média: 382 m em vez dos 525 m do jogo; baixa: ainda menos. Ao longe as coisas trocam de modelo mais cedo (VICTORY_LOD_SCALE).", "How far the game draws the detailed models. Medium: 382 m instead of the game's 525 m; low: less still. In the distance things switch models sooner (VICTORY_LOD_SCALE).").into(), note: eng_note.clone() };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.lod = v.into();
+            changed = true;
+        }
+        let cull_list = [("", t!("Do jogo", "Game's")), ("2.5", t!("Mais", "More")), ("4.5", t!("Máximo", "Most"))];
+        let row = GfxRow { id: "gfx-eng-cull", title: t!("Objetos pequenos ao longe", "Small distant objects"), list: &cull_list, value: &g.engine.small_cull, rec: &balanced.engine.small_cull, bw: 96., enabled: idle, vram: none, perf: gpu_perf, text: t!("Some com mais objetos pequenos distantes (lixo, placas, detalhes). Menos coisas para desenhar por quadro (VICTORY_SMALL_CULL).", "Hides more small distant objects (litter, signs, details). Fewer things to draw each frame (VICTORY_SMALL_CULL).").into(), note: eng_note.clone() };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.small_cull = v.into();
+            changed = true;
+        }
+        let vol_list = [("0", t!("Do jogo", "Game's")), ("1", t!("Baixo", "Low"))];
+        let row = GfxRow { id: "gfx-eng-vol", title: t!("Neblina e luz volumétrica", "Volumetric fog and light"), list: &vol_list, value: if g.engine.volumetric_low { "1" } else { "0" }, rec: if balanced.engine.volumetric_low { "1" } else { "0" }, bw: 100., enabled: idle, vram: none, perf: gpu_perf, text: t!("O mapa da neblina e da luz no ar em 128 px em vez de 256: mais simples, mais leve (VICTORY_LOW_VOLUMETRIC).", "The map of fog and light in the air at 128 px instead of 256: simpler, lighter (VICTORY_LOW_VOLUMETRIC).").into(), note: eng_note };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.volumetric_low = v == "1";
+            changed = true;
+        }
+
         // the optional effects: on unless left out (VICTORY_LEAVE_OUT_NAMES)
         heading(ui, w, t!("Efeitos", "Effects"));
         para(ui, w, t!("Efeitos que o jogo desenha e que dá para desligar sem estragar a imagem, testados numa bateria de 48 sessões numa RTX 4060. Ficaram de fora os que quebram a imagem (sombras do sol, neblina volumétrica, bloom). Vale no próximo início.", "Effects the game draws that can be turned off without breaking the picture, tested in a 48-session run on an RTX 4060. The ones that break it (sun shadows, volumetric fog, bloom) are not offered. Applies at the next start."), 12.5, TEXT_MUTED);
