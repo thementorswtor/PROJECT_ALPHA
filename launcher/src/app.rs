@@ -223,6 +223,8 @@ pub struct App {
     restart_watch: Option<(Instant, SystemTime, u32)>,
     pub job: Option<Job>,
     pub job_log: VecDeque<String>,
+    /// A preparation's phase, count and remaining time, read from its output.
+    pub prep: crate::prep::Progress,
     pub job_result: Option<(bool, String)>,
     /// victory.exe's subcommands, and the exe they were asked from.
     pub commands: Vec<String>,
@@ -380,6 +382,7 @@ impl App {
             restart_watch: None,
             job: None,
             job_log: VecDeque::new(),
+            prep: Default::default(),
             job_result: None,
             commands: Vec::new(),
             commands_for: None,
@@ -1585,6 +1588,7 @@ impl App {
             return;
         }
         self.job_log.clear();
+        self.prep = Default::default();
         self.job_result = None;
         self.set_status(format!("{title}..."), Level::Ok);
         let tx = self.tx.clone();
@@ -1947,6 +1951,9 @@ impl App {
                     }
                 }
                 Msg::Job(jobs::Event::Line(l)) => {
+                    if self.job.as_ref().is_some_and(|j| j.kind == jobs::Kind::Prep) {
+                        self.prep.feed(&l, Instant::now());
+                    }
                     self.job_log.push_back(l);
                     while self.job_log.len() > JOB_LINES {
                         self.job_log.pop_front();

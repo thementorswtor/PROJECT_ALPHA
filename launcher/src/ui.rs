@@ -367,7 +367,12 @@ impl App {
             }
         }
         if let Some(j) = &self.job {
-            let label = format!("{} · {}", j.kind.label(), history::duration(j.started.elapsed().as_secs()));
+            // a preparation shows what is left once it knows; other tasks their elapsed time
+            let left = (j.kind == crate::jobs::Kind::Prep).then(|| self.prep.remaining(std::time::Instant::now())).flatten();
+            let label = match left {
+                Some(d) => format!("{} · {}", j.kind.label(), crate::prep::eta_short(d)),
+                None => format!("{} · {}", j.kind.label(), history::duration(j.started.elapsed().as_secs())),
+            };
             let page = if j.kind == crate::jobs::Kind::Prep { Page::Prep } else { Page::Checks };
             if chip_button(ui, label, WARNING, "pill-job") {
                 self.page = page;
@@ -471,7 +476,8 @@ impl App {
         }
         if let Some(j) = &self.job {
             let r = take(ui, w, rh);
-            let last = self.job_log.back().cloned().unwrap_or_default();
+            let prep_text = (j.kind == crate::jobs::Kind::Prep).then(|| self.prep.text(std::time::Instant::now())).flatten();
+            let last = prep_text.unwrap_or_else(|| self.job_log.back().cloned().unwrap_or_default());
             let title = format!("{} · {}", j.title, history::duration(j.started.elapsed().as_secs()));
             let page = if j.kind == crate::jobs::Kind::Prep { Page::Prep } else { Page::Checks };
             if section_row(ui, r, "row-job", Icon::Refresh, &title, &last, Status { text: t!("Ver saída", "See output"), color: Some(WARNING) }, true) {
@@ -861,8 +867,20 @@ impl App {
                 },
             }
             if self.job.is_some() {
+                // a preparation shows its phase, count and remaining time, and fills the bar
+                // with the real fraction; other tasks keep the moving bar
+                let prep = self.job.as_ref().is_some_and(|j| j.kind == crate::jobs::Kind::Prep);
+                if prep {
+                    if let Some(text) = self.prep.text(std::time::Instant::now()) {
+                        let r = take(ui, w, 20.);
+                        let f = font(13.5, "semibold");
+                        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, fit(ui, &text, f.clone(), w), f, TEXT_MUTED);
+                    }
+                    // the countdown moves between victory.exe's lines
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
                 let pr = take(ui, w, 6.);
-                progress(ui.painter(), pr, None, ui.input(|i| i.time) as f32);
+                progress(ui.painter(), pr, if prep { self.prep.fraction() } else { None }, ui.input(|i| i.time) as f32);
             }
             let r = take(ui, w, 250.);
             ui.painter().rect_filled(r, RADIUS_MD, INSET);

@@ -27,6 +27,7 @@ mod keys;
 mod launch;
 mod pad;
 mod paths;
+mod prep;
 mod report;
 mod rules;
 mod saves;
