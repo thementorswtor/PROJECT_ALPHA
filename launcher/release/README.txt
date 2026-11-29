@@ -58,11 +58,13 @@ Shaders are the small programs that draw each of the game's effects (light, shad
 The console's have to be translated for your card. Without preparing, this happens while you
 play: the first sessions stutter, things show up late and less memory is left.
 
-- Before the first time: in the wizard, Shaders step, click "Prepare now". It takes a few
-  minutes. Do not open the game at the same time.
-- After playing once or twice: run "Prepare everything" in "Shaders and pipelines". The start of
-  your sessions gets much smoother.
-- After updating Project Alpha or your graphics driver: run "Prepare everything" again.
+- Before the first time: in the wizard, Shaders step, click "Prepare now" (the quick
+  preparation). It takes about 6 minutes. Do not open the game at the same time.
+- After playing once or twice: run the "Quick preparation" again in "Shaders and pipelines". It
+  builds what those sessions used, and the start of your sessions gets much smoother.
+- The "Full preparation" builds every pipeline the game has created (tens of thousands): it can
+  take half an hour or more; leave it running when there is time.
+- After updating Project Alpha or your graphics driver: run the preparation again.
 - You can stop whenever you want: next time it goes on from where it stopped.
 
 The "Learn more" button, in the Shaders step, explains it all at an easy pace.
@@ -103,7 +105,7 @@ saves.
 
 UPDATES
 -------
-The launcher tells you when there is a new version (it checks GitHub at most once a day, sending
+The launcher tells you when there is a new version (it checks GitHub at most once an hour, sending
 nothing about your PC). To update, download the new zip and extract it over the old folder.
 Then prepare the shaders again.
 

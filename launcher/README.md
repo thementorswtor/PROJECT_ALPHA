@@ -24,9 +24,39 @@ repository, when found, takes precedence. Nothing is built there and no Rust is 
 by victory.exe itself, on an explicit click with the size and source shown first (`get-dlss`: NVIDIA's
 GitHub, ~70 MB, to `%LOCALAPPDATA%\victory\nvidia-sdk`; `get-d3d12`: nuget.org, ~22 MB, to `D3D12\`
 beside victory.exe, or a message to move the folder when it cannot be written). New versions: the launcher
-releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once a day (User-Agent
+releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once an hour (User-Agent
 `ProjectAlpha-Launcher`, nothing about the PC), shown at the top as "Atualizar launcher"; nothing
 is downloaded or replaced. Session reports name the runtime by `victory.exe --version` when its log has no commit.
+
+**Releasing** (`.github/workflows/release.yml`). Bump `version` in `Cargo.toml` (and the
+manifest's `assemblyIdentity` in `build.rs`), merge, then push a tag with that version:
+`git tag v0.2.1 && git push alpha v0.2.1`. GitHub-hosted runners build both programs from the
+tagged commit, run the launcher's tests, sign them through SignPath when it is configured, package
+`ProjectAlpha-v<version>.zip` (the layout above), write `SHA256SUMS.txt`, attest build provenance
+(`gh attestation verify <file> -R thementorswtor/PROJECT_ALPHA`) and open a **draft** release
+to review and publish. A tag that is not the launcher's version fails; "Run workflow" makes a test
+build (artifact only). Why signing: the unsigned 0.2.0 was flagged by Windows Defender's
+machine-learning model (`Trojan:Win32/Wacatac.C!ml`) and SmartScreen; a signature carries the
+publisher's reputation from one release to the next. SignPath (free for open source, signpath.org)
+is turned on with the secret `SIGNPATH_API_TOKEN` and the variables `SIGNPATH_ORGANIZATION_ID`,
+`SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` (and optionally
+`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`). The workflow uploads a GitHub artifact holding only the
+two programs at its root (a zip); paste this artifact configuration into the SignPath project
+(it lives here, not as an .xml file, because the asset policy allows no .xml in the repository):
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="ProjectAlpha.exe">
+      <authenticode-sign description="Project Alpha Launcher" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+    <pe-file path="victory.exe">
+      <authenticode-sign description="Project Alpha runtime (victory.exe)" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
+```
 
 A standalone crate (its own `[workspace]` and `Cargo.lock`), not a member of the repository's
 workspace. It finds the repository from its own place (it is built in `<repo>\launcher\target\release`),
@@ -211,8 +241,8 @@ skippable.
   código-fonte" runs `git pull --ff-only` and builds (local changes that block it are reported,
   never discarded). A "Tudo pronto?" summary lists the game folder, victory.exe (included vX or
   built at commit), the upscaler, Direct3D 12, the controller and the settings, with JOGAR.
-- **Session reports** (`src/sessions.rs`, opt-in): off by default (no pre-ticked consent); a step
-  of the first-run wizard and a switch in Configurações turn them on, with a plain list of what is
+- **Session reports** (`src/sessions.rs`, opt-out): on by default; a step of the first-run
+  wizard and a switch in Configurações turn them off, with a plain list of what is
   sent, "Ver o que será enviado" (the last run's report, exactly as it would go) and "Apagar meus
   dados" (`DELETE <server>/v1/sessions/mine` with `{"install_id"}`). After a run the launcher started or followed, a
   report in the shape of `server/app/sessions.py` `SessionReport` goes gzip-compressed to
@@ -247,7 +277,7 @@ skippable.
   - The release zip: the newest launcher release newer than this version: "Atualizar launcher ·
     vX", which opens the release page. A launcher release is one whose assets hold
     `ProjectAlpha-<version>.zip` and whose tag is the launcher's version (`v0.2.0`); releases of
-    victory.exe alone (date tags) are skipped. Asked at most once a day; the release found is kept
+    victory.exe alone (date tags) are skipped. Asked at most once an hour; the release found is kept
     in project-alpha.json (`update_release`) so the notice stays until then.
 - **Exportar logs** (`src/report.rs`): a zip of the last run's logs and switches, the hardware,
   the recommendation, the settings and the history, with the folders and the user name replaced.

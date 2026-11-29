@@ -117,10 +117,34 @@ fn hairline(ui: &mut Ui, w: f32) {
     ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0_f32, white(0.09)));
 }
 
+/// Rows that belong together on one surface (instead of a stack of identical cards). `add`
+/// draws the rows edge to edge; each row but the first draws `row_rule` at its top.
+fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let back = ui.painter().add(egui::Shape::Noop);
+    let r = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.;
+        add(ui)
+    });
+    ui.painter().set(back, egui::Shape::Vec(glass::shapes(r.response.rect, RADIUS_CARD, &Style::CARD)));
+    r.inner
+}
+
+/// The rule between two rows of a `group`, from `indent` to the right edge.
+fn row_rule(p: &egui::Painter, r: Rect, indent: f32) {
+    p.line_segment([pos2(r.min.x + indent, r.min.y), pos2(r.max.x - 16., r.min.y)], Stroke::new(1.0_f32, white(0.07)));
+}
+
 impl App {
     pub fn draw(&mut self, ctx: &egui::Context) {
         let busy = self.running.is_some() || self.job.is_some() || self.detecting;
         ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { 250 }));
+        // Windows' "Show animations" can change while the launcher is open: looked at every 5 s
+        let now = ctx.input(|i| i.time);
+        let motion_key = egui::Id::new("motion-checked");
+        if ctx.data(|d| d.get_temp::<f64>(motion_key)).is_none_or(|at| now - at >= 5.) {
+            ctx.data_mut(|d| d.insert_temp(motion_key, now));
+            refresh_motion(ctx);
+        }
         if self.capture.is_some() {
             // a key being captured must not also type, tab or click
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))));
@@ -174,6 +198,12 @@ impl App {
             let tf = font(30., "bold");
             ui.painter().text(pos2(left, 46.), Align2::LEFT_CENTER, fit(ui, title, tf.clone(), title_right - left - 16.), tf, TEXT);
             let area = Rect::from_min_max(pos2(left, 86.), pos2(r.max.x - OUTER - 6., r.max.y - 66.));
+            // a page arrives: fades in and settles 8 px up (200 ms, ease-out); at once when
+            // Windows' animations are off
+            let t = appear(ctx, egui::Id::new(("page", self.page)), ARRIVE);
+            let area = area.translate(vec2(0., 8. * (1. - t)));
+            ui.scope(|ui| {
+            ui.set_opacity(t);
             match self.page {
                 Page::Play => self.play_page(ui, area),
                 Page::Pc => scrolled(self, ui, area, "pc", |me, ui, w| me.pc_page(ui, w)),
@@ -191,6 +221,7 @@ impl App {
                 Page::About => scrolled(self, ui, area, "about", |me, ui, w| me.about_page(ui, w)),
                 Page::Wizard => self.wizard_page(ui, area),
             }
+            });
             self.status_bar(ui, Rect::from_min_max(pos2(left, r.max.y - OUTER - 36.), pos2(r.max.x - OUTER - 30., r.max.y - OUTER)));
             self.toast(ui, r);
             self.resize_grips(ui, r);
@@ -313,7 +344,7 @@ impl App {
             let hit = ui.interact(rect, ui.id().with(id), Sense::click());
             let h = ui.ctx().animate_bool_with_time(ui.id().with((id, "h")), hit.hovered(), QUICK);
             let p = ui.painter().clone();
-            glass::paint(&p, rect, 15., &Style { fill: 0.10 + 0.06 * h, rim: 0.0, shine: 0.10, shadow: 0.3, ..Style::CARD });
+            glass::paint(&p, rect, 15., &Style { fill: 0.10 + 0.06 * h, rim: 0.0, shine: 0.10, shadow: 0.3, ..Style::GLASS });
             p.rect_filled(rect, 15., fade(tone, 0.16));
             glass::rim(&p, rect, 15., tone, 0.6 + 0.3 * h);
             dot(&p, pos2(rect.min.x + 15., rect.center().y), tone);
@@ -343,7 +374,12 @@ impl App {
             }
         }
         if let Some(j) = &self.job {
-            let label = format!("{} · {}", j.kind.label(), history::duration(j.started.elapsed().as_secs()));
+            // a preparation shows what is left once it knows; other tasks their elapsed time
+            let left = (j.kind == crate::jobs::Kind::Prep).then(|| self.prep.remaining(std::time::Instant::now())).flatten();
+            let label = match left {
+                Some(d) => format!("{} · {}", j.kind.label(), crate::prep::eta_short(d)),
+                None => format!("{} · {}", j.kind.label(), history::duration(j.started.elapsed().as_secs())),
+            };
             let page = if j.kind == crate::jobs::Kind::Prep { Page::Prep } else { Page::Checks };
             if chip_button(ui, label, WARNING, "pill-job") {
                 self.page = page;
@@ -425,8 +461,6 @@ impl App {
     }
 
     fn play_rows(&mut self, ui: &mut Ui, w: f32, checks: &[Check]) {
-        let gap = 16.;
-        let half = (w - gap) / 2.;
         let rh = 68.;
         if let Some(Ok(info)) = self.update.clone() {
             if let Some((tag, url)) = &info.release {
@@ -449,20 +483,27 @@ impl App {
         }
         if let Some(j) = &self.job {
             let r = take(ui, w, rh);
-            let last = self.job_log.back().cloned().unwrap_or_default();
+            let prep_text = (j.kind == crate::jobs::Kind::Prep).then(|| self.prep.text(std::time::Instant::now())).flatten();
+            let last = prep_text.unwrap_or_else(|| self.job_log.back().cloned().unwrap_or_default());
             let title = format!("{} · {}", j.title, history::duration(j.started.elapsed().as_secs()));
             let page = if j.kind == crate::jobs::Kind::Prep { Page::Prep } else { Page::Checks };
             if section_row(ui, r, "row-job", Icon::Refresh, &title, &last, Status { text: t!("Ver saída", "See output"), color: Some(WARNING) }, true) {
                 self.page = page;
             }
         }
-        let row = take(ui, w, rh);
-        let left = Rect::from_min_size(row.min, vec2(half, rh));
-        let right = Rect::from_min_size(pos2(row.min.x + half + gap, row.min.y), vec2(half, rh));
+        // what PLAY depends on: one list on one surface (not a grid of identical cards)
+        let lh = 58.;
+        let list = take(ui, w, lh * 4.);
+        glass::paint(ui.painter(), list, RADIUS_CARD, &Style::CARD);
+        for k in 1..4 {
+            let y = list.min.y + lh * k as f32;
+            ui.painter().line_segment([pos2(list.min.x + 58., y), pos2(list.max.x - 16., y)], Stroke::new(1.0_f32, white(0.07)));
+        }
+        let line = |k: usize| Rect::from_min_size(pos2(list.min.x, list.min.y + lh * k as f32), vec2(w, lh));
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let game_meta = if self.cfg.game_dir.is_empty() { tf!("Escolha a pasta com {}", "Choose the folder with {}", paths::GAME_EXE) } else { self.cfg.game_dir.clone() };
         let st = if game_ok { Status { text: t!("Pronto", "Ready"), color: Some(SUCCESS) } } else { Status { text: t!("Falta", "Missing"), color: Some(DANGER) } };
-        if section_row(ui, left, "row-game", Icon::Folder, t!("Jogo", "Game"), &game_meta, st, true) {
+        if list_row(ui, line(0), "row-game", Icon::Folder, t!("Jogo", "Game"), &game_meta, st) {
             self.page = Page::Settings;
         }
         let portable = self.install.as_ref().is_some_and(|i| i.portable());
@@ -477,12 +518,9 @@ impl App {
             _ => Status { text: t!("Falta", "Missing"), color: Some(DANGER) },
         };
         let exe_title = if portable { "victory.exe".to_string() } else { format!("victory.exe ({})", self.cfg.build) };
-        if section_row(ui, right, "row-exe", Icon::Server, &exe_title, &exe_meta, st, true) {
+        if list_row(ui, line(1), "row-exe", Icon::Server, &exe_title, &exe_meta, st) {
             self.page = Page::Checks;
         }
-        let row = take(ui, w, rh);
-        let left = Rect::from_min_size(row.min, vec2(half, rh));
-        let right = Rect::from_min_size(pos2(row.min.x + half + gap, row.min.y), vec2(half, rh));
         let recommended = self.rec.as_ref().is_some_and(|r| self.cfg.is_recommended(r));
         let set_meta = format!(
             "{} · DLSS {} · FG {} · mip {}{}{}",
@@ -494,7 +532,7 @@ impl App {
             if self.cfg.mnk { t!(" · teclado e mouse", " · keyboard and mouse") } else { "" }
         );
         let st = if recommended { Status { text: t!("Recomendado", "Recommended"), color: Some(SUCCESS) } } else { Status { text: t!("Alterado", "Changed"), color: Some(WARNING) } };
-        if section_row(ui, left, "row-set", Icon::Gear, t!("Configuração", "Settings"), &set_meta, st, true) {
+        if list_row(ui, line(2), "row-set", Icon::Gear, t!("Configuração", "Settings"), &set_meta, st) {
             self.page = Page::Pc;
         }
         let bad = checks.iter().filter(|c| c.level == Level::Bad).count();
@@ -502,7 +540,7 @@ impl App {
         let (txt, col) = if bad > 0 { (tf!("{bad} problema(s)", "{bad} problem(s)"), DANGER) } else if warn > 0 { (tf!("{warn} aviso(s)", "{warn} warning(s)"), WARNING) } else { (t!("Tudo certo", "All good").to_string(), SUCCESS) };
         let meta = checks.iter().filter(|c| c.level != Level::Ok).map(|c| c.title.clone()).collect::<Vec<_>>().join(", ");
         let meta = if meta.is_empty() { t!("Jogo, build, DLSS, RAM, paginação", "Game, build, DLSS, RAM, page file").to_string() } else { meta };
-        if section_row(ui, right, "row-checks", Icon::Shield, t!("Verificação", "Checks"), &meta, Status { text: &txt, color: Some(col) }, true) {
+        if list_row(ui, line(3), "row-checks", Icon::Shield, t!("Verificação", "Checks"), &meta, Status { text: &txt, color: Some(col) }) {
             self.page = Page::Checks;
         }
         if let Some(last) = self.history.first().cloned() {
@@ -641,7 +679,7 @@ impl App {
         if let Some(rec) = self.rec.clone() {
             if !rec.warnings.is_empty() {
                 heading(ui, w, t!("Avisos", "Warnings"));
-                glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(WARNING), |ui, iw| {
+                glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(WARNING), |ui, iw| {
                     ui.spacing_mut().item_spacing.y = 6.;
                     for warn in &rec.warnings {
                         para(ui, iw, &format!("• {warn}"), 13., WARNING);
@@ -661,13 +699,16 @@ impl App {
         let why = &rec.reasons;
         let mut changed = false;
         let idle = edit && self.running.is_none();
+        let first = std::cell::Cell::new(true);
         let row = |ui: &mut Ui, title: &str, list: &[(&str, &'static str)], value: &mut String, rec_value: &str, reason: &str, bw: f32| -> bool {
             let seg_w = (list.len() as f32 * bw + 6.).min(w * 0.6);
             let text_w = w - 44.;
             let h = 72. + text_height(ui, reason, 13., text_w);
             let r = take(ui, w, h);
             let p = ui.painter().clone();
-            glass::panel(&p, r);
+            if !first.replace(false) {
+                row_rule(&p, r, 22.);
+            }
             let tf = font(15.5, "semibold");
             let title_w = r.width() - seg_w - 60.;
             p.text(pos2(r.min.x + 22., r.min.y + 30.), Align2::LEFT_CENTER, fit(ui, title, tf.clone(), title_w), tf.clone(), TEXT);
@@ -688,6 +729,7 @@ impl App {
             }
             false
         };
+        group(ui, |ui| {
         let mut v = self.cfg.console.clone();
         let short_consoles = [("series-s", "Series S"), ("series-x", "Series X")];
         if row(ui, "Console", &short_consoles, &mut v, &s.console, &why.console, 96.) {
@@ -729,6 +771,7 @@ impl App {
             self.cfg.build = v;
             changed = true;
         }
+        });
         if changed {
             self.save_choices();
             self.refresh_paths();
@@ -1002,15 +1045,22 @@ impl App {
             return;
         }
         let busy = self.job.is_some();
-        for (k, c) in self.checks().into_iter().enumerate() {
+        let checks = self.checks();
+        group(ui, |ui| {
+        for (k, c) in checks.into_iter().enumerate() {
             let has_fix = c.fix != Fix::None;
             let fix_w = if has_fix { (text_width(ui, &c.fix_label, font(14., "semibold")) + 44.).max(120.) } else { 0. };
             let text_w = w - 64. - if has_fix { fix_w + 20. } else { 0. };
             let h = (48. + text_height(ui, &c.detail, 13., text_w)).max(66.);
             let r = take(ui, w, h);
             let p = ui.painter().clone();
-            let style = if c.level == Level::Bad { Style::CARD.rimmed(DANGER) } else { Style::CARD };
-            glass::paint(&p, r, RADIUS_CARD, &style);
+            if k > 0 {
+                row_rule(&p, r, 44.);
+            }
+            if c.level == Level::Bad {
+                // a problem lights its own line red, the rest of the list stays calm
+                p.rect_filled(r.shrink2(vec2(6., 4.)), RADIUS_MD, fade(DANGER, 0.10));
+            }
             let col = level_color(c.level);
             dot(&p, pos2(r.min.x + 26., r.min.y + 26.), col);
             p.text(pos2(r.min.x + 44., r.min.y + 26.), Align2::LEFT_CENTER, &c.title, font(15., "semibold"), TEXT);
@@ -1023,6 +1073,7 @@ impl App {
                 }
             }
         }
+        });
     }
 
     fn checks_page(&mut self, ui: &mut Ui, w: f32) {
@@ -1082,8 +1133,20 @@ impl App {
                 },
             }
             if self.job.is_some() {
+                // a preparation shows its phase, count and remaining time, and fills the bar
+                // with the real fraction; other tasks keep the moving bar
+                let prep = self.job.as_ref().is_some_and(|j| j.kind == crate::jobs::Kind::Prep);
+                if prep {
+                    if let Some(text) = self.prep.text(std::time::Instant::now()) {
+                        let r = take(ui, w, 20.);
+                        let f = font(13.5, "semibold");
+                        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, fit(ui, &text, f.clone(), w), f, TEXT_MUTED);
+                    }
+                    // the countdown moves between victory.exe's lines
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
                 let pr = take(ui, w, 6.);
-                progress(ui.painter(), pr, None, ui.input(|i| i.time) as f32);
+                progress(ui.painter(), pr, if prep { self.prep.fraction() } else { None }, ui.input(|i| i.time) as f32);
             }
             let r = take(ui, w, 250.);
             ui.painter().rect_filled(r, RADIUS_MD, INSET);
@@ -1112,9 +1175,16 @@ impl App {
         }
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let idle = self.job.is_none() && self.running.is_none() && game_ok;
-        for (k, cmd) in cmds.iter().enumerate() {
+        // the quick preparation first (it needs both commands), then victory.exe's own
+        let mut options: Vec<&str> = Vec::new();
+        if cmds.contains(&"shaders") && cmds.contains(&"warm") {
+            options.push("quick");
+        }
+        options.extend(cmds.iter().copied());
+        for (k, cmd) in options.iter().enumerate() {
             let (title, desc) = match *cmd {
-                "preload" => (t!("Preparar tudo (preload)", "Prepare everything (preload)"), t!("shaders e depois warm sobre a pasta do jogo, mais as pipelines do carregamento guardadas na biblioteca que os inícios usam. O mesmo que o PRELOAD SHADERS do menu F1. Pode demorar.", "shaders and then warm over the game folder, plus the loading pipelines kept in the library the starts use. The same as the F1 menu's PRELOAD SHADERS. It can take a while.")),
+                "quick" => (t!("Preparação rápida (recomendado)", "Quick preparation (recommended)"), t!("Traduz os shaders e monta só as pipelines que o jogo já usou nas suas sessões. Leva uns 6 minutos (medido numa RTX 4060; depende do processador) e cobre o que você já jogou; lugares novos compilam na primeira vez que aparecem.", "Translates the shaders and builds only the pipelines the game has used in your sessions. It takes about 6 minutes (measured on an RTX 4060; it depends on the processor) and covers what you have played; new places compile the first time they show up.")),
+                "preload" => (t!("Preparação completa (preload)", "Full preparation (preload)"), t!("Shaders e todas as pipelines que o jogo já criou (dezenas de milhares), mais as do carregamento na biblioteca que os inícios usam. O mesmo que o PRELOAD SHADERS do menu F1. Pode levar meia hora ou mais.", "Shaders and every pipeline the game has ever created (tens of thousands), plus the loading ones in the library the starts use. The same as the F1 menu's PRELOAD SHADERS. It can take half an hour or more.")),
                 "shaders" => (t!("Só os shaders", "Only the shaders"), t!("Traduz todos os shaders do jogo para o cache: alguns minutos, uma vez por mudança do tradutor.", "Translates all of the game's shaders into the cache: a few minutes, once per translator change.")),
                 _ => (t!("Só as pipelines (warm)", "Only the pipelines (warm)"), t!("Cria no cache do driver as pipelines que as sessões anteriores anotaram (VICTORY_PIPELINE_BOOK=1). Continua de onde parou.", "Creates in the driver's cache the pipelines earlier sessions noted (VICTORY_PIPELINE_BOOK=1). Continues where it stopped.")),
             };
@@ -1127,7 +1197,11 @@ impl App {
             para_at(&p, pos2(r.min.x + 22., r.min.y + 42.), text_w, desc, 13., TEXT_MUTED);
             let b = Rect::from_min_size(pos2(r.max.x - 20. - 156., r.center().y - 20.), vec2(156., 40.));
             if button(ui, b, ("prep", k), t!("Iniciar", "Start"), if k == 0 { Kind::Primary } else { Kind::Secondary }, idle, Some(Icon::Play)) {
-                self.start_prep(cmd);
+                if *cmd == "quick" {
+                    self.start_prep_quick();
+                } else {
+                    self.start_prep(cmd);
+                }
             }
         }
         if !game_ok {
@@ -1436,7 +1510,7 @@ impl App {
             });
         }
         heading(ui, w, t!("Tudo pronto?", "All set?"));
-        self.summary_card(ui, w, true);
+        self.summary_card(ui, w);
         if self.job.is_some() || !self.job_log.is_empty() {
             self.job_panel(ui, w);
         }
@@ -1603,7 +1677,7 @@ impl App {
     }
 
     /// "Tudo pronto": game, victory.exe, upscaler, D3D12, controller, settings; Jogar.
-    fn summary_card(&mut self, ui: &mut Ui, w: f32, play: bool) {
+    fn summary_card(&mut self, ui: &mut Ui, w: f32) {
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let exe = match (&self.install, self.exe_present()) {
             (Some(i), true) if i.portable() => tf!("incluído na versão ({})", "included in the release ({})", self.runtime_version.clone().unwrap_or_else(|| "?".into())),
@@ -1629,8 +1703,8 @@ impl App {
             (t!("Controle", "Controller"), pad, true),
             (t!("Configurações", "Settings"), settings, true),
         ];
-        let can = self.running.is_none() && self.hw.is_some() && game_ok && self.exe_present();
-        let mut go = false;
+        // No PLAY here: playing belongs to Jogar and to the wizard's last step, after the shaders
+        // (PRODUCT.md: one step at a time, nothing that skips ahead).
         glass_card(ui, w, |ui, iw| {
             ui.spacing_mut().item_spacing.y = 8.;
             for (k, v, ok) in &rows {
@@ -1640,19 +1714,12 @@ impl App {
                 p.text(pos2(r.min.x + 20., r.center().y), Align2::LEFT_CENTER, *k, font(13.5, "semibold"), TEXT);
                 p.text(pos2(r.min.x + 180., r.center().y), Align2::LEFT_CENTER, fit(ui, v, font(13., "regular"), iw - 190.), font(13., "regular"), TEXT_MUTED);
             }
-            if play {
-                let r = take(ui, iw, 50.);
-                go = button_font(ui, Rect::from_min_size(r.min, vec2(200., 48.)), "setup-play", t!("JOGAR", "PLAY"), Kind::Primary, can, Some(Icon::Play), font(16., "black"), 1.2);
-            }
         });
-        if go {
-            self.play(ui.ctx());
-        }
     }
 
     // ------------------------------------------------------------------ session reports
 
-    /// The consent switch (off by default), what is sent, the preview, "Apagar meus dados".
+    /// The session-report switch (on by default), what is sent, the preview, "Apagar meus dados".
     fn sessions_card(&mut self, ui: &mut Ui, w: f32) {
         let mut on = self.cfg.share_sessions;
         let mut act = None;
@@ -1665,8 +1732,8 @@ impl App {
                 &mut on,
                 t!("Enviar relatórios das sessões para ajudar a otimizar o Project Alpha", "Send session reports to help optimize Project Alpha"),
                 t!(
-                    "Desligado até você ligar. Depois de cada sessão vai para o servidor do projeto: o hardware (GPU, VRAM, RAM, CPU, Windows), as configurações usadas, o tipo de controle, a duração, o motivo do fim, o FPS, a VRAM usada e um trecho do log (avisos, erros e o final). Sem nome de usuário, nome do PC, pastas ou e-mails: são trocados por marcadores antes de sair.",
-                    "Off until you turn it on. After each session it goes to the project's server: the hardware (GPU, VRAM, RAM, CPU, Windows), the settings used, the controller type, the duration, why it ended, the FPS, the VRAM used and part of the log (warnings, errors and the end). No user name, PC name, folders or e-mails: they are replaced by placeholders before anything leaves."
+                    "Ligado por padrão; desligue quando quiser. Depois de cada sessão vai para o servidor do projeto: o hardware (GPU, VRAM, RAM, CPU, Windows), as configurações usadas, o tipo de controle, a duração, o motivo do fim, o FPS, a VRAM usada e um trecho do log (avisos, erros e o final). Sem nome de usuário, nome do PC, pastas ou e-mails: são trocados por marcadores antes de sair.",
+                    "On by default; turn it off any time. After each session it goes to the project's server: the hardware (GPU, VRAM, RAM, CPU, Windows), the settings used, the controller type, the duration, why it ended, the FPS, the VRAM used and part of the log (warnings, errors and the end). No user name, PC name, folders or e-mails: they are replaced by placeholders before anything leaves."
                 ),
             ) {
                 act = Some(0);
@@ -1715,7 +1782,7 @@ impl App {
             app::VERSION
         );
         let cover_tex = self.art.cover.clone();
-        glass::glass_card_styled(ui, w, 24., Style::CARD, |ui, iw| {
+        glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD, |ui, iw| {
             let img = if iw > 640. { 200. } else { 140. };
             let tx = img + 28.;
             let tw = iw - tx;
@@ -1757,7 +1824,7 @@ impl App {
 
     fn advanced_page(&mut self, ui: &mut Ui, w: f32) {
         let w = w.min(1040.);
-        glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(WARNING), |ui, iw| {
+        glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(WARNING), |ui, iw| {
             let r = take(ui, iw, 24.);
             icon(ui.painter(), Icon::Warning, pos2(r.min.x + 9., r.center().y), 17., WARNING);
             ui.painter().text(pos2(r.min.x + 28., r.center().y), Align2::LEFT_CENTER, t!("Para quem sabe o que está mudando", "For those who know what they are changing"), font(15., "semibold"), WARNING);
@@ -2062,17 +2129,13 @@ impl App {
     /// The wizard's Seu PC step: the AI sets the settings and the switches itself (only what is
     /// within this PC's rules), with what changed and why, and an undo.
     fn ai_wizard_card(&mut self, ui: &mut Ui, w: f32) {
-        glass_card(ui, w, |ui, iw| {
-            let r = take(ui, iw, 26.);
-            icon(ui.painter(), Icon::Sparkle, pos2(r.min.x + 10., r.center().y), 18., ACCENT);
-            ui.painter().text(pos2(r.min.x + 30., r.center().y), Align2::LEFT_CENTER, t!("Configurar com IA", "Set up with AI"), font(16., "semibold"), TEXT);
-            ui.add_space(-4.);
-            para(ui, iw, t!("O Claude (Anthropic) lê o hardware e as configurações abaixo e ajusta sozinho as configurações e as variáveis do VIctory, com o motivo de cada uma. O que passar das regras seguras deste PC não é aplicado. Opcional: sem internet, as regras do launcher continuam valendo.", "Claude (Anthropic) reads the hardware and the settings below and sets the settings and VIctory's variables itself, with the reason for each. Anything above this PC's safe rules is not applied. Optional: without the internet, the launcher's rules stay in charge."), 13., TEXT_MUTED);
-        });
+        // no box and no title of its own: the button already says what it does; one line says
+        // what happens (PRODUCT.md: the why in one sentence)
+        para(ui, w, t!("Opcional: o Claude ajusta as configurações e as variáveis para este PC e explica cada uma. O que passar das regras seguras não é aplicado.", "Optional: Claude adjusts the settings and variables for this PC and explains each one. Anything above the safe rules is not applied."), 13., TEXT_MUTED);
         self.ai_ask_section(ui, w, true);
         let Some(res) = self.ai_applied.clone() else { return };
         let mut undo = false;
-        glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(SUCCESS), |ui, iw| {
+        glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(SUCCESS), |ui, iw| {
             ui.spacing_mut().item_spacing.y = 8.;
             para(ui, iw, &res.summary, 14., TEXT);
             let applied: Vec<&crate::ai::Item> = res.items.iter().filter(|i| i.checked).collect();
@@ -2118,7 +2181,9 @@ impl App {
             (false, true) => t!("Configurar com IA", "Set up with AI"),
             (false, false) => t!("Pedir recomendação", "Ask for a recommendation"),
         };
-        if button(ui, Rect::from_min_size(r.min, vec2(250., 44.)), "ai-ask", label, Kind::Primary, ready, Some(Icon::Sparkle)) {
+        // in the wizard "Próximo" is the screen's one primary action; the AI is an option
+        let kind = if auto { Kind::Secondary } else { Kind::Primary };
+        if button(ui, Rect::from_min_size(r.min, vec2(250., 44.)), "ai-ask", label, kind, ready, Some(Icon::Sparkle)) {
             self.ai_auto = auto;
             self.ai_applied = None;
             self.ai_ask();
@@ -2164,7 +2229,7 @@ impl App {
             None => {}
             Some(Err(f)) => {
                 let t = f.text(en);
-                glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(WARNING), |ui, iw| {
+                glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(WARNING), |ui, iw| {
                     para(ui, iw, &t, 13.5, WARNING);
                     let r = take(ui, iw, 38.);
                     retry = button(ui, Rect::from_min_size(r.min, vec2(160., 38.)), "ai-retry", t!("Tentar de novo", "Try again"), Kind::Secondary, true, Some(Icon::Refresh));
@@ -2569,7 +2634,7 @@ impl App {
             para(ui, w, &t, 13., if l == Level::Ok { TEXT_MUTED } else { level_color(l) });
         }
         if let Some(e) = self.binds_error.clone() {
-            glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(WARNING), |ui, iw| {
+            glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(WARNING), |ui, iw| {
                 para(ui, iw, &tf!("O arquivo atual não é lido pelo jogo ({e}): o teclado e mouse ficaria desligado. A tela mostra o padrão; Salvar substitui o arquivo.", "The current file does not read in the game ({e}): keyboard and mouse would stay off. The screen shows the defaults; Save replaces the file."), 13., WARNING);
             });
         }
@@ -2594,7 +2659,7 @@ impl App {
         // conflicts
         let conflicts = keys::conflicts(&self.binds);
         if !conflicts.is_empty() {
-            glass::glass_card_styled(ui, w, 20., Style::CARD.rimmed(WARNING), |ui, iw| {
+            glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(WARNING), |ui, iw| {
                 ui.spacing_mut().item_spacing.y = 6.;
                 para(ui, iw, t!("Teclas em mais de um controle (as duas ações disparam juntas):", "Keys on more than one control (both actions fire together):"), 13.5, WARNING);
                 for (k, cs) in &conflicts {
@@ -2670,7 +2735,7 @@ impl App {
                     let resp = ui.interact(rect, id, Sense::hover());
                     let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), QUICK);
                     let warn = conflicted.contains(&k);
-                    glass::paint(&p, rect, 14., &Style { fill: 0.13 + 0.05 * h, rim: 0.34, shine: 0.12, shadow: 0.25, ..Style::CARD });
+                    glass::paint(&p, rect, 14., &Style { fill: 0.13 + 0.05 * h, rim: 0.34, shine: 0.12, shadow: 0.25, ..Style::GLASS });
                     if warn {
                         p.rect_filled(rect, 14., fade(WARNING, 0.18));
                         glass::rim(&p, rect, 14., WARNING, 0.7);
@@ -2724,25 +2789,62 @@ impl App {
         let steps: [&str; 7] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Instalação", "Setup"), t!("Verificação", "Checks"), "Shaders", t!("Relatórios", "Reports"), t!("Pronto", "Ready")];
         let last = steps.len() - 1;
         let step = self.wizard_step.min(last);
+        // the steps: a rail, not seven boxes. Done = a check on green, current = the accent
+        // ring and the only bright label, ahead = a faint number. The rail's lit part follows
+        // the step (egui's own transition, so it is instant when animations are off).
         let p = ui.painter().clone();
-        let bar = Rect::from_min_size(pos2(area.min.x, area.min.y + 4.), vec2(area.width(), 40.));
-        let sw = (bar.width() - 10. * last as f32) / steps.len() as f32;
-        for (k, s) in steps.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(bar.min.x + (sw + 10.) * k as f32, bar.min.y), vec2(sw, 40.));
-            let (tone, fill) = if k < step { (SUCCESS, 0.10) } else if k == step { (ACCENT, 0.20) } else { (TEXT_FAINT, 0.06) };
-            glass::paint(&p, r, 20., &Style { fill, rim: if k == step { 0.5 } else { 0.22 }, shine: 0.08, shadow: 0.3, ..Style::CARD });
-            let c = pos2(r.min.x + 22., r.center().y);
-            p.circle_filled(c, 11., fade(tone, if k <= step { 0.9 } else { 0.35 }));
-            if k < step {
-                icon(&p, Icon::Check, c, 12., Color32::from_rgb(0x10, 0x20, 0x18));
-            } else {
-                p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), font(12., "bold"), if k == step { Color32::from_rgb(0x2a, 0x0a, 0x30) } else { TEXT });
+        let bar = Rect::from_min_size(pos2(area.min.x, area.min.y + 2.), vec2(area.width(), 34.));
+        let col = bar.width() / steps.len() as f32;
+        let cy = bar.center().y;
+        let centre = |k: usize| pos2(bar.min.x + 13. + col * k as f32, cy);
+        let lit = ui.ctx().animate_value_with_time(egui::Id::new("wiz-rail"), step as f32, 0.25);
+        let label_font = |k: usize| if k == step { font(13.5, "bold") } else { font(13., "semibold") };
+        let labels: Vec<(String, f32)> = steps
+            .iter()
+            .enumerate()
+            .map(|(k, s)| {
+                let l = fit(ui, s, label_font(k), col - 40.);
+                let w = text_width(ui, &l, label_font(k));
+                (l, w)
+            })
+            .collect();
+        // the rail runs from each label's end to the next circle; lit up to the current step
+        for k in 0..last {
+            let a = centre(k).x + 22. + labels[k].1 + 10.;
+            let b = centre(k + 1).x - 16.;
+            if b <= a {
+                continue;
             }
-            let f = font(13.5, "semibold");
-            p.text(pos2(r.min.x + 42., r.center().y), Align2::LEFT_CENTER, fit(ui, s, f.clone(), sw - 52.), f, if k == step { TEXT } else { TEXT_MUTED });
+            p.line_segment([pos2(a, cy), pos2(b, cy)], Stroke::new(2.0_f32, white(0.10)));
+            let f = (lit - k as f32).clamp(0., 1.);
+            if f > 0. {
+                p.line_segment([pos2(a, cy), pos2(a + (b - a) * f, cy)], Stroke::new(2.0_f32, fade(SUCCESS, 0.7)));
+            }
         }
-        let body = Rect::from_min_max(pos2(area.min.x, bar.max.y + 16.), pos2(area.max.x, area.max.y - 60.));
+        for (k, _) in steps.iter().enumerate() {
+            let c = centre(k);
+            if k < step {
+                p.circle_filled(c, 11., SUCCESS);
+                icon(&p, Icon::Check, c, 12., Color32::from_rgb(0x0e, 0x24, 0x18));
+            } else if k == step {
+                p.circle_filled(c, 15., fade(ACCENT, 0.18));
+                p.circle_filled(c, 11., ACCENT);
+                p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), font(12., "bold"), Color32::from_rgb(0x2a, 0x0a, 0x30));
+            } else {
+                p.circle_filled(c, 11., Color32::from_rgb(0x1e, 0x14, 0x28));
+                p.circle_stroke(c, 11., Stroke::new(1.0_f32, white(0.22)));
+                p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), font(12., "bold"), TEXT_FAINT);
+            }
+            let color = if k == step { TEXT } else if k < step { TEXT_MUTED } else { TEXT_FAINT };
+            p.text(pos2(c.x + 22., cy), Align2::LEFT_CENTER, labels[k].0.clone(), label_font(k), color);
+        }
+        let body = Rect::from_min_max(pos2(area.min.x, bar.max.y + 18.), pos2(area.max.x, area.max.y - 60.));
         let wiz_id = format!("wiz-{step}");
+        // a step arrives the way a page does
+        let t = appear(ui.ctx(), egui::Id::new(("wiz-step", step)), ARRIVE);
+        let body = body.translate(vec2(0., 8. * (1. - t)));
+        let old_opacity = ui.opacity();
+        ui.set_opacity(old_opacity * t);
         scrolled(self, ui, body, &wiz_id, |me, ui, w| match step {
             0 => me.wizard_game(ui, w),
             1 => {
@@ -2775,25 +2877,30 @@ impl App {
             _ => {
                 let w = w.min(940.);
                 let ok = me.hw.is_some() && crate::checks::worst(&me.checks()) != Level::Bad;
-                let text = if ok {
-                    t!("Tudo pronto. Aperte JOGAR. No jogo, F1 abre o menu de configurações do VIctory (SAVE AND RESTART reinicia por este launcher) e F3 mostra as estatísticas.", "All set. Press PLAY. In the game, F1 opens VIctory's settings menu (SAVE AND RESTART restarts through this launcher) and F3 shows the statistics.")
+                // the last step says it in a title and one line, not in a box
+                let (title, text) = if ok {
+                    (t!("Tudo pronto", "All set"), t!("Aperte JOGAR. No jogo, F1 abre o menu de configurações do VIctory (SAVE AND RESTART reinicia por este launcher) e F3 mostra as estatísticas.", "Press PLAY. In the game, F1 opens VIctory's settings menu (SAVE AND RESTART restarts through this launcher) and F3 shows the statistics."))
                 } else {
-                    t!("Ainda há itens em vermelho na Verificação. Você pode concluir o assistente e corrigir depois.", "There are still red items in Checks. You can finish the wizard and fix them later.")
+                    (t!("Quase lá", "Almost there"), t!("Ainda há itens em vermelho na Verificação. Você pode concluir o assistente e corrigir depois.", "There are still red items in Checks. You can finish the wizard and fix them later."))
                 };
-                glass_card(ui, w, |ui, iw| {
-                    para(ui, iw, text, 15., if ok { TEXT } else { WARNING });
-                });
-                me.summary_card(ui, w, false);
+                let r = take(ui, w, 34.);
+                ui.painter().text(pos2(r.min.x + 2., r.center().y), Align2::LEFT_CENTER, title, font(24., "bold"), if ok { TEXT } else { WARNING });
+                para(ui, w, text, 14., TEXT_MUTED);
+                me.summary_card(ui, w);
             }
         });
+        ui.set_opacity(old_opacity);
+        // the footer: Back on the left (a real button, with its arrow); on the right the way
+        // forward, with "skip" as the quiet option beside it
         let foot = Rect::from_min_max(pos2(area.min.x, area.max.y - 46.), area.max);
-        if step > 0 && button(ui, Rect::from_min_size(foot.min, vec2(116., 44.)), "wiz-back", t!("Voltar", "Back"), Kind::Ghost, true, None) {
+        if step > 0 && button(ui, Rect::from_min_size(foot.min, vec2(128., 44.)), "wiz-back", t!("Voltar", "Back"), Kind::Secondary, true, Some(Icon::Back)) {
             self.wizard_step -= 1;
         }
-        if step < last && button(ui, Rect::from_min_size(pos2(foot.min.x + 126., foot.min.y), vec2(180., 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
+        let next = Rect::from_min_size(pos2(foot.max.x - 190., foot.min.y), vec2(190., 44.));
+        let skip_w = text_width(ui, t!("Pular assistente", "Skip the wizard"), font(14., "semibold")) + 44.;
+        if step < last && button(ui, Rect::from_min_size(pos2(next.min.x - 12. - skip_w, foot.min.y), vec2(skip_w, 44.)), "wiz-skip", t!("Pular assistente", "Skip the wizard"), Kind::Ghost, true, None) {
             self.finish_wizard();
         }
-        let next = Rect::from_min_size(pos2(foot.max.x - 190., foot.min.y), vec2(190., 44.));
         match step {
             0 => {
                 let ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
@@ -2836,6 +2943,8 @@ impl App {
             glass_card(ui, w, |ui, iw| para(ui, iw, t!("Este victory.exe não tem o comando de preparação: o jogo vai traduzir os shaders enquanto roda (as primeiras sessões travam mais). Pode seguir.", "This victory.exe has no preparation command: the game will translate the shaders while it runs (the first sessions stutter more). You can go on."), 13.5, WARNING));
             return;
         }
+        // the quick preparation when this victory.exe has both of its commands
+        let quick = cmds.contains(&"shaders") && cmds.contains(&"warm");
         let cmd = if cmds.contains(&"preload") { "preload" } else { "shaders" };
         let game_ok = paths::valid_game(std::path::Path::new(&self.cfg.game_dir));
         let idle = self.job.is_none() && self.running.is_none() && game_ok;
@@ -2844,7 +2953,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.;
             let r = take(ui, iw, 24.);
             ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Preparar os shaders agora (recomendado)", "Prepare the shaders now (recommended)"), font(15.5, "semibold"), TEXT);
-            para(ui, iw, t!("Leva alguns minutos (depende mais do processador) e só precisa de novo depois de atualizar o tradutor ou o driver de vídeo. Pode parar quando quiser: da próxima vez continua de onde parou. Dá para avançar no assistente enquanto prepara; só não abra o jogo junto.", "It takes a few minutes (mostly up to the processor) and is only needed again after updating the translator or the graphics driver. You can stop whenever you want: next time it goes on from where it stopped. You can move on in the wizard while it prepares; just do not open the game at the same time."), 13., TEXT_MUTED);
+            para(ui, iw, t!("Traduz os shaders e monta as pipelines que o jogo já usou nas suas sessões: leva uns 6 minutos (depende do processador) e só precisa de novo depois de atualizar o tradutor ou o driver de vídeo. Pode parar quando quiser: da próxima vez continua de onde parou. Dá para avançar no assistente enquanto prepara; só não abra o jogo junto.", "Translates the shaders and builds the pipelines the game has used in your sessions: it takes about 6 minutes (it depends on the processor) and is only needed again after updating the translator or the graphics driver. You can stop whenever you want: next time it goes on from where it stopped. You can move on in the wizard while it prepares; just do not open the game at the same time."), 13., TEXT_MUTED);
             let r = take(ui, iw, 44.);
             let start = button(ui, Rect::from_min_size(r.min, vec2(230., 44.)), "wiz-prep", t!("Preparar agora", "Prepare now"), Kind::Primary, idle, Some(Icon::Play));
             let flip = toggle_row(ui, iw, "wiz-prep-light", &mut light, t!("Deixar metade da CPU livre", "Leave half of the CPU free"), t!("Demora mais, mas o PC continua usável enquanto prepara.", "Takes longer, but the PC stays usable while it prepares."));
@@ -2855,12 +2964,16 @@ impl App {
             self.save();
         }
         if start {
-            self.start_prep(cmd);
+            if quick {
+                self.start_prep_quick();
+            } else {
+                self.start_prep(cmd);
+            }
         }
         if !game_ok {
             para(ui, w, t!("Escolha a pasta do jogo primeiro (passo 1).", "Choose the game folder first (step 1)."), 13., WARNING);
         }
-        para(ui, w, t!("Depois de jogar uma ou duas vezes, rode \"Preparar tudo\" em Shaders e pipelines: aí ele também monta as pipelines que as sessões anotaram, e o início fica ainda mais liso.", "After playing once or twice, run \"Prepare everything\" in Shaders and pipelines: then it also builds the pipelines the sessions noted, and the start gets smoother still."), 12.5, TEXT_FAINT);
+        para(ui, w, t!("Depois de jogar uma ou duas vezes, rode a preparação rápida de novo em Shaders e pipelines: ela passa a montar também o que essas sessões usaram. A preparação completa, com todas as pipelines, fica lá para quando houver tempo.", "After playing once or twice, run the quick preparation again in Shaders and pipelines: it then also builds what those sessions used. The full preparation, with every pipeline, is there for when there is time."), 12.5, TEXT_FAINT);
         if self.job.is_some() || self.job_result.is_some() {
             self.job_panel(ui, w);
         }
@@ -2906,10 +3019,10 @@ impl App {
             (
                 t!("O jeito mais liso de jogar", "The smoothest way to play"),
                 &[
-                    t!("1. Antes da primeira vez: clique em Preparar agora, aqui. Leva alguns minutos. Não abra o jogo ao mesmo tempo (os dois juntos esgotam a memória). Se precisar parar, pode: da próxima vez continua de onde parou.", "1. Before the first time: click Prepare now, here. It takes a few minutes. Do not open the game at the same time (both together run out of memory). If you need to stop, you can: next time it goes on from where it stopped."),
+                    t!("1. Antes da primeira vez: clique em Preparar agora, aqui. Leva uns 6 minutos. Não abra o jogo ao mesmo tempo (os dois juntos esgotam a memória). Se precisar parar, pode: da próxima vez continua de onde parou.", "1. Before the first time: click Prepare now, here. It takes about 6 minutes. Do not open the game at the same time (both together run out of memory). If you need to stop, you can: next time it goes on from where it stopped."),
                     t!("2. Jogue uma ou duas sessões. Durante o jogo, o Project Alpha anota quais pipelines o jogo realmente usa.", "2. Play once or twice. While you play, Project Alpha notes which pipelines the game really uses."),
-                    t!("3. Depois rode \"Preparar tudo\" em Shaders e pipelines. Ele monta antes as pipelines anotadas, e o começo das próximas sessões fica bem mais liso.", "3. Then run \"Prepare everything\" in Shaders and pipelines. It builds the noted pipelines ahead of time, and the start of the next sessions gets much smoother."),
-                    t!("4. Depois de atualizar o Project Alpha ou o driver de vídeo: rode \"Preparar tudo\" de novo, pelo launcher ou no jogo com F1 → PRELOAD SHADERS (o jogo fecha, prepara numa janela e abre de novo sozinho).", "4. After updating Project Alpha or the graphics driver: run \"Prepare everything\" again, from the launcher or in the game with F1 → PRELOAD SHADERS (the game closes, prepares in a window and opens again by itself)."),
+                    t!("3. Depois rode a \"Preparação rápida\" de novo em Shaders e pipelines. Ela monta antes as pipelines que essas sessões usaram, em uns 6 minutos, e o começo das próximas sessões fica bem mais liso. A \"Preparação completa\" monta todas as que o jogo já criou (dezenas de milhares): bom para deixar rodando quando houver tempo.", "3. Then run the \"Quick preparation\" again in Shaders and pipelines. It builds ahead of time the pipelines those sessions used, in about 6 minutes, and the start of the next sessions gets much smoother. The \"Full preparation\" builds every one the game has created (tens of thousands): good to leave running when there is time."),
+                    t!("4. Depois de atualizar o Project Alpha ou o driver de vídeo: rode a preparação de novo, pelo launcher ou no jogo com F1 → PRELOAD SHADERS (essa é a completa: o jogo fecha, prepara numa janela e abre de novo sozinho).", "4. After updating Project Alpha or the graphics driver: run the preparation again, from the launcher or in the game with F1 → PRELOAD SHADERS (that one is the full one: the game closes, prepares in a window and opens again by itself)."),
                     t!("Dicas: com 16 GB de RAM, feche o navegador e outros programas pesados antes de preparar e antes de jogar. Para usar o PC enquanto prepara, ligue \"Deixar metade da CPU livre\": demora mais, mas o PC não fica lento.", "Tips: with 16 GB of RAM, close the browser and other heavy programs before preparing and before playing. To use the PC while it prepares, turn on \"Leave half of the CPU free\": it takes longer, but the PC does not slow down."),
                 ],
             ),

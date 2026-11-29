@@ -34,6 +34,7 @@ mod launch;
 mod pad;
 mod padart;
 mod paths;
+mod prep;
 mod report;
 mod rules;
 mod saves;

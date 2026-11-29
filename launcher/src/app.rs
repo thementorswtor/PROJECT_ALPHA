@@ -20,7 +20,7 @@ pub const SCARLETTPORT_URL: &str = "https://github.com/ZigZagBoi1/ScarlettPort";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const JOB_LINES: usize = 400;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
     Play,
     Pc,
@@ -227,6 +227,8 @@ pub struct App {
     restart_watch: Option<(Instant, SystemTime, u32)>,
     pub job: Option<Job>,
     pub job_log: VecDeque<String>,
+    /// A preparation's phase, count and remaining time, read from its output.
+    pub prep: crate::prep::Progress,
     pub job_result: Option<(bool, String)>,
     /// victory.exe's subcommands, and the exe they were asked from.
     pub commands: Vec<String>,
@@ -364,6 +366,10 @@ pub fn initial_config() -> (Config, bool) {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+        // --screenshot shows every page in its final state, not halfway through a fade
+        if std::env::args().any(|a| a == "--screenshot") {
+            crate::theme::freeze_motion();
+        }
         crate::theme::install(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let (tx, rx) = channel();
@@ -396,6 +402,7 @@ impl App {
             restart_watch: None,
             job: None,
             job_log: VecDeque::new(),
+            prep: Default::default(),
             job_result: None,
             commands: Vec::new(),
             commands_for: None,
@@ -479,7 +486,7 @@ impl App {
         // this launcher runs `victory.exe --help` itself, which would look like a game). Not in
         // a screenshot run, which must leave the history alone.
         if app.shot.is_none() {
-            if let Some(pid) = hw::victory_running().into_iter().next() {
+            if let Some(pid) = hw::game_running().into_iter().next() {
                 app.attach(pid, launch::newest_log_since(SystemTime::UNIX_EPOCH), false);
             }
         }
@@ -626,10 +633,13 @@ impl App {
     }
 
     /// Time to ask GitHub again: a repository every hour (its commits; a few of GitHub's 60
-    /// requests an hour), a release folder once a day (kept across starts).
+    /// requests an hour), a release folder once an hour too (kept across starts).
     pub fn update_due(&self) -> bool {
+        // A release folder once asked at most once a day: a release published after that ask
+        // went unnoticed for up to a day (0.2.1 did not see 0.2.2). One request an hour is still
+        // far under GitHub's 60, and carries nothing about the PC.
         if self.install.as_ref().is_some_and(|i| i.portable()) {
-            config::now_unix().saturating_sub(self.cfg.update_checked_at) >= 86_400
+            config::now_unix().saturating_sub(self.cfg.update_checked_at) >= 3600
         } else {
             self.update_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600))
         }
@@ -1665,6 +1675,7 @@ impl App {
             return;
         }
         self.job_log.clear();
+        self.prep = Default::default();
         self.job_result = None;
         self.set_status(format!("{title}..."), Level::Ok);
         let tx = self.tx.clone();
@@ -1683,6 +1694,28 @@ impl App {
         if let Some(j) = &self.job {
             j.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// The quick preparation: the shaders translated, then only the pipelines earlier sessions
+    /// drew with (`warm --used`, the list in early-pipelines.txt), instead of every pipeline
+    /// the title ever created. Two steps in the task queue: stopping or failing the first
+    /// drops the second. On a PC no session has played on yet the second finds nothing.
+    pub fn start_prep_quick(&mut self) {
+        let (Some(install), Some(exe)) = (self.install.clone(), self.exe().filter(|e| e.is_file())) else { return };
+        if self.job.is_some() {
+            self.set_status(t!("Já há uma tarefa rodando; espere ela terminar.", "A task is already running; wait for it to finish."), Level::Warn);
+            return;
+        }
+        if !hw::victory_running().is_empty() {
+            self.info(t!("Jogo aberto", "Game open"), t!("Feche o jogo antes de preparar os shaders: os dois juntos esgotam a memória.", "Close the game before preparing shaders: both together run out of memory."));
+            return;
+        }
+        let shaders = launch::prep(&self.cfg, &install, "shaders");
+        let mut warm = launch::prep(&self.cfg, &install, "warm");
+        warm.args.push("--used".into());
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (1 de 2): traduzindo os shaders", "Quick preparation (1 of 2): translating the shaders").into(), program: exe.clone(), args: shaders.args, cwd: shaders.dir, env: shaders.env, clear_victory: true });
+        self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (2 de 2): pipelines que o jogo já usou", "Quick preparation (2 of 2): the pipelines the game has used").into(), program: exe, args: warm.args, cwd: warm.dir, env: warm.env, clear_victory: true });
+        self.next_step();
     }
 
     /// victory.exe preload / shaders / warm over the game folder, with the start's environment.
@@ -1837,7 +1870,7 @@ impl App {
                 self.restart_watch = None;
                 self.set_status(t!("Reiniciado pelo menu F1, mas a nova sessão não foi encontrada.", "Restarted from the F1 menu, but the new session was not found."), Level::Warn);
             } else if since.elapsed().as_millis() % 1000 < 300 {
-                if let Some(pid) = hw::victory_running().into_iter().find(|p| *p != old) {
+                if let Some(pid) = hw::game_running().into_iter().find(|p| *p != old) {
                     if let Some(log) = launch::newest_log_since(from) {
                         self.restart_watch = None;
                         self.attach(pid, Some(log), true);
@@ -2031,6 +2064,9 @@ impl App {
                     }
                 }
                 Msg::Job(jobs::Event::Line(l)) => {
+                    if self.job.as_ref().is_some_and(|j| j.kind == jobs::Kind::Prep) {
+                        self.prep.feed(&l, Instant::now());
+                    }
                     self.job_log.push_back(l);
                     while self.job_log.len() > JOB_LINES {
                         self.job_log.pop_front();

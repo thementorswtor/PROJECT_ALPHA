@@ -1,6 +1,6 @@
 [package]
 name = "project-alpha-launcher"
-version = "0.2.0"
+version = "0.2.4"
 edition = "2021"
 description = "Project Alpha desktop launcher (based on VIctory-NVIDIA; adapted from ScarlettPort's launcher)"
 license = "GPL-3.0-or-later"
@@ -44,6 +44,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
+    "Wdk_System_Threading",
 ] }
 
 [build-dependencies]

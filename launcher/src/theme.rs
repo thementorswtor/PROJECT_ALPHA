@@ -27,9 +27,13 @@ pub const LINE: Color32 = Color32::from_rgba_premultiplied(0x1c, 0x1c, 0x1c, 0x1
 pub const INSET: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0x55);
 
 pub const RADIUS_SM: f32 = 10.;
-pub const RADIUS_MD: f32 = 16.;
-pub const RADIUS_CARD: f32 = 22.;
-pub const RADIUS_PANEL: f32 = 26.;
+/// Inside a card: fields, insets, list items (the card's 28 minus its 16 of padding).
+pub const RADIUS_MD: f32 = 12.;
+/// Cards and the sidebar: corner 28, padding 16, inner corners 12 (the owner's "saída A",
+/// docs/liquid-glass-v2.md).
+pub const RADIUS_CARD: f32 = 28.;
+pub const RADIUS_PANEL: f32 = 28.;
+pub const PAD_CARD: f32 = 16.;
 /// The space around the floating panels and between cards.
 pub const OUTER: f32 = 16.;
 pub const GUTTER: f32 = 20.;
@@ -105,6 +109,7 @@ pub fn install(ctx: &egui::Context) {
         s.animation_time = QUICK;
         s.spacing.scroll = egui::style::ScrollStyle::thin();
     });
+    refresh_motion(ctx);
     glass::install_textures(ctx);
 }
 
@@ -128,6 +133,63 @@ pub fn black(alpha: f32) -> Color32 {
 pub fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     1. - (1. - t).powi(3)
+}
+/// Ease-out-quart: decided and calm, for things that arrive (no bounce).
+pub fn ease_out_quart(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    1. - (1. - t).powi(4)
+}
+
+// ---------------------------------------------------------------- motion
+
+static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Windows' "Show animations" is off: state changes at once.
+pub fn reduced_motion() -> bool {
+    REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static MOTION_FROZEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// No motion at all, whatever Windows says (screenshots).
+pub fn freeze_motion() {
+    MOTION_FROZEN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Reads Windows' setting again and applies it to egui's own transitions (hover, toggles).
+pub fn refresh_motion(ctx: &egui::Context) {
+    #[cfg(windows)]
+    let reduced = !crate::win::animations_enabled();
+    #[cfg(not(windows))]
+    let reduced = false;
+    let reduced = reduced || MOTION_FROZEN.load(std::sync::atomic::Ordering::Relaxed);
+    REDUCED_MOTION.store(reduced, std::sync::atomic::Ordering::Relaxed);
+    ctx.style_mut(|s| s.animation_time = if reduced { 0. } else { QUICK });
+}
+
+/// Arrivals: a page, a wizard step, a popup.
+pub const ARRIVE: f32 = 0.20;
+
+/// 0 -> 1 (eased) over `secs` from the first frame `id` is drawn after a frame it was not, so
+/// it plays each time the thing appears. (egui's animate_bool starts at its target the first
+/// time an id is seen, so an entrance built on it never moves.) 1 at once with reduced motion.
+pub fn appear(ctx: &egui::Context, id: egui::Id, secs: f32) -> f32 {
+    if reduced_motion() || secs <= 0. {
+        return 1.;
+    }
+    let now = ctx.input(|i| i.time);
+    let pass = ctx.cumulative_pass_nr();
+    let key = id.with("appear");
+    // (start, the pass after the last one it was drawn in): still showing when that is this
+    // pass (or it is drawn twice in one pass)
+    let (start, next) = ctx.data(|d| d.get_temp::<(f64, u64)>(key)).unwrap_or((now, u64::MAX));
+    let start = if next == pass || next == pass + 1 { start } else { now };
+    ctx.data_mut(|d| d.insert_temp(key, (start, pass + 1)));
+    let t = ((now - start) as f32 / secs).clamp(0., 1.);
+    if t < 1. {
+        ctx.request_repaint();
+    }
+    ease_out_quart(t)
 }
 fn anim(ui: &Ui, id: egui::Id, on: bool) -> f32 {
     ui.ctx().animate_bool_with_time(id, on, QUICK)
@@ -202,6 +264,8 @@ pub enum Icon {
     User,
     Check,
     Chevron,
+    /// A chevron pointing left (Back).
+    Back,
     Close,
     Minimize,
     Server,
@@ -275,6 +339,9 @@ pub fn icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
         }
         Icon::Chevron => {
             p.add(Shape::line(vec![v(-2., -5.), v(3., 0.), v(-2., 5.)], st));
+        }
+        Icon::Back => {
+            p.add(Shape::line(vec![v(2., -5.), v(-3., 0.), v(2., 5.)], st));
         }
         Icon::Close => {
             p.line_segment([v(-5., -5.), v(5., 5.)], st);
@@ -392,7 +459,7 @@ pub fn button_font(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str
     let color = match kind {
         Kind::Primary if !enabled => {
             // a disabled primary action is plain glass, not a dimmed gradient
-            glass::paint(&p, draw, radius, &glass::Style { fill: 0.06, rim: 0.20, shine: 0.05, shadow: 0., ..glass::Style::CARD });
+            glass::paint(&p, draw, radius, &glass::Style { fill: 0.06, rim: 0.20, shine: 0.05, shadow: 0., ..glass::Style::GLASS });
             fade(TEXT, 0.45)
         }
         Kind::Primary => {
@@ -400,14 +467,14 @@ pub fn button_font(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str
             fade(TEXT, alpha)
         }
         Kind::Secondary => {
-            let style = glass::Style { fill: 0.11 + 0.08 * h, rim: 0.34 + 0.16 * h, shine: 0.10, shadow: 0.35, ..glass::Style::CARD };
+            // flat, so the one primary capsule is the only glossy thing on a screen
+            let style = glass::Style { fill: 0.09 + 0.07 * h, rim: 0.26 + 0.18 * h, shine: 0.0, shadow: 0.0, tint: Color32::TRANSPARENT, ..glass::Style::GLASS };
             glass::paint(&p, draw, radius, &style.faded(alpha));
             fade(TEXT, alpha)
         }
         Kind::Ghost => {
-            if h > 0. {
-                glass::paint(&p, draw, radius, &glass::Style { fill: 0.09 * h, rim: 0.22 * h, shine: 0.06 * h, shadow: 0., ..glass::Style::CARD });
-            }
+            // always shaped (a faint outline), so it reads as a button and not as loose text
+            glass::paint(&p, draw, radius, &glass::Style { fill: 0.06 * h, rim: 0.14 + 0.16 * h, shine: 0.0, shadow: 0., tint: Color32::TRANSPARENT, ..glass::Style::GLASS }.faded(alpha));
             fade(mix(TEXT_MUTED, TEXT, h), alpha)
         }
     };
@@ -415,10 +482,13 @@ pub fn button_font(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, text: &str
     let tw = label.size().x + tracking * text.chars().count() as f32;
     let total = tw + if lead.is_some() { 24. } else { 0. };
     let x0 = draw.center().x - total / 2.;
+    // the forward chevron trails the label ("Próximo ›"); every other icon leads it
+    let trailing = lead == Some(Icon::Chevron);
     if let Some(i) = lead {
-        icon(&p, i, pos2(x0 + 8., draw.center().y), 16., color);
+        let ix = if trailing { x0 + tw + 16. } else { x0 + 8. };
+        icon(&p, i, pos2(ix, draw.center().y), 16., color);
     }
-    spaced(&p, pos2(x0 + if lead.is_some() { 24. } else { 0. }, draw.center().y), Align2::LEFT_CENTER, text, f, color, tracking);
+    spaced(&p, pos2(x0 + if lead.is_some() && !trailing { 24. } else { 0. }, draw.center().y), Align2::LEFT_CENTER, text, f, color, tracking);
     if r.has_focus() {
         p.rect_stroke(draw.expand(3.), radius + 3., Stroke::new(2.0_f32, fade(ACCENT, 0.8)), egui::StrokeKind::Middle);
     }
@@ -445,7 +515,7 @@ pub fn icon_button(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, d
     let (draw, h) = feel(ui, rect, id, &r, true);
     let p = ui.painter().clone();
     let radius = draw.height() / 2.;
-    glass::paint(&p, draw, radius, &glass::Style { fill: 0.08 + 0.08 * h, rim: 0.26 + 0.14 * h, shine: 0.08, shadow: 0.25, ..glass::Style::CARD });
+    glass::paint(&p, draw, radius, &glass::Style { fill: 0.08 + 0.08 * h, rim: 0.26 + 0.14 * h, shine: 0.08, shadow: 0.25, ..glass::Style::GLASS });
     if danger && h > 0. {
         p.rect_filled(draw, radius, fade(Color32::from_rgb(0xe8, 0x3b, 0x4f), 0.9 * h));
     }
@@ -544,7 +614,7 @@ pub fn segmented(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, labels: &[&s
         let on = Some(k) == sel;
         let alpha = if enabled { 1. } else { 0.45 };
         if on {
-            glass::paint(&p, seg, seg.height() / 2., &glass::Style { fill: 0.24, rim: 0.50, shine: 0.16, shadow: 0.35, ..glass::Style::CARD }.faded(alpha));
+            glass::paint(&p, seg, seg.height() / 2., &glass::Style { fill: 0.24, rim: 0.50, shine: 0.16, shadow: 0.35, ..glass::Style::GLASS }.faded(alpha));
         } else if h > 0. {
             p.rect_filled(seg, seg.height() / 2., white(0.07 * h));
         }
@@ -607,7 +677,7 @@ pub struct Status<'a> {
 /// A round glass tile holding an icon.
 pub fn icon_tile(p: &egui::Painter, c: Pos2, d: f32, i: Icon, color: Color32, glow: f32) {
     let tile = Rect::from_center_size(c, vec2(d, d));
-    glass::paint(p, tile, d / 2., &glass::Style { fill: 0.10 + 0.06 * glow, rim: 0.28 + 0.1 * glow, shine: 0.14, shadow: 0., ..glass::Style::CARD });
+    glass::paint(p, tile, d / 2., &glass::Style { fill: 0.10 + 0.06 * glow, rim: 0.28 + 0.1 * glow, shine: 0.14, shadow: 0., ..glass::Style::GLASS });
     icon(p, i, c, d * 0.45, color);
 }
 
@@ -641,6 +711,35 @@ pub fn section_row(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, t
     }
     clickable && r.clicked()
 }
+
+/// One line of a status list that shares a single surface with its neighbours (no box of its
+/// own): a plain icon, title, meta, the state chip; the line lights a little under the pointer.
+#[allow(clippy::too_many_arguments)]
+pub fn list_row(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, title: &str, meta: &str, status: Status) -> bool {
+    let id = egui::Id::new(id);
+    let r = ui.interact(rect, id, Sense::click());
+    let h = anim(ui, id.with("h"), r.hovered());
+    let p = ui.painter().clone();
+    if h > 0. {
+        p.rect_filled(rect.shrink2(vec2(6., 4.)), RADIUS_MD, white(0.05 * h));
+    }
+    icon(&p, i, pos2(rect.min.x + 30., rect.center().y), 18., mix(TEXT_MUTED, TEXT, h));
+    let right = rect.max.x - 16. - 16. * h;
+    let cw = glass::chip_width(ui, status.text, status.color.is_some());
+    let chip_rect = glass::chip(ui.painter(), pos2(right - cw, rect.center().y), status.text, status.color);
+    let text_x = rect.min.x + 58.;
+    let text_w = (chip_rect.min.x - 14.) - text_x;
+    let tf = font(14.5, "semibold");
+    p.text(pos2(text_x, rect.center().y - 9.), Align2::LEFT_CENTER, fit(ui, title, tf.clone(), text_w), tf, TEXT);
+    let mf = font(12.5, "regular");
+    let shown = if meta.contains(['\\', '/']) { fit_end(ui, meta, mf.clone(), text_w) } else { fit(ui, meta, mf.clone(), text_w) };
+    p.text(pos2(text_x, rect.center().y + 10.), Align2::LEFT_CENTER, shown, mf, TEXT_MUTED);
+    if h > 0. {
+        icon(&p, Icon::Chevron, pos2(rect.max.x - 18. + 4. * (1. - h), rect.center().y), 13., fade(TEXT, h));
+    }
+    hand(ui, &r);
+    r.clicked()
+}
 /// A sidebar item: icon and label in a capsule; the selected one is a brighter glass pill.
 /// `compact`: icon only (the label becomes the tooltip). `warn`: amber icon and dot.
 #[allow(clippy::too_many_arguments)]
@@ -652,7 +751,7 @@ pub fn nav_item(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, i: Icon, labe
     let p = ui.painter().clone();
     let radius = rect.height() / 2.;
     if s > 0. {
-        glass::paint(&p, rect, radius, &glass::Style { fill: 0.20 * s, rim: 0.48 * s, shine: 0.16 * s, shadow: 0.4 * s, ..glass::Style::CARD });
+        glass::paint(&p, rect, radius, &glass::Style { fill: 0.20 * s, rim: 0.48 * s, shine: 0.16 * s, shadow: 0.4 * s, ..glass::Style::GLASS });
     }
     if h > 0. && !selected {
         p.rect_filled(rect, radius, white(0.07 * h));
@@ -717,7 +816,7 @@ pub fn modal(ctx: &egui::Context, id: &str, size: egui::Vec2, title: &str, descr
     let mut closed = false;
     egui::Area::new(egui::Id::new(id)).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_min_size(screen.size());
-        let t = ease(ui.ctx().animate_bool_with_time(egui::Id::new(id).with("in"), true, 0.22));
+        let t = appear(ui.ctx(), egui::Id::new(id).with("in"), ARRIVE);
         let p = ui.painter().clone();
         let scrim = ui.interact(screen, egui::Id::new(id).with("scrim"), Sense::click());
         p.rect_filled(screen, 0., black(0.55 * t));
@@ -808,7 +907,12 @@ pub mod glass {
         pub rim_color: Color32,
     }
     impl Style {
-        pub const CARD: Style = Style { fill: 0.10, tint: Color32::TRANSPARENT, rim: 0.30, shine: 0.10, shadow: 0.55, rim_color: Color32::WHITE };
+        /// Content surfaces (sections, rows, lists): no highlight, no shadow, a faint rim and a
+        /// little dark under a little white, so text stays legible over the art. Content sits
+        /// on the surface; glass is kept for what floats (PRODUCT.md, "glass with purpose").
+        pub const CARD: Style = Style { fill: 0.045, tint: Color32::from_rgba_premultiplied(0x08, 0x04, 0x0e, 0x3c), rim: 0.12, shine: 0.0, shadow: 0.0, rim_color: Color32::WHITE };
+        /// Real glass: the floating things (the sidebar, the top bar's controls, popups).
+        pub const GLASS: Style = Style { fill: 0.10, tint: Color32::TRANSPARENT, rim: 0.30, shine: 0.10, shadow: 0.55, rim_color: Color32::WHITE };
         pub const PANEL: Style = Style { fill: 0.08, tint: Color32::from_rgba_premultiplied(0x0c, 0x06, 0x12, 0x40), rim: 0.30, shine: 0.08, shadow: 0.7, rim_color: Color32::WHITE };
         pub const MODAL: Style = Style { fill: 0.07, tint: Color32::from_rgba_premultiplied(0x1a, 0x10, 0x26, 0xd8), rim: 0.36, shine: 0.10, shadow: 1.0, rim_color: Color32::WHITE };
         /// Brighter under the pointer.
@@ -821,7 +925,7 @@ pub mod glass {
         }
         /// A rim in a state colour (an item that needs attention).
         pub fn rimmed(self, c: Color32) -> Style {
-            Style { rim_color: c, rim: 0.55, ..self }
+            Style { rim_color: c, rim: 0.45, tint: Color32::from_rgba_premultiplied(c.r() / 14, c.g() / 14, c.b() / 14, 0x48), ..self }
         }
     }
 
@@ -916,7 +1020,7 @@ pub mod glass {
 
     /// A card around whatever `add` draws: `pad` inside, `w` wide, its height from the content.
     pub fn glass_card<R>(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
-        glass_card_styled(ui, w, 20., Style::CARD, add)
+        glass_card_styled(ui, w, PAD_CARD, Style::CARD, add)
     }
     pub fn glass_card_styled<R>(ui: &mut Ui, w: f32, pad: f32, style: Style, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
         let back = ui.painter().add(Shape::Noop);
@@ -1019,7 +1123,7 @@ pub mod glass {
         let (draw, h) = feel(ui, rect, id, &r, true);
         let p = ui.painter().clone();
         let radius = draw.height() / 2.;
-        paint(&p, draw, radius, &Style { fill: 0.10 + 0.04 * h, rim: 0.30 + 0.15 * h, shine: 0.10, shadow: 0.3, ..Style::CARD });
+        paint(&p, draw, radius, &Style { fill: 0.10 + 0.04 * h, rim: 0.30 + 0.15 * h, shine: 0.10, shadow: 0.3, ..Style::GLASS });
         let (fill, mark) = match b {
             Brand::Discord => (DISCORD, Color32::WHITE),
             Brand::GitHub => (Color32::from_rgb(0xf6, 0xf6, 0xf8), Color32::from_rgb(0x18, 0x17, 0x17)),
@@ -1127,5 +1231,42 @@ pub mod glass {
                 assert!(white_fill(svg).starts_with("<svg fill=\"#ffffff\" "));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    /// One pass at `time` seconds that draws (or not) the thing whose arrival is animated.
+    fn pass(ctx: &egui::Context, time: f64, draw: bool) -> Option<f32> {
+        let mut out = None;
+        let _ = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+            if draw {
+                out = Some(appear(ctx, egui::Id::new("thing"), ARRIVE));
+            }
+        });
+        out
+    }
+
+    #[test]
+    fn an_arrival_moves_from_zero_and_plays_again_after_it_was_gone() {
+        let ctx = egui::Context::default();
+        assert_eq!(pass(&ctx, 0.0, true), Some(0.0), "starts at 0 (egui's animate_bool would start at 1)");
+        let mid = pass(&ctx, 0.1, true).unwrap();
+        assert!(mid > 0.5 && mid < 1.0, "halfway in time is past halfway in motion (ease-out): {mid}");
+        assert_eq!(pass(&ctx, 0.25, true), Some(1.0), "done after ARRIVE");
+        assert_eq!(pass(&ctx, 0.5, true), Some(1.0), "stays done while it is shown");
+        pass(&ctx, 0.6, false);
+        assert_eq!(pass(&ctx, 0.7, true), Some(0.0), "gone for a frame, then back: plays again");
+    }
+
+    #[test]
+    fn easing_has_no_overshoot() {
+        for k in 0..=100 {
+            let v = ease_out_quart(k as f32 / 100.);
+            assert!((0.0..=1.0).contains(&v));
+        }
+        assert_eq!(ease_out_quart(1.0), 1.0);
     }
 }
