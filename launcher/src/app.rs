@@ -163,6 +163,8 @@ pub struct AiResult {
 #[derive(Clone, Debug)]
 pub enum Action {
     PlayAnyway,
+    /// The quick shader preparation before playing a new victory.exe ("Jogar mesmo assim" plays).
+    PrepFirst,
     CloseApp(HeavyApp),
     Restore(PathBuf),
     /// Import the save in this folder or zip.
@@ -240,6 +242,12 @@ pub struct App {
     /// Runs whose session report waits for their fps (read from the log off the UI thread), by
     /// their log's base name: sent when `Msg::Fps` brings it.
     report_after_fps: Vec<String>,
+    /// A preparation that fills the shader cache (quick, `shaders` or `preload`) is running: each
+    /// step that ends well records `cfg.prepared_exe`.
+    prep_marks: bool,
+    /// "Jogar mesmo assim" on the new-version preparation question: not asked again until the
+    /// launcher restarts.
+    prep_skipped: bool,
     pub history: Vec<Run>,
     /// After an F1 SAVE AND RESTART: when to look for the new run from, until when.
     restart_watch: Option<(Instant, SystemTime, u32)>,
@@ -431,6 +439,8 @@ impl App {
             live_fps: None,
             fps_at: Instant::now(),
             report_after_fps: Vec::new(),
+            prep_marks: false,
+            prep_skipped: false,
             history: history::load(&paths::history_path()),
             restart_watch: None,
             job: None,
@@ -1682,6 +1692,7 @@ impl App {
     pub fn act(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::PlayAnyway => self.launch(ctx),
+            Action::PrepFirst => self.start_prep_quick(),
             Action::CloseApp(a) => {
                 let tx = self.tx.clone();
                 self.set_status(tf!("Fechando {}...", "Closing {}...", a.name), Level::Ok);
@@ -1790,6 +1801,7 @@ impl App {
         warm.args.push("--used".into());
         self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (1 de 2): traduzindo os shaders", "Quick preparation (1 of 2): translating the shaders").into(), program: exe.clone(), args: shaders.args, cwd: shaders.dir, env: shaders.env, clear_victory: true });
         self.setup_queue.push_back(Step { kind: jobs::Kind::Prep, title: t!("Preparação rápida (2 de 2): pipelines que o jogo já usou", "Quick preparation (2 of 2): the pipelines the game has used").into(), program: exe, args: warm.args, cwd: warm.dir, env: warm.env, clear_victory: true });
+        self.prep_marks = true;
         self.next_step();
     }
 
@@ -1806,7 +1818,19 @@ impl App {
             "shaders" => t!("Traduzindo os shaders", "Translating the shaders"),
             _ => t!("Preparando as pipelines (warm)", "Preparing the pipelines (warm)"),
         };
+        // `warm` alone makes pipelines; the shader cache is filled by `shaders` and `preload`.
+        self.prep_marks = matches!(cmd, "shaders" | "preload");
         self.run_job(jobs::Kind::Prep, title.into(), exe, args, dir, env, true);
+    }
+
+    /// Whether Play asks for the quick preparation first: the wizard is done, this victory.exe
+    /// can prepare, and it is not the one last prepared (an update), unless the player said
+    /// "Jogar mesmo assim" since the launcher started.
+    fn needs_prep(&self) -> bool {
+        if !self.cfg.wizard_done || self.prep_skipped || !self.has_command("shaders") {
+            return false;
+        }
+        self.exe().as_deref().and_then(exe_stamp).is_some_and(|s| s != self.cfg.prepared_exe)
     }
 
     fn job_ended(&mut self, kind: jobs::Kind, r: Result<i32, String>) {
@@ -1819,6 +1843,15 @@ impl App {
         };
         self.set_status(text.clone(), if ok { Level::Ok } else { Level::Warn });
         self.job_result = Some((ok, text));
+        if matches!(kind, jobs::Kind::Prep) && self.prep_marks {
+            if let Some(stamp) = self.exe().as_deref().and_then(exe_stamp).filter(|_| ok) {
+                self.cfg.prepared_exe = stamp;
+                self.save();
+            }
+            if !ok || self.setup_queue.is_empty() {
+                self.prep_marks = false;
+            }
+        }
         if matches!(kind, jobs::Kind::Build) {
             self.commands_for = None;
         }
@@ -1850,6 +1883,20 @@ impl App {
             self.set_status(t!("Corrija os itens em vermelho antes de jogar.", "Fix the items in red before playing."), Level::Bad);
             self.page = Page::Checks;
             self.info(t!("Não dá para jogar ainda", "Cannot play yet"), &bad.join("\n"));
+            return;
+        }
+        if self.needs_prep() {
+            self.modal = Some(Modal::Confirm {
+                title: t!("Versão nova: preparar os shaders?", "New version: prepare the shaders?").into(),
+                body: t!(
+                    "Os shaders desta versão do runtime ainda não foram preparados. Sem isso, a primeira sessão traduz uns 3.200 shaders enquanto você joga: a abertura e as cenas ficam lentas, com texturas aparecendo aos poucos. A preparação rápida leva uns 6 minutos (depende do processador) e só precisa de novo na próxima atualização.",
+                    "This runtime version's shaders have not been prepared yet. Without it, the first session translates about 3,200 shaders while you play: the opening and the scenes are slow, with textures appearing bit by bit. The quick preparation takes about 6 minutes (it depends on the CPU) and is needed again only at the next update."
+                )
+                .into(),
+                yes: t!("Preparar agora", "Prepare now").into(),
+                no: Some(t!("Jogar mesmo assim", "Play anyway").into()),
+                action: Action::PrepFirst,
+            });
             return;
         }
         let mut asks = Vec::new();
@@ -2472,11 +2519,23 @@ Before that, the current save is backed up (it shows in the Backups list). Your 
             match (yes, action) {
                 (Some(true), a) => self.act(a, ctx),
                 (Some(false), Action::CloseApp(_)) => self.next_close(),
+                (Some(false), Action::PrepFirst) => {
+                    self.prep_skipped = true;
+                    self.play(ctx);
+                }
                 (None, Action::CloseApp(_)) => self.close_queue.clear(),
                 _ => {}
             }
         }
     }
+}
+
+/// What tells one victory.exe from another for the shader preparation (`cfg.prepared_exe`): its
+/// size and modified time, which an update changes. `None`: the file cannot be read.
+pub fn exe_stamp(exe: &Path) -> Option<String> {
+    let m = std::fs::metadata(exe).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(format!("{}-{t}", m.len()))
 }
 
 /// `--name value` or `--name=value`.
@@ -2529,5 +2588,25 @@ pub fn close_app(name: &str) {
         let mut c = std::process::Command::new("taskkill");
         c.args(["/F", "/IM", &image]);
         let _ = win::quiet(&mut c).output();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An update (another victory.exe at the same path) changes the stamp; no file has none.
+    #[test]
+    fn exe_stamp_tells_versions_apart() {
+        let dir = std::env::temp_dir().join(format!("pa-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("victory.exe");
+        assert_eq!(exe_stamp(&exe), None);
+        std::fs::write(&exe, b"old build").unwrap();
+        let old = exe_stamp(&exe).unwrap();
+        assert_eq!(exe_stamp(&exe).as_deref(), Some(old.as_str()), "the same file keeps its stamp");
+        std::fs::write(&exe, b"a newer, longer build").unwrap();
+        assert_ne!(exe_stamp(&exe).unwrap(), old);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
