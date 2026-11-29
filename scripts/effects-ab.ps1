@@ -114,6 +114,8 @@ $configs = [ordered]@{
     'sm-hydra-low'        = @{ Set = @(); Env = @{ VICTORY_LOW_SHADOWS = '1'; VICTORY_LOD_SCALE = '0.35'; VICTORY_SMALL_CULL = '2.5'; VICTORY_LOW_VOLUMETRIC = '1' }; Note = 'upstream + Hydra engine settings: 1280 px shadows, LOD 0.35, small cull 2.5, low volumetric' }
     'hy-ours'             = @{ Set = @(); Note = 'this fork with the Hydra engine settings built in, all off' }
     'hy-low'              = @{ Set = @(); Env = @{ VICTORY_LOW_SHADOWS = '1'; VICTORY_LOD_SCALE = '0.35'; VICTORY_SMALL_CULL = '2.5'; VICTORY_LOW_VOLUMETRIC = '1' }; Note = 'this fork + Hydra engine settings: 1280 px shadows, LOD 0.35, small cull 2.5, low volumetric' }
+    'pk-before'           = @{ Set = @(); Note = 'gfx-hydra, before the upstream picks (pass -Exe)' }
+    'pk-after'            = @{ Set = @(); Note = 'upstream-picks: watchdog, plane-same, room-real, fault-ask, wave-wide fallback, 6,000 MB on 8 GB (pass -Exe)' }
 }
 
 function ConvertFrom-Switches([string]$text) {

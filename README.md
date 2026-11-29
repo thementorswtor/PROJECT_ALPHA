@@ -321,7 +321,8 @@ Os logs ficam em `%LOCALAPPDATA%\victory\logs\`. Ao pedir ajuda, envie o `play-v
 - **Código e ideias portados**, com crédito em cada commit:
   - [ZigZagBoi1/ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort): fast boot, ferramentas de teste, pool e novas tentativas de prelúdios.
   - [crossducking/RAZDA4A-XEN](https://github.com/crossducking/RAZDA4A-XEN): liberação de memória de emergência.
-  - [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound): reserva de render targets no Series S.
+  - [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound): reserva de render targets no Series S, margem real do orçamento de VRAM (`VICTORY_ROOM_REAL`), envio de texturas sem planos repetidos (`VICTORY_PLANE_SAME`) e esperas de escrita sem `VirtualQuery` (`VICTORY_FAULT_ASK`), pelo upstream.
+  - [ToLIManl/VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra): as configurações do próprio motor do jogo (sombras, distância de detalhe, objetos pequenos, volumétrico) e o núcleo de alterações conferidas byte a byte.
   - [Op-lite/victory-scarlett](https://github.com/Op-lite/victory-scarlett) (fork para placas de 8 GB): redução de mips, devolução de blocos e `RT_MISS`.
   - [fxceless/victory-fork](https://github.com/fxceless/victory-fork) e [Marvisak/VIctory](https://github.com/Marvisak/VIctory).
 
