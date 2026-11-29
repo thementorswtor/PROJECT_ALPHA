@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the launcher's release (.github/workflows/release.yml).
+  The workflow uploads a GitHub artifact holding only the two programs at its root
+  (actions/upload-artifact makes it a zip), and SignPath signs both with Authenticode.
+  Paste this into the SignPath project (Artifact configurations); its slug goes in the
+  repository variable SIGNPATH_ARTIFACT_CONFIGURATION_SLUG, or make it the default one.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="ProjectAlpha.exe">
+      <authenticode-sign description="Project Alpha Launcher" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+    <pe-file path="victory.exe">
+      <authenticode-sign description="Project Alpha runtime (victory.exe)" description-url="https://github.com/thementorswtor/PROJECT_ALPHA" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

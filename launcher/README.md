@@ -28,6 +28,20 @@ releases of thementorswtor/PROJECT_ALPHA (see Updates below), at most once a day
 `ProjectAlpha-Launcher`, nothing about the PC), shown at the top as "Atualizar launcher"; nothing
 is downloaded or replaced. Session reports name the runtime by `victory.exe --version` when its log has no commit.
 
+**Releasing** (`.github/workflows/release.yml`). Bump `version` in `Cargo.toml` (and the
+manifest's `assemblyIdentity` in `build.rs`), merge, then push a tag with that version:
+`git tag v0.2.1 && git push alpha v0.2.1`. GitHub-hosted runners build both programs from the
+tagged commit, run the launcher's tests, sign them through SignPath when it is configured, package
+`ProjectAlpha-v<version>.zip` (the layout above), write `SHA256SUMS.txt`, attest build provenance
+(`gh attestation verify <file> -R thementorswtor/PROJECT_ALPHA`) and open a **draft** release
+to review and publish. A tag that is not the launcher's version fails; "Run workflow" makes a test
+build (artifact only). Why signing: the unsigned 0.2.0 was flagged by Windows Defender's
+machine-learning model (`Trojan:Win32/Wacatac.C!ml`) and SmartScreen; a signature carries the
+publisher's reputation from one release to the next. SignPath (free for open source, signpath.org)
+is turned on with the secret `SIGNPATH_API_TOKEN` and the variables `SIGNPATH_ORGANIZATION_ID`,
+`SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` (and optionally
+`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`, for `.signpath/artifact-configuration.xml`).
+
 A standalone crate (its own `[workspace]` and `Cargo.lock`), not a member of the repository's
 workspace. It finds the repository from its own place (it is built in `<repo>\launcher\target\release`),
 from `VICTORY_REPO`, or from the folder picked in Settings.

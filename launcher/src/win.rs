@@ -349,6 +349,16 @@ pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 /// A console window of its own (the preload before a start shows its progress there).
 pub const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
+/// Windows' "Show animations in Windows" (Settings > Accessibility > Visual effects). Off: the
+/// launcher changes state at once instead of animating. Unknown: on.
+pub fn animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+    let mut on: windows_sys::core::BOOL = 1;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to the pointer.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut on as *mut windows_sys::core::BOOL).cast(), 0) };
+    ok == 0 || on != 0
+}
+
 /// A command that shows no console window.
 pub fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;
