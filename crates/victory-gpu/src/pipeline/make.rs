@@ -49,6 +49,11 @@ pub(crate) struct Pending {
     scene_input: bool,
     /// Why this pipeline is intentionally skipped (e.g. RT resolve without BVH).
     left_out: Option<&'static str>,
+    /// Named in `VICTORY_LEAVE_OUT_AB`: left out while [`ab_left_out_now`].
+    ab_out: bool,
+    /// Its effects in the effects map ([`super::effects`]): left out while
+    /// one of them is off.
+    effect_bits: u64,
 }
 
 fn named(shaders: &[Arc<Shader>], name: &[u8]) -> bool {
@@ -95,9 +100,69 @@ fn water_light_left_out(shaders: &[Arc<Shader>]) -> bool {
         && shaders.iter().any(|s| WATER_LIGHT.contains(&s.hash.as_str()))
 }
 
+/// A list of shaders by hash or by name (`VICTORY_LEAVE_OUT_NAMES`,
+/// `VICTORY_LEAVE_OUT_AB`): its entries, trimmed, lower case.
+fn shader_list(value: &str) -> Vec<String> {
+    value.split(',').map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()).collect()
+}
+
+/// Whether `list` names `hash` (an entry of 16 hex digits) or a part of
+/// `entry`, the shader's entry point (any other entry, any case).
+fn names_shader(list: &[String], hash: &str, entry: Option<&str>) -> bool {
+    let entry = entry.map(str::to_ascii_lowercase);
+    list.iter().any(|item| {
+        if item.len() == 16 && item.bytes().all(|b| b.is_ascii_hexdigit()) {
+            item == hash
+        } else {
+            entry.as_deref().is_some_and(|e| e.contains(item.as_str()))
+        }
+    })
+}
+
+/// A shader's entry point as its container's `PSV0` names it
+/// (`victory pipelines` lists them).
+fn entry_point(s: &Shader) -> Option<String> {
+    let c = victory_shader::Container::parse(&s.container).ok()?;
+    victory_shader::survey::entry_name(c.part(victory_shader::FourCC::PSV0)?.data)
+}
+
+/// `VICTORY_LEAVE_OUT_NAMES=<part of an entry point>[,..]`: pipelines with a
+/// shader whose entry point contains one of them are left out, as
+/// `VICTORY_LEAVE_OUT` does by hash. Names outlive a title update, which
+/// changes the hashes; a name such as `CascadeShadows_` covers the hundreds
+/// of shadow-map programs no list of hashes would (docs/effects-candidates.md).
+fn leave_out_names() -> &'static [String] {
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    NAMES.get_or_init(|| shader_list(&std::env::var("VICTORY_LEAVE_OUT_NAMES").unwrap_or_default()))
+}
+
+/// `VICTORY_LEAVE_OUT_AB=<hash or part of an entry point>[,..]`: pipelines
+/// left out while `VICTORY_LEAVE_OUT_AB_ON` is on (it is unless `0`). They are
+/// made all the same, so a diagnostics build with
+/// `VICTORY_AB=<seconds>,VICTORY_LEAVE_OUT_AB_ON` draws them and leaves them
+/// out by turns in one run, one scene: an A/B of an effect's cost without a
+/// second run (scripts/effects-ab.ps1).
+fn leave_out_ab() -> &'static [String] {
+    static LIST: OnceLock<Vec<String>> = OnceLock::new();
+    LIST.get_or_init(|| shader_list(&std::env::var("VICTORY_LEAVE_OUT_AB").unwrap_or_default()))
+}
+
+/// Whether `list` names one of `shaders` ([`names_shader`]).
+fn listed(list: &[String], shaders: &[Arc<Shader>]) -> bool {
+    !list.is_empty() && shaders.iter().any(|s| names_shader(list, &s.hash, entry_point(s).as_deref()))
+}
+
+/// Whether the pipelines of [`leave_out_ab`] are left out now.
+fn ab_left_out_now() -> bool {
+    crate::toggled!("VICTORY_LEAVE_OUT_AB_ON")
+}
+
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
         return Some("named in VICTORY_LEAVE_OUT, left out");
+    }
+    if listed(leave_out_names(), shaders) {
+        return Some("entry point named in VICTORY_LEAVE_OUT_NAMES, left out");
     }
     if water_light_left_out(shaders) {
         return Some("the water's tiled light on a host of 32-lane waves, left out (VICTORY_WATER_LIGHT=0)");
@@ -181,10 +246,14 @@ impl Pending {
             && shaders.iter().all(|s| s.stage != "mesh"))
             || scene_input;
         let left_out = left_out(&shaders);
+        let ab_out = left_out.is_none() && listed(leave_out_ab(), &shaders);
+        let effect_bits = super::effects::bits(shaders.iter().map(|s| s.hash.as_str()));
         Pending {
+            effect_bits,
             screen,
             scene_input,
             left_out,
+            ab_out,
             shaders,
             graphics,
             queue_state: AtomicU8::new(NOT_QUEUED),
@@ -312,7 +381,7 @@ pub(crate) fn waiting() -> u64 {
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
-    if p.left_out.is_some() {
+    if p.left_out.is_some() || p.ab_out && ab_left_out_now() || super::effects::off_now(p.effect_bits) {
         LEFT_OUT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
@@ -800,6 +869,35 @@ mod tests {
             missing(&p).as_deref(),
             Some("left out on purpose: shades ray-tracing hits without BVH, left out")
         );
+    }
+
+    #[test]
+    fn shaders_are_named_by_hash_or_by_a_part_of_their_entry_point() {
+        let list = shader_list(" 02384A60FDA6F2D0, cascadeShadows_ ,,heathaze");
+        assert_eq!(list, ["02384a60fda6f2d0", "cascadeshadows_", "heathaze"]);
+        assert!(names_shader(&list, "02384a60fda6f2d0", None));
+        assert!(names_shader(&list, "0000000000000000", Some("MS_VS_CascadeShadows_draw_65459485_Wrapped")));
+        assert!(names_shader(&list, "0000000000000000", Some("PS_HeatHazeDilate_1_Wrapped")));
+        assert!(!names_shader(&list, "0000000000000000", Some("PS_CascadeShadow")));
+        assert!(!names_shader(&list, "0000000000000000", None));
+        // A hash is only ever a whole hash, never a part of a name.
+        assert!(!names_shader(&["0123456789abcdef".into()], "x", Some("PS_0123456789abcdef")));
+        assert!(!listed(&[], &[]));
+    }
+
+    /// A pipeline of `VICTORY_LEAVE_OUT_AB` is dropped while the switch is on
+    /// (it is in tests: unset), counted as left out, and stays queueable.
+    #[test]
+    fn pipelines_of_the_live_list_are_left_out_while_its_switch_is_on() {
+        let mut p = Pending::new(Vec::new(), None);
+        p.ab_out = true;
+        let p = Arc::new(p);
+        let before = LEFT_OUT.load(Ordering::Relaxed);
+        assert!(ab_left_out_now());
+        assert!(ready(&p).is_none());
+        assert!(LEFT_OUT.load(Ordering::Relaxed) > before);
+        assert_eq!(p.queue_state.load(Ordering::Relaxed), NOT_QUEUED);
+        assert!(p.left_out.is_none());
     }
 
     #[test]
