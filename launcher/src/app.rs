@@ -493,6 +493,10 @@ impl App {
             let _ = config::save(&paths::config_path(), &app.cfg);
         }
         app.ai_show_preview = args.iter().any(|a| a == "--ai-preview");
+        // the language: --lang, else the saved one, else Windows' (saved on the first start)
+        let lang = opt("--lang").and_then(|l| crate::i18n::Lang::from_code(&l)).or_else(|| crate::i18n::Lang::from_code(&app.cfg.lang)).unwrap_or_else(crate::i18n::Lang::from_windows);
+        crate::i18n::set(lang);
+        // after the language: the demo pads' names are translated
         let preview = opt("--pad-preview");
         app.pad_demo = args.iter().any(|a| a == "--pad-demo");
         app.pad_scroll = args.iter().any(|a| a == "--pad-scroll");
@@ -517,9 +521,6 @@ impl App {
             }
         }
         app.use_source = args.iter().any(|a| a == "--setup-source");
-        // the language: --lang, else the saved one, else Windows' (saved on the first start)
-        let lang = opt("--lang").and_then(|l| crate::i18n::Lang::from_code(&l)).or_else(|| crate::i18n::Lang::from_code(&app.cfg.lang)).unwrap_or_else(crate::i18n::Lang::from_windows);
-        crate::i18n::set(lang);
         if app.cfg.lang.is_empty() && app.shot.is_none() {
             app.cfg.lang = lang.code().into();
             let _ = config::save(&paths::config_path(), &app.cfg);
