@@ -2197,6 +2197,11 @@ impl App {
                     }));
                     if self.ai_auto && matches!(self.ai_result, Some(Ok(_))) {
                         self.ai_auto_apply();
+                        // the wizard's answer counts as this card's recommendation
+                        if let Some(k) = self.ai_auto_key() {
+                            self.cfg.ai_auto_for = k;
+                            self.save();
+                        }
                     }
                     if self.ai_auto_card {
                         match (&self.ai_result, self.ai_auto_key()) {

@@ -3164,6 +3164,8 @@ impl App {
         } else {
             self.save();
         }
+        // the recommendation card, unless the wizard's own AI step already answered
+        self.ai_auto_maybe();
         self.page = Page::Play;
     }
 
