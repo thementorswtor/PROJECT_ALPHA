@@ -2380,10 +2380,13 @@ impl App {
             None => {}
             Some(Err(f)) => {
                 let t = f.text(en);
+                let can_retry = f.retry_helps();
                 glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(WARNING), |ui, iw| {
                     para(ui, iw, &t, 13.5, WARNING);
-                    let r = take(ui, iw, 38.);
-                    retry = button(ui, Rect::from_min_size(r.min, vec2(160., 38.)), "ai-retry", t!("Tentar de novo", "Try again"), Kind::Secondary, true, Some(Icon::Refresh));
+                    if can_retry {
+                        let r = take(ui, iw, 38.);
+                        retry = button(ui, Rect::from_min_size(r.min, vec2(160., 38.)), "ai-retry", t!("Tentar de novo", "Try again"), Kind::Secondary, true, Some(Icon::Refresh));
+                    }
                 });
             }
             Some(Ok(res)) => {
