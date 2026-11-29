@@ -707,9 +707,7 @@ impl App {
     /// The project's server: PROJECT_ALPHA_SERVER, else `server_url` from project-alpha.json,
     /// else the built-in one. Never shown in the UI.
     pub fn ai_server(&self) -> String {
-        let env = std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty());
-        let saved = Some(self.cfg.server_url.trim().to_string()).filter(|s| !s.is_empty());
-        env.or(saved).unwrap_or_else(|| config::DEFAULT_SERVER.to_string()).trim_end_matches('/').to_string()
+        server_for(&self.cfg)
     }
 
     pub fn ai_key(&self) -> Option<String> {
@@ -1105,7 +1103,7 @@ impl App {
             let gz = crate::sessions::gzip(report.to_string().as_bytes());
             let dir = crate::sessions::outbox_dir();
             match if server.is_empty() { Err(crate::sessions::SendError::Later(String::new())) } else { crate::sessions::send(&server, &gz) } {
-                Ok(()) => {
+                Ok(_) => {
                     crate::sessions::flush(&server, &dir);
                 }
                 // 429, 5xx, no connection: kept for the next start
@@ -2175,6 +2173,14 @@ impl App {
 }
 
 /// `--name value` or `--name=value`.
+/// The project's server for a configuration: PROJECT_ALPHA_SERVER, else its `server_url`, else the
+/// built-in one.
+pub fn server_for(cfg: &Config) -> String {
+    let env = std::env::var("PROJECT_ALPHA_SERVER").ok().filter(|s| !s.trim().is_empty());
+    let saved = Some(cfg.server_url.trim().to_string()).filter(|s| !s.is_empty());
+    env.or(saved).unwrap_or_else(|| config::DEFAULT_SERVER.to_string()).trim_end_matches('/').to_string()
+}
+
 pub fn arg_value(args: &[String], name: &str) -> Option<String> {
     let eq = format!("{name}=");
     args.iter().enumerate().find_map(|(k, a)| {

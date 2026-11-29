@@ -22,6 +22,18 @@ pub struct Started {
     pub framegen: String,
     pub from_menu: Vec<&'static str>,
     pub switch_source: &'static str,
+    /// The environment the game got (`""` values were removed).
+    pub vars: Vars,
+    /// The victory.exe that runs.
+    pub exe: PathBuf,
+}
+
+/// What a start may change for one run (the launcher's headless `--play`): another victory.exe
+/// and arguments after `--console <c>`.
+#[derive(Clone, Debug, Default)]
+pub struct StartOpts {
+    pub exe: Option<PathBuf>,
+    pub extra_args: Vec<String>,
 }
 
 /// The places a start names, for a repository or a release folder.
@@ -121,8 +133,20 @@ pub fn preload(cfg: &Config, install: &paths::Install) -> Result<f64, String> {
 
 /// Starts the game detached.
 pub fn start(cfg: &Config, install: &paths::Install) -> Result<Started, String> {
+    start_with(cfg, install, &StartOpts::default())
+}
+
+/// The command line a start runs (after the program): `run <game> --execute --console <c> ...`.
+pub fn run_args(game_exe: &Path, console: &str, extra: &[String]) -> Vec<String> {
+    let mut v = vec!["run".to_string(), game_exe.display().to_string(), "--execute".into(), "--console".into(), console.to_string()];
+    v.extend(extra.iter().cloned());
+    v
+}
+
+/// Starts the game detached, with `opts` for this run only.
+pub fn start_with(cfg: &Config, install: &paths::Install, opts: &StartOpts) -> Result<Started, String> {
     let (choices, from_menu, set, switch_source) = plan(cfg, install);
-    let exe = install.victory_exe(&choices.build);
+    let exe = opts.exe.clone().unwrap_or_else(|| install.victory_exe(&choices.build));
     let repo = install.dir();
     if !exe.is_file() {
         return Err(tf!("victory.exe não encontrado: {}", "victory.exe not found: {}", exe.display()));
@@ -151,7 +175,7 @@ pub fn start(cfg: &Config, install: &paths::Install) -> Result<Started, String> 
     let err = std::fs::File::create(&err_log).map_err(|e| e.to_string())?;
 
     let mut cmd = Command::new(&exe);
-    cmd.arg("run").arg(&game_exe).args(["--execute", "--console", &choices.console]).current_dir(exe.parent().unwrap_or(repo));
+    cmd.args(run_args(&game_exe, &choices.console, &opts.extra_args)).current_dir(exe.parent().unwrap_or(repo));
     // Every VICTORY_* this process has (the F1 menu's restart passes its own) is cleared first.
     for (k, _) in std::env::vars_os() {
         if k.to_string_lossy().to_ascii_uppercase().starts_with("VICTORY_") {
@@ -172,7 +196,7 @@ pub fn start(cfg: &Config, install: &paths::Install) -> Result<Started, String> 
     }
     let child = cmd.spawn().map_err(|e| tf!("Falha ao iniciar {}: {e}", "Could not start {}: {e}", exe.display()))?;
     let framegen = set.get("VICTORY_MENU_FRAMEGEN").unwrap_or("0").to_string();
-    Ok(Started { pid: child.id(), child, log, err_log, switches, base, choices, framegen, from_menu, switch_source })
+    Ok(Started { pid: child.id(), child, log, err_log, switches, base, choices, framegen, from_menu, switch_source, vars: set, exe })
 }
 
 /// `series-s, DLSS performance, FG 2x, release` for the status line and the history.
