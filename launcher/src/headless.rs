@@ -637,7 +637,7 @@ mod tests {
         assert!(parse(&args(&["--play", "--dry-run", "--report", "--experiment", "fx-dry"])).unwrap().headless());
         // who decides about the report
         let on = Config { share_sessions: true, ..Config::default() };
-        let off = Config::default();
+        let off = Config { share_sessions: false, ..Config::default() };
         let p = |a: &[&str]| parse(&args(a)).unwrap();
         assert!(sends(&p(&["--play", "--wait", "--report"]), &off), "--report is consent for this run");
         assert!(!sends(&p(&["--play", "--wait"]), &off) && sends(&p(&["--play", "--wait"]), &on), "else the saved choice");
