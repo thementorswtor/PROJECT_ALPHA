@@ -1,0 +1,193 @@
+name: Release
+
+# The launcher's release zip, built on GitHub-hosted runners from the tagged commit:
+# victory.exe + ProjectAlpha.exe + the players' guide, signed through SignPath when it is set up,
+# with SHA-256 sums and a GitHub build-provenance attestation. It ends as a DRAFT release for the
+# owner to review and publish.
+#
+#   git tag v0.2.1 && git push alpha v0.2.1      -> build, sign, draft release v0.2.1
+#   Actions > Release > Run workflow             -> test build (artifact only, no release)
+#
+# The tag must be the launcher's version (launcher/Cargo.toml), so the update notice finds it.
+# Signing turns on when these exist in the repository settings (Settings > Secrets and
+# variables > Actions):
+#   secret   SIGNPATH_API_TOKEN
+#   variable SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG
+#   variable SIGNPATH_ARTIFACT_CONFIGURATION_SLUG (optional; .signpath/artifact-configuration.xml)
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read            # SignPath reads the job and downloads the artifact
+      id-token: write          # build-provenance attestation (Sigstore)
+      attestations: write
+      artifact-metadata: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      signed: ${{ steps.pick.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $m = Select-String -Path launcher/Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          $version = $m.Matches[0].Groups[1].Value
+          if ('${{ github.ref_type }}' -eq 'tag' -and '${{ github.ref_name }}' -ne "v$version") {
+            throw "Tag ${{ github.ref_name }} is not the launcher's version v$version (launcher/Cargo.toml)."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Launcher $version"
+
+      # The version and components pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            launcher -> target
+
+      - name: Build victory.exe
+        run: cargo build --release -p victory --locked
+      - name: Build ProjectAlpha.exe
+        working-directory: launcher
+        run: cargo build --release --locked
+      - name: Launcher tests
+        working-directory: launcher
+        run: cargo test --locked
+
+      # Only the two programs go to signing; the guide is added afterwards.
+      - name: Stage the programs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force unsigned | Out-Null
+          Copy-Item target/release/victory.exe, launcher/target/release/ProjectAlpha.exe unsigned/
+          Get-ChildItem unsigned | Format-Table Name, Length
+
+      - name: Upload the unsigned programs
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-v${{ steps.version.outputs.version }}
+          path: unsigned/
+          if-no-files-found: error
+
+      # Tag builds only, and only once SignPath is configured.
+      - name: Sign with SignPath
+        if: github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          # an OSS signing request can wait for a manual approval
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Pick the programs to ship
+        id: pick
+        shell: pwsh
+        run: |
+          $signed = Test-Path signed/ProjectAlpha.exe
+          $from = if ($signed) { 'signed' } else { 'unsigned' }
+          if ($signed) {
+            foreach ($exe in 'ProjectAlpha.exe', 'victory.exe') {
+              $s = Get-AuthenticodeSignature "signed/$exe"
+              if ($s.Status -ne 'Valid') { throw "$exe came back from SignPath with signature status $($s.Status)." }
+              "$exe signed by $($s.SignerCertificate.Subject)"
+            }
+          } else {
+            'Not signed (SignPath not configured, or not a tag build).'
+          }
+          "from=$from" >> $env:GITHUB_OUTPUT
+          "signed=$($signed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Package the zip
+        shell: pwsh
+        run: |
+          $name = "ProjectAlpha-v${{ steps.version.outputs.version }}"
+          $dir = "dist/$name"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item "${{ steps.pick.outputs.from }}/ProjectAlpha.exe", "${{ steps.pick.outputs.from }}/victory.exe" $dir
+          Copy-Item launcher/release/LEIA-ME.txt, launcher/release/README.txt $dir
+          Compress-Archive -Path $dir -DestinationPath "dist/$name.zip" -CompressionLevel Optimal
+          $sums = foreach ($f in "dist/$name.zip", "$dir/ProjectAlpha.exe", "$dir/victory.exe") {
+            "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf)
+          }
+          $sums | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          $sums
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/ProjectAlpha-v${{ steps.version.outputs.version }}.zip
+            dist/ProjectAlpha-v${{ steps.version.outputs.version }}/ProjectAlpha.exe
+            dist/ProjectAlpha-v${{ steps.version.outputs.version }}/victory.exe
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-v${{ steps.version.outputs.version }}
+          path: |
+            dist/ProjectAlpha-v${{ steps.version.outputs.version }}.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  draft:
+    # A tag build ends as a draft release; the owner writes the notes and publishes it.
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-v${{ needs.build.outputs.version }}
+          path: dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGNED: ${{ needs.build.outputs.signed }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then sig="Signed through SignPath."; else sig="NOT signed: SignPath is not configured yet, so Windows SmartScreen/Defender may warn."; fi
+          {
+            echo "Built by GitHub Actions from ${GITHUB_SHA} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+            echo
+            echo "$sig"
+            echo
+            echo "Verify where a file came from: \`gh attestation verify <file> -R ${GITHUB_REPOSITORY}\`"
+            echo
+            echo "SHA-256:"
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > notes.md
+          gh release create "v${VERSION}" "dist/ProjectAlpha-v${VERSION}.zip" dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Project Alpha v${VERSION}" --notes-file notes.md

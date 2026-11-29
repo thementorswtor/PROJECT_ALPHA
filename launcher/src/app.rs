@@ -20,7 +20,7 @@ pub const SCARLETTPORT_URL: &str = "https://github.com/ZigZagBoi1/ScarlettPort";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const JOB_LINES: usize = 400;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
     Play,
     Pc,
@@ -353,6 +353,10 @@ pub fn initial_config() -> (Config, bool) {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+        // --screenshot shows every page in its final state, not halfway through a fade
+        if std::env::args().any(|a| a == "--screenshot") {
+            crate::theme::freeze_motion();
+        }
         crate::theme::install(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let (tx, rx) = channel();

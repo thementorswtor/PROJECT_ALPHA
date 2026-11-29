@@ -387,7 +387,7 @@ pub fn glyph_tinted(ui: &Ui, name: &'static str, c: Pos2, size: f32, tint: Color
 /// How far a lit glyph grows: 8 %, with a little overshoot on the way (an ease-out-back); none
 /// when Windows asks for less motion.
 fn pop(lit: f32) -> f32 {
-    if !crate::win::animations_enabled() {
+    if crate::theme::reduced_motion() {
         return 1.;
     }
     let t = lit.clamp(0., 1.) - 1.;
