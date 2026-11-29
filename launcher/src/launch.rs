@@ -48,10 +48,80 @@ pub fn plan(cfg: &Config, install: &paths::Install) -> (Choices, Vec<&'static st
     (choices, from, set, source)
 }
 
-/// Starts the game detached. `preload`: the F1 menu's PRELOAD SHADERS asked for it
-/// (`VICTORY_PRELOAD=1`, for this start alone).
-pub fn start(cfg: &Config, install: &paths::Install, preload: bool) -> Result<Started, String> {
-    let (choices, from_menu, mut set, switch_source) = plan(cfg, install);
+/// A preparation command of victory.exe (`preload`, `shaders` or `warm`): the program, its
+/// arguments, its folder and the start's environment (so the translations match the run).
+pub struct Prep {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub dir: PathBuf,
+    pub env: Vec<(String, String)>,
+}
+
+pub fn prep(cfg: &Config, install: &paths::Install, cmd: &str) -> Prep {
+    let (choices, _, set, _) = plan(cfg, install);
+    let exe = install.victory_exe(&choices.build);
+    let env: Vec<(String, String)> = set.iter().filter(|(k, _)| !k.starts_with("VICTORY_MENU_")).cloned().collect();
+    let mut args = vec![cmd.to_string()];
+    if cmd != "warm" && !choices.game_dir.is_empty() {
+        args.push(choices.game_dir.clone());
+    }
+    if cfg.prep_light {
+        let jobs = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) / 2).max(1);
+        args.extend(["--jobs".into(), jobs.to_string()]);
+    }
+    let dir = exe.parent().map(Path::to_path_buf).unwrap_or_else(|| install.dir().to_path_buf());
+    Prep { exe, args, dir, env }
+}
+
+/// The F1 menu's PRELOAD SHADERS for a start this launcher makes (`--play`, which SAVE AND
+/// RESTART runs with `VICTORY_PRELOAD=1`). `victory run` does not read that variable (only
+/// `victory play` does), so the launcher runs `victory.exe preload <game>` itself, before the
+/// start: in a console window of its own (the progress shows; closing it stops it, and the next
+/// preload goes on from there), waited for. Ok(minutes) when it finished.
+pub fn preload(cfg: &Config, install: &paths::Install) -> Result<f64, String> {
+    // SAVE AND RESTART: the game that asked may still be closing (both together run out of memory).
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !crate::hw::victory_running().is_empty() {
+        if std::time::Instant::now() > until {
+            return Err(t!("o jogo anterior ainda está aberto", "the previous game is still open").into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let p = prep(cfg, install, "preload");
+    if !p.exe.is_file() {
+        return Err(tf!("victory.exe não encontrado: {}", "victory.exe not found: {}", p.exe.display()));
+    }
+    let mut cmd = Command::new(&p.exe);
+    cmd.args(&p.args).current_dir(&p.dir);
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().to_ascii_uppercase().starts_with("VICTORY_") {
+            cmd.env_remove(&k);
+        }
+    }
+    for (k, v) in &p.env {
+        if v.is_empty() {
+            cmd.env_remove(k);
+        } else {
+            cmd.env(k, v);
+        }
+    }
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(win::CREATE_NEW_CONSOLE);
+    }
+    let began = std::time::Instant::now();
+    let status = cmd.status().map_err(|e| e.to_string())?;
+    let minutes = began.elapsed().as_secs_f64() / 60.;
+    if status.success() {
+        Ok(minutes)
+    } else {
+        Err(tf!("parou ({status}) depois de {minutes:.1} min; o que já foi feito fica guardado", "stopped ({status}) after {minutes:.1} min; what it did is kept"))
+    }
+}
+
+/// Starts the game detached.
+pub fn start(cfg: &Config, install: &paths::Install) -> Result<Started, String> {
+    let (choices, from_menu, set, switch_source) = plan(cfg, install);
     let exe = install.victory_exe(&choices.build);
     let repo = install.dir();
     if !exe.is_file() {
@@ -63,9 +133,6 @@ pub fn start(cfg: &Config, install: &paths::Install, preload: bool) -> Result<St
     }
     if choices.dlss != "off" && paths::find_streamline(&choices.streamline_dir, install.repo()).is_none() {
         return Err(tf!("DLSS ligado, mas a pasta do Streamline não tem sl.interposer.dll: {}", "DLSS on, but the Streamline folder has no sl.interposer.dll: {}", choices.streamline_dir));
-    }
-    if preload {
-        set.set("VICTORY_PRELOAD", "1");
     }
     if choices.mnk {
         // the defaults the first time, as victory.exe does

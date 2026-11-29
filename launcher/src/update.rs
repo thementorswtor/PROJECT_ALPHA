@@ -90,24 +90,37 @@ pub fn explain(e: &str) -> String {
     }
 }
 
-/// The release page when GitHub's latest release is newer than `local_version`.
-pub fn pick_release(json: &serde_json::Value, local_version: &str) -> Option<(String, String)> {
-    if json["draft"].as_bool() == Some(true) {
-        return None;
-    }
-    let tag = json["tag_name"].as_str()?;
-    newer(tag, local_version).then(|| (tag.to_string(), json["html_url"].as_str().unwrap_or(REPO_URL).to_string()))
+/// A launcher release: it carries the launcher's zip (`ProjectAlpha-<version>.zip`). Releases of
+/// victory.exe alone (date tags such as v2026.11.28.03) are not, so they never look newer.
+fn is_launcher_release(json: &serde_json::Value) -> bool {
+    json["assets"].as_array().is_some_and(|a| {
+        a.iter().filter_map(|x| x["name"].as_str()).any(|n| {
+            let n = n.to_ascii_lowercase();
+            n.starts_with("projectalpha") && n.ends_with(".zip")
+        })
+    })
 }
 
-/// Looks on GitHub. `head`: the local branch and commit (None: no repository found).
+/// The newest launcher release (GitHub's list is newest first; drafts and pre-releases skipped),
+/// when it is newer than `local_version`: (tag, page).
+pub fn pick_release(list: &serde_json::Value, local_version: &str) -> Option<(String, String)> {
+    let r = list.as_array()?.iter().find(|r| r["draft"].as_bool() != Some(true) && r["prerelease"].as_bool() != Some(true) && is_launcher_release(r))?;
+    let tag = r["tag_name"].as_str()?;
+    newer(tag, local_version).then(|| (tag.to_string(), r["html_url"].as_str().unwrap_or(REPO_URL).to_string()))
+}
+
+/// Looks on GitHub. `head`: the local branch and commit. With a repository (the launcher built
+/// from source) what matters is the commits it lacks (pulling brings the launcher too); without
+/// one (the release zip) it is a newer launcher release.
 pub fn check(head: Option<(String, String)>) -> Result<Info, String> {
     let api = format!("https://api.github.com/repos/{REPO}");
     let mut info = Info::default();
     let mut errors = Vec::new();
-    match get(&format!("{api}/releases/latest")) {
-        Ok(j) => info.release = pick_release(&j, env!("CARGO_PKG_VERSION")),
-        Err(e) if e == "status 404" => {} // no release published yet
-        Err(e) => errors.push(e),
+    if head.is_none() {
+        match get(&format!("{api}/releases?per_page=20")) {
+            Ok(j) => info.release = pick_release(&j, env!("CARGO_PKG_VERSION")),
+            Err(e) => errors.push(e),
+        }
     }
     if let Some((branch, sha)) = head {
         let mut branches = vec![branch.clone()];
@@ -159,10 +172,19 @@ mod tests {
 
     #[test]
     fn releases() {
-        let j = serde_json::json!({ "tag_name": "v9.0.0", "html_url": "https://github.com/x/y/releases/tag/v9.0.0", "draft": false });
-        assert_eq!(pick_release(&j, "0.1.0"), Some(("v9.0.0".into(), "https://github.com/x/y/releases/tag/v9.0.0".into())));
-        assert_eq!(pick_release(&j, "9.0.0"), None);
-        assert_eq!(pick_release(&serde_json::json!({ "tag_name": "v9.0.0", "draft": true }), "0.1.0"), None);
+        use serde_json::json;
+        let zip = |v: &str| json!([{ "name": format!("ProjectAlpha-{v}.zip") }]);
+        let launcher = json!({ "tag_name": "v9.0.0", "html_url": "https://github.com/x/y/releases/tag/v9.0.0", "draft": false, "assets": zip("v9.0.0") });
+        let runtime_only = json!({ "tag_name": "v2026.11.28.03", "draft": false, "assets": [{ "name": "victory.exe" }] });
+        assert_eq!(pick_release(&json!([launcher.clone()]), "0.1.0"), Some(("v9.0.0".into(), "https://github.com/x/y/releases/tag/v9.0.0".into())));
+        assert_eq!(pick_release(&json!([launcher.clone()]), "9.0.0"), None);
+        // a release of victory.exe alone (a date tag) is skipped, never "newer"
+        assert_eq!(pick_release(&json!([runtime_only.clone()]), "0.1.0"), None);
+        assert_eq!(pick_release(&json!([runtime_only, launcher.clone()]), "0.1.0").map(|r| r.0), Some("v9.0.0".into()));
+        let draft = json!({ "tag_name": "v10.0.0", "draft": true, "assets": zip("v10.0.0") });
+        let pre = json!({ "tag_name": "v10.0.0", "prerelease": true, "assets": zip("v10.0.0") });
+        assert_eq!(pick_release(&json!([draft, pre, launcher]), "0.1.0").map(|r| r.0), Some("v9.0.0".into()), "drafts and pre-releases skipped");
+        assert_eq!(pick_release(&json!([]), "0.1.0"), None);
     }
 
     #[test]

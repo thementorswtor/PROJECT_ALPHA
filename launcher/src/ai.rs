@@ -620,6 +620,10 @@ pub fn apply(items: &[Item], cfg: &mut Config) {
             "mip_drop" => cfg.mip_drop = it.proposed.clone(),
             "residency" => cfg.residency_off = it.proposed != "on",
             "keyboard_mouse" => cfg.mnk = on,
+            // empty = the default: the override goes (undo of a switch that was not set)
+            name if it.proposed.is_empty() => {
+                cfg.overrides.remove(name);
+            }
             name => {
                 cfg.overrides.insert(name.to_string(), it.proposed.clone());
             }
@@ -728,6 +732,12 @@ mod tests {
         assert_eq!(cfg.dlss, "quality", "unticked: not applied");
         assert_eq!(cfg.mip_drop, "auto");
         assert!(cfg.mnk && cfg.residency_off);
+        // undo: each applied item back to its current value; a switch that was unset goes away
+        let sw = Item { key: "VICTORY_THIN".into(), current: String::new(), proposed: "0".into(), reason: String::new(), risky: false, checked: true };
+        apply(std::slice::from_ref(&sw), &mut cfg);
+        assert_eq!(cfg.overrides.get("VICTORY_THIN").map(String::as_str), Some("0"));
+        apply(&[Item { proposed: sw.current.clone(), ..sw }], &mut cfg);
+        assert!(!cfg.overrides.contains_key("VICTORY_THIN"));
     }
 
     #[test]
