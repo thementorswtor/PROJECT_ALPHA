@@ -1,6 +1,6 @@
-//! Every screen, in the Liquid Glass style of theme.rs: the blurred art behind everything, a
-//! floating glass sidebar, glass cards with gutters, capsule buttons. Text in Brazilian
-//! Portuguese.
+//! Every screen, in the flat dark style of theme.rs: a solid sidebar flush with the window's edge,
+//! one content surface under a band of the blurred art, bordered cards, a hero and tabs on Jogar.
+//! Text in Brazilian Portuguese.
 use crate::app::{self, Action, App, Capture, Modal, Page, Pick};
 use crate::checks::{Check, Fix, Level};
 use crate::config::{self, CONSOLES, DLSS, FRAMEGEN, MIP_DROP};
@@ -168,11 +168,12 @@ impl App {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
             let r = ui.max_rect();
-            self.backdrop(ui, r);
             let compact = r.width() < COMPACT_BELOW;
-            let side = Rect::from_min_max(pos2(OUTER, OUTER), pos2(OUTER + if compact { 76. } else { 228. }, r.max.y - OUTER));
-            let left = side.max.x + GUTTER + 6.;
-            let drag = ui.interact(Rect::from_min_max(pos2(left, 0.), pos2(r.max.x - 140., 76.)), ui.id().with("drag"), Sense::click_and_drag());
+            // the sidebar is flush with the window's left, top and bottom edges
+            let side = Rect::from_min_max(r.min, pos2(r.min.x + if compact { 72. } else { 236. }, r.max.y));
+            self.backdrop(ui, r, side.max.x);
+            let left = side.max.x + 32.;
+            let drag = ui.interact(Rect::from_min_max(pos2(side.max.x, 0.), pos2(r.max.x - 300., 84.)), ui.id().with("drag"), Sense::click_and_drag());
             if drag.drag_started() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
@@ -199,9 +200,13 @@ impl App {
                 Page::Wizard => t!("Bem-vindo ao Project Alpha", "Welcome to Project Alpha"),
             };
             let title_right = self.top_bar(ui, r);
-            let tf = font(30., "bold");
-            ui.painter().text(pos2(left, 46.), Align2::LEFT_CENTER, fit(ui, title, tf.clone(), title_right - left - 16.), tf, TEXT);
-            let area = Rect::from_min_max(pos2(left, 86.), pos2(r.max.x - OUTER - 6., r.max.y - 66.));
+            // Jogar has no page title: its hero carries the game's name
+            if self.page != Page::Play {
+                let tf = font(28., "bold");
+                spaced(ui.painter(), pos2(left, 54.), Align2::LEFT_CENTER, &fit(ui, title, tf.clone(), title_right - left - 16.), tf, TEXT, -0.3);
+            }
+            let top = if self.page == Page::Play { 44. } else { 92. };
+            let area = Rect::from_min_max(pos2(left, top), pos2(r.max.x - 32., r.max.y - 44.));
             // a page arrives: fades in and settles 8 px up (200 ms, ease-out); at once when
             // Windows' animations are off
             let t = appear(ctx, egui::Id::new(("page", self.page)), ARRIVE);
@@ -226,7 +231,7 @@ impl App {
                 Page::Wizard => self.wizard_page(ui, area),
             }
             });
-            self.status_bar(ui, Rect::from_min_max(pos2(left, r.max.y - OUTER - 36.), pos2(r.max.x - OUTER - 30., r.max.y - OUTER)));
+            self.status_bar(ui, Rect::from_min_max(pos2(left, r.max.y - 34.), pos2(r.max.x - 40., r.max.y - 10.)));
             self.toast(ui, r);
             self.resize_grips(ui, r);
             ui.painter().rect_stroke(r, 0., Stroke::new(1.0_f32, white(0.10)), egui::StrokeKind::Inside);
@@ -234,14 +239,21 @@ impl App {
         self.draw_modal(ctx);
     }
 
-    /// The blurred art, cover-fitted, a little darker at the top behind the title.
-    fn backdrop(&self, ui: &mut Ui, r: Rect) {
+    /// The flat content surface, and over its top a band of the blurred art that fades into it
+    /// (taller on Jogar, where it sits behind the hero).
+    fn backdrop(&self, ui: &mut Ui, r: Rect, x0: f32) {
         let p = ui.painter().clone();
-        p.rect_filled(r, 0., Color32::from_rgb(0x1a, 0x10, 0x24));
+        p.rect_filled(r, 0., SURFACE);
+        let tall = self.page == Page::Play;
+        let band = Rect::from_min_max(pos2(x0, r.min.y), pos2(r.max.x, r.min.y + if tall { (r.height() * 0.62).clamp(380., 520.) } else { 230. }));
         if let Some(tex) = &self.art.backdrop {
-            cover(ui, tex, r, 0., Color32::WHITE);
+            cover(ui, tex, band, 0., if tall { Color32::WHITE } else { Color32::from_gray(150) });
         }
-        glass::ramp(&p, r, 0., black(0.30), 0.22);
+        // a faint pink wash (the art's own colour), into the surface at the bottom, a little
+        // darker at the top behind the window controls
+        glass::ramp(&p, band, 0., fade(ACCENT_A, if tall { 0.10 } else { 0.06 }), 0.8);
+        glass::ramp(&p, band, 0., SURFACE, -0.85);
+        glass::ramp(&p, band, 0., black(0.25), 0.35);
     }
 
     /// Resize handles on the right and bottom edges and the corner (the window has no frame).
@@ -272,17 +284,17 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut Ui, side: Rect, compact: bool) {
         let p = ui.painter().clone();
-        glass::paint(&p, side, RADIUS_PANEL, &Style::PANEL);
-        let head = side.min + vec2(if compact { (side.width() - 44.) / 2. } else { 16. }, 18.);
+        p.rect_filled(side, 0., BG);
+        p.line_segment([pos2(side.max.x - 0.5, side.min.y), pos2(side.max.x - 0.5, side.max.y)], Stroke::new(1.0_f32, white(0.07)));
+        let head = side.min + vec2(if compact { (side.width() - 36.) / 2. } else { 18. }, 18.);
         if let Some(logo) = &self.art.logo {
-            let lr = Rect::from_min_size(head, vec2(44., 44.));
-            p.add(egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: black(0.35) }.as_shape(lr, 12.));
-            egui::Image::new((logo.id(), lr.size())).corner_radius(12.).paint_at(ui, lr);
-            glass::rim(&p, lr, 12., Color32::WHITE, 0.45);
+            let lr = Rect::from_min_size(head, vec2(36., 36.));
+            egui::Image::new((logo.id(), lr.size())).corner_radius(RADIUS_MD).paint_at(ui, lr);
+            glass::rim(&p, lr, RADIUS_MD, Color32::WHITE, 0.25);
         }
         if !compact {
-            p.text(pos2(head.x + 58., head.y + 14.), Align2::LEFT_CENTER, "Project Alpha", font(16., "bold"), TEXT);
-            p.text(pos2(head.x + 58., head.y + 33.), Align2::LEFT_CENTER, format!("Launcher {}", app::VERSION), font(12., "regular"), TEXT_FAINT);
+            p.text(pos2(head.x + 48., head.y + 10.), Align2::LEFT_CENTER, "Project Alpha", font(15.5, "bold"), TEXT);
+            p.text(pos2(head.x + 48., head.y + 27.), Align2::LEFT_CENTER, format!("Launcher {}", app::VERSION), font(11.5, "regular"), TEXT_FAINT);
         }
         let bad = self.hw.is_some() && crate::checks::worst(&self.checks()) == Level::Bad;
         let setup_warn = self.hw.is_some() && self.gpu_needs().iter().any(|n| n.required && !n.present);
@@ -297,10 +309,10 @@ impl App {
         entries.push((Page::Logs, Icon::News, t!("Logs e histórico", "Logs and history"), false));
         let bottom = [(Page::Advanced, Icon::Mods, t!("Avançado", "Advanced")), (Page::Settings, Icon::Gear, t!("Configurações", "Settings")), (Page::About, Icon::Info, t!("Sobre", "About"))];
         // the items share the height there is (a short window packs them closer)
-        let top = side.min.y + 86.;
-        let room = side.height() - 86. - 14.;
-        let step = (room / (entries.len() + bottom.len()) as f32 - 0.5).clamp(36., 48.);
-        let ih = step - 6.;
+        let top = side.min.y + 76.;
+        let room = side.height() - 76. - 14.;
+        let step = (room / (entries.len() + bottom.len()) as f32 - 0.5).clamp(34., 42.);
+        let ih = step - 4.;
         let item = |k: f32| Rect::from_min_size(pos2(side.min.x + 10., top + step * k), vec2(side.width() - 20., ih));
         for (k, (page, icon, label, warn)) in entries.into_iter().enumerate() {
             let selected = self.page == page;
@@ -309,6 +321,9 @@ impl App {
             }
         }
         let n = bottom.len();
+        // a hairline above the bottom group
+        let rule_y = side.max.y - 14. - ih - step * (n - 1) as f32 - 8.;
+        p.line_segment([pos2(side.min.x + 18., rule_y), pos2(side.max.x - 18., rule_y)], Stroke::new(1.0_f32, white(0.06)));
         for (k, (page, icon, label)) in bottom.into_iter().enumerate() {
             let rect = Rect::from_min_size(pos2(side.min.x + 10., side.max.y - 14. - ih - step * (n - 1 - k) as f32), vec2(side.width() - 20., ih));
             if nav_item(ui, rect, ("nav-b", k), icon, label, compact, self.page == page, false) {
@@ -321,36 +336,37 @@ impl App {
     /// the title must stay left of.
     fn top_bar(&mut self, ui: &mut Ui, r: Rect) -> f32 {
         let ctx = ui.ctx().clone();
-        let cy = 46.;
-        let mut right = r.max.x - OUTER - 4.;
-        let b = |right: f32, d: f32| Rect::from_min_size(pos2(right - d, cy - d / 2.), vec2(d, d));
-        if icon_button(ui, b(right, 34.), "win-close", Icon::Close, true, t!("Fechar (o jogo continua aberto)", "Close (the game keeps running)")) {
+        // Windows-style controls in the very corner
+        let wb = |k: f32| Rect::from_min_size(pos2(r.max.x - 46. * (k + 1.), r.min.y), vec2(46., 32.));
+        if window_button(ui, wb(0.), "win-close", Icon::Close, true, t!("Fechar (o jogo continua aberto)", "Close (the game keeps running)")) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        right -= 42.;
-        if icon_button(ui, b(right, 34.), "win-min", Icon::Minimize, false, t!("Minimizar", "Minimize")) {
+        if window_button(ui, wb(1.), "win-min", Icon::Minimize, false, t!("Minimizar", "Minimize")) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
-        right -= 34. + 22.;
-        if glass::brand_button(ui, b(right, 38.), "top-gh", Brand::GitHub, "GitHub") {
+        // the title row: Discord, GitHub and the state chips, right to left
+        let cy = 54.;
+        let mut right = r.max.x - 32.;
+        let b = |right: f32, d: f32| Rect::from_min_size(pos2(right - d, cy - d / 2.), vec2(d, d));
+        if glass::brand_button(ui, b(right, 36.), "top-gh", Brand::GitHub, "GitHub") {
             paths::open_url(app::GITHUB_URL);
         }
-        right -= 46.;
-        if glass::brand_button(ui, b(right, 38.), "top-dc", Brand::Discord, "Discord") {
+        right -= 44.;
+        if glass::brand_button(ui, b(right, 36.), "top-dc", Brand::Discord, "Discord") {
             paths::open_url(app::DISCORD_URL);
         }
-        right -= 38. + 14.;
+        right -= 36. + 14.;
         let mut chip_button = |ui: &mut Ui, label: String, tone: Color32, id: &str| -> bool {
             // measured in the font it is drawn in: dot at 15, text from 26, 14 to the right edge
             let w = text_width(ui, &label, font(12.5, "semibold")) + 26. + 14.;
-            let rect = Rect::from_min_size(pos2(right - w, cy - 15.), vec2(w, 30.));
+            let rect = Rect::from_min_size(pos2(right - w, cy - 16.), vec2(w, 32.));
             right -= w + 8.;
             let hit = ui.interact(rect, ui.id().with(id), Sense::click());
             let h = ui.ctx().animate_bool_with_time(ui.id().with((id, "h")), hit.hovered(), QUICK);
             let p = ui.painter().clone();
-            glass::paint(&p, rect, 15., &Style { fill: 0.10 + 0.06 * h, rim: 0.0, shine: 0.10, shadow: 0.3, ..Style::GLASS });
-            p.rect_filled(rect, 15., fade(tone, 0.16));
-            glass::rim(&p, rect, 15., tone, 0.6 + 0.3 * h);
+            p.rect_filled(rect, RADIUS_BTN, Color32::from_rgba_premultiplied(0x10, 0x0d, 0x12, 0xa0));
+            p.rect_filled(rect, RADIUS_BTN, fade(tone, 0.12 + 0.06 * h));
+            glass::rim(&p, rect, RADIUS_BTN, tone, 0.5 + 0.3 * h);
             dot(&p, pos2(rect.min.x + 15., rect.center().y), tone);
             p.text(pos2(rect.min.x + 26., rect.center().y), Align2::LEFT_CENTER, label, font(12.5, "semibold"), TEXT);
             hand(ui, &hit);
@@ -399,36 +415,32 @@ impl App {
         } else {
             (text, TEXT_MUTED, Some(level_color(level)))
         };
+        // a quiet line at the foot of the content, no box
         let f = font(12.5, "regular");
-        let shown = fit(ui, &shown, f.clone(), bar.width() - 60.);
-        let w = (text_width(ui, &shown, f.clone()) + if dotc.is_some() { 48. } else { 32. }).min(bar.width());
-        let rect = Rect::from_min_size(bar.min, vec2(w, bar.height()));
+        let shown = fit(ui, &shown, f.clone(), bar.width() - 40.);
         let p = ui.painter().clone();
-        glass::paint(&p, rect, rect.height() / 2., &Style { fill: 0.08, shine: 0.06, rim: 0.22, shadow: 0.3, ..Style::PANEL });
-        let mut x = rect.min.x + 16.;
+        let mut x = bar.min.x;
         if let Some(c) = dotc {
-            dot(&p, pos2(x + 2., rect.center().y), c);
-            x += 16.;
+            p.circle_filled(pos2(x + 4., bar.center().y), 3.5, c);
+            x += 14.;
         }
-        p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, shown, f, color);
+        p.text(pos2(x, bar.center().y), Align2::LEFT_CENTER, shown, f, color);
     }
 
     // ------------------------------------------------------------------ play
 
     fn play_page(&mut self, ui: &mut Ui, area: Rect) {
-        let bh = (area.height() * 0.5).clamp(230., 340.);
-        let banner = Rect::from_min_max(pos2(area.min.x, area.min.y + 4.), pos2(area.max.x, area.min.y + 4. + bh));
         let p = ui.painter().clone();
-        p.add(egui::epaint::Shadow { offset: [0, 14], blur: 36, spread: 0, color: black(0.45) }.as_shape(banner, RADIUS_PANEL));
-        p.rect_filled(banner, RADIUS_PANEL, Color32::from_rgb(0x20, 0x14, 0x2c));
-        if let Some(tex) = self.art.splash.clone() {
-            cover(ui, &tex, banner, RADIUS_PANEL, Color32::WHITE);
+        // the hero, over the art band: the cover, a status line, the game's name, then PLAY
+        let size = if area.height() < 560. { 88. } else { 112. };
+        let top = area.min.y + if area.height() < 560. { 30. } else { 64. };
+        let cov = Rect::from_min_size(pos2(area.min.x, top), vec2(size, size));
+        p.add(egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: black(0.45) }.as_shape(cov, RADIUS_CARD + 4.));
+        if let Some(tex) = self.art.cover.clone() {
+            cover(ui, &tex, cov, RADIUS_CARD + 4., Color32::WHITE);
         }
-        glass::ramp(&p, banner, RADIUS_PANEL, black(0.86), -0.64);
-        glass::ramp(&p, banner, RADIUS_PANEL, white(0.10), 0.3);
-        glass::rim(&p, banner, RADIUS_PANEL, Color32::WHITE, 0.45);
+        glass::rim(&p, cov, RADIUS_CARD + 4., Color32::WHITE, 0.30);
 
-        // readiness, bottom left
         let checks = self.checks();
         let worst = crate::checks::worst(&checks);
         let (state, head, sub, color) = if let Some(run) = &self.running {
@@ -443,25 +455,67 @@ impl App {
             let summary = tf!("{}, DLSS {}, geração de quadros {}", "{}, DLSS {}, frame generation {}", config::label(&CONSOLES, &self.cfg.console), config::label(&DLSS, &self.cfg.dlss), config::label(&FRAMEGEN, &self.cfg.framegen));
             (if worst == Level::Warn { t!("Com avisos", "With warnings") } else { t!("Pronto", "Ready") }, t!("Pronto para jogar", "Ready to play").to_string(), summary, if worst == Level::Warn { WARNING } else { SUCCESS })
         };
-        let play_w = 216.;
-        let text_w = banner.width() - play_w - 28. * 3.;
-        let x = banner.min.x + 28.;
-        glass::chip(&p, pos2(x, banner.max.y - 96.), state, Some(color));
-        let hf = font(26., "bold");
-        p.text(pos2(x, banner.max.y - 60.), Align2::LEFT_CENTER, fit(ui, &head, hf.clone(), text_w), hf, TEXT);
-        let sf = font(13.5, "regular");
-        p.text(pos2(x, banner.max.y - 31.), Align2::LEFT_CENTER, fit(ui, &sub, sf.clone(), text_w), sf, mix(TEXT_MUTED, TEXT, 0.35));
+        let x = cov.max.x + 24.;
+        let text_w = area.max.x - x - 8.;
+        let chip = glass::chip(&p, pos2(x, cov.min.y + size * 0.24), state, Some(color));
+        let hf = font(14., "semibold");
+        p.text(pos2(chip.max.x + 10., chip.center().y), Align2::LEFT_CENTER, fit(ui, &head, hf.clone(), area.max.x - chip.max.x - 18.), hf, mix(TEXT_MUTED, TEXT, 0.4));
+        let tf = font(if size < 100. { 40. } else { 50. }, "black");
+        spaced(&p, pos2(x - 2., cov.min.y + size * 0.66), Align2::LEFT_CENTER, &fit(ui, "Project Alpha", tf.clone(), text_w), tf, TEXT, -1.0);
 
-        // the one primary action, bottom right
-        let play = Rect::from_min_size(pos2(banner.max.x - 28. - play_w, banner.max.y - 28. - 60.), vec2(play_w, 60.));
-        let label = if self.running.is_some() { t!("RODANDO", "RUNNING") } else { t!("JOGAR", "PLAY") };
+        // the one primary action, with two quiet square buttons beside it
+        let row = cov.max.y + 22.;
+        let play = Rect::from_min_size(pos2(area.min.x, row), vec2(200., 50.));
+        let label = if self.running.is_some() { t!("Rodando", "Running") } else { t!("Jogar", "Play") };
         let can = self.running.is_none() && self.hw.is_some();
-        if button_font(ui, play, "play", label, Kind::Primary, can, Some(Icon::Play), font(19., "black"), 1.4) {
+        if button_font(ui, play, "play", label, Kind::Primary, can, Some(Icon::Play), font(17., "bold"), 0.2) {
             self.play(ui.ctx());
         }
+        let sq = |k: f32| Rect::from_min_size(pos2(play.max.x + 10. + 60. * k, row), vec2(50., 50.));
+        let game_dir = self.cfg.game_dir.clone();
+        if icon_button(ui, sq(0.), "play-folder", Icon::Folder, false, t!("Abrir a pasta do jogo", "Open the game folder")) && !game_dir.is_empty() {
+            paths::open_folder(std::path::Path::new(&game_dir));
+        }
+        if icon_button(ui, sq(1.), "play-pc", Icon::Gear, false, t!("Configurações do jogo (Seu PC)", "Game settings (Your PC)")) {
+            self.page = Page::Pc;
+        }
+        let sf = font(13.5, "regular");
+        p.text(pos2(area.min.x, play.max.y + 22.), Align2::LEFT_CENTER, fit(ui, &sub, sf.clone(), area.width()), sf, TEXT_MUTED);
 
-        let below = Rect::from_min_max(pos2(area.min.x, banner.max.y + 12.), area.max);
-        scrolled(self, ui, below, "play-rows", |me, ui, w| me.play_rows(ui, w, &checks));
+        // the tabs under the hero, then the chosen tab's content
+        let strip = Rect::from_min_max(pos2(area.min.x, play.max.y + 40.), pos2(area.max.x, play.max.y + 80.));
+        let names = [t!("Visão geral", "Overview"), t!("Seu PC", "Your PC"), t!("Histórico", "History")];
+        if let Some(k) = tabs(ui, strip, "play-tabs", &names, self.play_tab.min(2)) {
+            self.play_tab = k;
+        }
+        let below = Rect::from_min_max(pos2(area.min.x, strip.max.y + 14.), area.max);
+        match self.play_tab {
+            1 => scrolled(self, ui, below, "play-pc", |me, ui, w| me.play_pc(ui, w)),
+            2 => scrolled(self, ui, below, "play-history", |me, ui, w| me.play_history(ui, w)),
+            _ => scrolled(self, ui, below, "play-rows", |me, ui, w| me.play_rows(ui, w, &checks)),
+        }
+    }
+
+    /// Jogar > Seu PC: what was read, how the install stands, and the way to change it all.
+    fn play_pc(&mut self, ui: &mut Ui, w: f32) {
+        let w = w.min(1000.);
+        let r = heading(ui, w, t!("Hardware", "Hardware"));
+        if button(ui, Rect::from_min_size(pos2(r.max.x - 196., r.center().y - 18.), vec2(196., 36.)), "play-pc-open", t!("Mudar configurações", "Change settings"), Kind::Secondary, true, Some(Icon::Gear)) {
+            self.page = Page::Pc;
+        }
+        self.hardware_summary(ui, w, false);
+        ui.add_space(2.);
+        heading(ui, w, t!("Instalação", "Setup"));
+        self.summary_card(ui, w);
+    }
+
+    /// Jogar > Histórico: every session kept, or a word on what will show here.
+    fn play_history(&mut self, ui: &mut Ui, w: f32) {
+        if self.history.is_empty() {
+            para(ui, w.min(720.), t!("Nenhuma sessão ainda. Depois que você jogar, cada sessão aparece aqui com a duração, o FPS médio e o motivo de ter terminado.", "No sessions yet. Once you play, each session shows up here with its length, the average FPS and why it ended."), 14., TEXT_MUTED);
+            return;
+        }
+        self.history_table(ui, w, history::KEEP, false);
     }
 
     fn play_rows(&mut self, ui: &mut Ui, w: f32, checks: &[Check]) {
@@ -566,15 +620,23 @@ impl App {
                 ui.add_space(-6.);
                 para(ui, iw, &app::reason_body(&last.reason), 13., TEXT_MUTED);
             });
-            self.history_table(ui, w, 5);
+            // the rest of the sessions are in the Histórico tab
+            if self.history.len() > 1 {
+                let r = take(ui, w, 20.);
+                if link(ui, pos2(r.min.x + 4., r.center().y), Align2::LEFT_CENTER, "play-more-history", &tf!("Ver as {} sessões no Histórico", "See all {} sessions in History", self.history.len())) {
+                    self.play_tab = 2;
+                }
+            }
         }
     }
 
-    fn history_table(&mut self, ui: &mut Ui, w: f32, n: usize) {
+    fn history_table(&mut self, ui: &mut Ui, w: f32, n: usize, with_heading: bool) {
         if self.history.is_empty() {
             return;
         }
-        heading(ui, w, t!("Histórico", "History"));
+        if with_heading {
+            heading(ui, w, t!("Histórico", "History"));
+        }
         let rows = self.history.len().min(n);
         let history = self.history.clone();
         glass_card(ui, w, |ui, iw| {
@@ -1361,7 +1423,7 @@ impl App {
                 para(ui, iw, &tf!("Última sessão:\n{} ({})\n{} ({})\n{} ({})", "Last session:\n{} ({})\n{} ({})\n{} ({})", err.display(), size(&err), log.display(), size(&log), sw.display(), size(&sw)), 12.5, TEXT_FAINT);
             }
         });
-        self.history_table(ui, w, history::KEEP);
+        self.history_table(ui, w, history::KEEP, true);
         if self.job.is_some() || !self.job_log.is_empty() {
             self.job_panel(ui, w);
         }
@@ -1827,8 +1889,8 @@ impl App {
             if let Some(tex) = &cover_tex {
                 let ir = Rect::from_min_size(r.min, vec2(img, img));
                 p.add(egui::epaint::Shadow { offset: [0, 8], blur: 22, spread: 0, color: black(0.45) }.as_shape(ir, 18.));
-                cover(ui, tex, ir, 18., Color32::WHITE);
-                glass::rim(&p, ir, 18., Color32::WHITE, 0.4);
+                cover(ui, tex, ir, RADIUS_CARD, Color32::WHITE);
+                glass::rim(&p, ir, RADIUS_CARD, Color32::WHITE, 0.4);
             }
             p.text(pos2(r.min.x + tx, r.min.y + 14.), Align2::LEFT_CENTER, "Project Alpha", font(24., "bold"), TEXT);
             para_at(&p, pos2(r.min.x + tx, r.min.y + 40.), tw, &text, 13.5, TEXT_MUTED);
@@ -1934,7 +1996,7 @@ impl App {
             let resp = ui.interact(r, id, Sense::click());
             let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), QUICK);
             let p = ui.painter().clone();
-            glass::paint(&p, r, 18., &Style::CARD.hovered(h));
+            glass::paint(&p, r, RADIUS_CARD, &Style::CARD.hovered(h));
             let chev = r.min.x + 24.;
             if open {
                 p.add(egui::Shape::line(vec![pos2(chev - 5., r.center().y - 2.), pos2(chev, r.center().y + 3.), pos2(chev + 5., r.center().y - 2.)], Stroke::new(1.7_f32, TEXT_MUTED)));
@@ -2443,7 +2505,7 @@ impl App {
         let w = (text_width(ui, &text, f.clone()) + if map { 200. } else { 70. }).min(r.width() - 340.);
         let rect = Rect::from_min_size(pos2(r.max.x - OUTER - 6. - w, r.max.y - OUTER - 64. + 12. * (1. - t)), vec2(w, 54.));
         let p = ui.painter().clone();
-        glass::paint(&p, rect, 27., &Style { tint: fade(Color32::from_rgb(0x22, 0x14, 0x30), 0.85 * t), ..Style::MODAL.faded(t) });
+        glass::paint(&p, rect, RADIUS_CARD, &Style::MODAL.faded(t));
         icon(&p, Icon::Gamepad, pos2(rect.min.x + 26., rect.center().y), 18., fade(ACCENT, t));
         p.text(pos2(rect.min.x + 46., rect.center().y), Align2::LEFT_CENTER, fit(ui, &text, f.clone(), w - if map { 230. } else { 100. }), f, fade(TEXT, t));
         if map && button(ui, Rect::from_min_size(pos2(rect.max.x - 178., rect.center().y - 17.), vec2(124., 34.)), "toast-map", t!("Mapear", "Map"), Kind::Primary, true, Some(Icon::Gamepad)) {
@@ -2573,11 +2635,12 @@ impl App {
             let sel = k == self.pad_sel;
             let style = if sel { Style::CARD.hovered(1.).rimmed(ACCENT) } else { Style::CARD.hovered(h) };
             let pnt = ui.painter().clone();
-            glass::paint(&pnt, r, RADIUS_CARD - 2., &style);
+            glass::paint(&pnt, r, RADIUS_CARD, &style);
+            // the flat tile, with the controller's own drawing (padart.rs) in it
             let tc = pos2(r.min.x + 36., r.center().y);
             let glow = if sel { 1. } else { h };
-            glass::paint(&pnt, Rect::from_center_size(tc, vec2(44., 44.)), 22., &Style { fill: 0.10 + 0.06 * glow, rim: 0.28 + 0.1 * glow, shine: 0.14, shadow: 0., ..Style::CARD });
-            crate::padart::controller_icon(ui, p.kind, tc + vec2(0., 1.), 30., if sel { TEXT } else { mix(TEXT_MUTED, TEXT, h) });
+            glass::paint(&pnt, Rect::from_center_size(tc, vec2(40., 40.)), RADIUS_MD, &Style { fill: 0.06 + 0.04 * glow, rim: 0.14 + 0.08 * glow, ..Style::GLASS });
+            crate::padart::controller_icon(ui, p.kind, tc + vec2(0., 1.), 28., if sel { TEXT } else { mix(TEXT_MUTED, TEXT, h) });
             let chip_w = glass::chip_width(ui, kind, true);
             glass::chip(&pnt, pos2(r.max.x - 18. - chip_w, r.center().y), kind, Some(tone));
             let tw = r.width() - 68. - chip_w - 40.;
@@ -2842,10 +2905,10 @@ impl App {
                     let resp = ui.interact(rect, id, Sense::hover());
                     let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), QUICK);
                     let warn = conflicted.contains(&k);
-                    glass::paint(&p, rect, 14., &Style { fill: 0.13 + 0.05 * h, rim: 0.34, shine: 0.12, shadow: 0.25, ..Style::GLASS });
+                    glass::paint(&p, rect, RADIUS_MD, &Style { fill: 0.07 + 0.05 * h, rim: 0.24, ..Style::GLASS });
                     if warn {
-                        p.rect_filled(rect, 14., fade(WARNING, 0.18));
-                        glass::rim(&p, rect, 14., WARNING, 0.7);
+                        p.rect_filled(rect, RADIUS_MD, fade(WARNING, 0.18));
+                        glass::rim(&p, rect, RADIUS_MD, WARNING, 0.7);
                     }
                     p.text(pos2(rect.min.x + 14., rect.center().y), Align2::LEFT_CENTER, keys::key_label(k), kf.clone(), if warn { mix(WARNING, TEXT, 0.4) } else { TEXT });
                     let xr = Rect::from_center_size(pos2(rect.max.x - 15., rect.center().y), vec2(20., 20.));
@@ -2863,8 +2926,8 @@ impl App {
                 None if capturing => {
                     let t = ui.input(|i| i.time) as f32;
                     let pulse = 0.55 + 0.35 * (t * 4.).sin().abs();
-                    p.rect_filled(rect, 14., fade(ACCENT_A, 0.22));
-                    glass::rim(&p, rect, 14., ACCENT, pulse);
+                    p.rect_filled(rect, RADIUS_MD, fade(ACCENT_A, 0.22));
+                    glass::rim(&p, rect, RADIUS_MD, ACCENT, pulse);
                     p.text(rect.center(), Align2::CENTER_CENTER, cap_label, kf.clone(), TEXT);
                     zone = Some(rect);
                 }
@@ -2896,56 +2959,47 @@ impl App {
         let steps: [&str; 7] = [t!("Pasta do jogo", "Game folder"), t!("Seu PC", "Your PC"), t!("Instalação", "Setup"), t!("Verificação", "Checks"), "Shaders", t!("Relatórios", "Reports"), t!("Pronto", "Ready")];
         let last = steps.len() - 1;
         let step = self.wizard_step.min(last);
-        // the steps: a rail, not seven boxes. Done = a check on green, current = the accent
-        // ring and the only bright label, ahead = a faint number. The rail's lit part follows
-        // the step (egui's own transition, so it is instant when animations are off).
+        // the steps as a tab strip: done = a green check before the label, current = the only
+        // bright label with the pink underline, ahead = faint. A hairline runs under all of
+        // them; the underline slides to the step (egui's own transition, instant when
+        // animations are off).
         let p = ui.painter().clone();
-        let bar = Rect::from_min_size(pos2(area.min.x, area.min.y + 2.), vec2(area.width(), 34.));
+        let bar = Rect::from_min_size(pos2(area.min.x, area.min.y), vec2(area.width(), 40.));
+        let label_font = |k: usize| if k == step { font(14., "semibold") } else { font(13.5, "semibold") };
+        // packed from the left with a fixed gap; when they do not fit, equal columns with the
+        // labels shortened
+        let gap = 30.;
+        let full: f32 = steps.iter().enumerate().map(|(k, s)| text_width(ui, s, label_font(k)) + 24.).sum::<f32>() + gap * last as f32;
         let col = bar.width() / steps.len() as f32;
-        let cy = bar.center().y;
-        let centre = |k: usize| pos2(bar.min.x + 13. + col * k as f32, cy);
-        let lit = ui.ctx().animate_value_with_time(egui::Id::new("wiz-rail"), step as f32, 0.25);
-        let label_font = |k: usize| if k == step { font(13.5, "bold") } else { font(13., "semibold") };
-        let labels: Vec<(String, f32)> = steps
+        let mut x = bar.min.x;
+        let tabs: Vec<(String, Rect)> = steps
             .iter()
             .enumerate()
             .map(|(k, s)| {
-                let l = fit(ui, s, label_font(k), col - 40.);
-                let w = text_width(ui, &l, label_font(k));
-                (l, w)
+                let l = if full <= bar.width() { s.to_string() } else { fit(ui, s, label_font(k), col - 44.) };
+                let w = text_width(ui, &l, label_font(k)) + 24.;
+                let at = if full <= bar.width() { x } else { bar.min.x + col * k as f32 };
+                x = at + w + gap;
+                (l, Rect::from_min_size(pos2(at, bar.min.y), vec2(w, bar.height())))
             })
             .collect();
-        // the rail runs from each label's end to the next circle; lit up to the current step
-        for k in 0..last {
-            let a = centre(k).x + 22. + labels[k].1 + 10.;
-            let b = centre(k + 1).x - 16.;
-            if b <= a {
-                continue;
-            }
-            p.line_segment([pos2(a, cy), pos2(b, cy)], Stroke::new(2.0_f32, white(0.10)));
-            let f = (lit - k as f32).clamp(0., 1.);
-            if f > 0. {
-                p.line_segment([pos2(a, cy), pos2(a + (b - a) * f, cy)], Stroke::new(2.0_f32, fade(SUCCESS, 0.7)));
-            }
-        }
-        for (k, _) in steps.iter().enumerate() {
-            let c = centre(k);
+        p.line_segment([pos2(bar.min.x, bar.max.y), pos2(bar.max.x, bar.max.y)], Stroke::new(1.0_f32, white(0.08)));
+        for (k, (label, r)) in tabs.iter().enumerate() {
+            let cy = r.center().y - 2.;
+            let c = pos2(r.min.x + 9., cy);
             if k < step {
-                p.circle_filled(c, 11., SUCCESS);
-                icon(&p, Icon::Check, c, 12., Color32::from_rgb(0x0e, 0x24, 0x18));
-            } else if k == step {
-                p.circle_filled(c, 15., fade(ACCENT, 0.18));
-                p.circle_filled(c, 11., ACCENT);
-                p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), font(12., "bold"), Color32::from_rgb(0x2a, 0x0a, 0x30));
+                p.circle_filled(c, 9., fade(SUCCESS, 0.18));
+                icon(&p, Icon::Check, c, 11., SUCCESS);
             } else {
-                p.circle_filled(c, 11., Color32::from_rgb(0x1e, 0x14, 0x28));
-                p.circle_stroke(c, 11., Stroke::new(1.0_f32, white(0.22)));
-                p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), font(12., "bold"), TEXT_FAINT);
+                p.text(c, Align2::CENTER_CENTER, format!("{}", k + 1), font(12.5, "bold"), if k == step { ACCENT } else { TEXT_FAINT });
             }
             let color = if k == step { TEXT } else if k < step { TEXT_MUTED } else { TEXT_FAINT };
-            p.text(pos2(c.x + 22., cy), Align2::LEFT_CENTER, labels[k].0.clone(), label_font(k), color);
+            p.text(pos2(r.min.x + 24., cy), Align2::LEFT_CENTER, label.clone(), label_font(k), color);
         }
-        let body = Rect::from_min_max(pos2(area.min.x, bar.max.y + 18.), pos2(area.max.x, area.max.y - 60.));
+        let at = ui.ctx().animate_value_with_time(egui::Id::new("wiz-tab-x"), tabs[step].1.min.x, 0.22);
+        let aw = ui.ctx().animate_value_with_time(egui::Id::new("wiz-tab-w"), tabs[step].1.width(), 0.22);
+        p.rect_filled(Rect::from_min_size(pos2(at, bar.max.y - 2.), vec2(aw, 2.)), 1., ACCENT_A);
+        let body = Rect::from_min_max(pos2(area.min.x, bar.max.y + 22.), pos2(area.max.x, area.max.y - 60.));
         let wiz_id = format!("wiz-{step}");
         // a step arrives the way a page does
         let t = appear(ui.ctx(), egui::Id::new(("wiz-step", step)), ARRIVE);
@@ -3172,23 +3226,29 @@ impl App {
     fn wizard_game(&mut self, ui: &mut Ui, w: f32) {
         let w = w.min(1000.);
         let cover_tex = self.art.cover.clone();
-        glass_card(ui, w, |ui, iw| {
-            let img = 180.;
-            let r = take(ui, iw, img);
+        // the introduction sits on the surface (no box): the cover, a title, two short paragraphs
+        {
+            let iw = w;
+            let img = 156.;
+            let r = take(ui, iw, img + 6.);
+            let cr = Rect::from_min_size(r.min, vec2(img, img));
             if let Some(tex) = &cover_tex {
-                cover(ui, tex, Rect::from_min_size(r.min, vec2(img, img)), 18., Color32::WHITE);
+                ui.painter().add(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: black(0.40) }.as_shape(cr, RADIUS_CARD + 4.));
+                cover(ui, tex, cr, RADIUS_CARD + 4., Color32::WHITE);
+                glass::rim(ui.painter(), cr, RADIUS_CARD + 4., Color32::WHITE, 0.30);
             }
             let p = ui.painter().clone();
-            p.text(pos2(r.min.x + img + 24., r.min.y + 14.), Align2::LEFT_CENTER, t!("Vamos preparar o Project Alpha", "Let's set up Project Alpha"), font(22., "bold"), TEXT);
+            spaced(&p, pos2(r.min.x + img + 28., r.min.y + 16.), Align2::LEFT_CENTER, t!("Vamos preparar o Project Alpha", "Let's set up Project Alpha"), font(24., "bold"), TEXT, -0.3);
             para_at(
                 &p,
-                pos2(r.min.x + img + 24., r.min.y + 40.),
-                iw - img - 24.,
+                pos2(r.min.x + img + 28., r.min.y + 42.),
+                iw - img - 28.,
                 t!("Este launcher inicia o jogo pelo victory.exe do repositório, com as configurações certas para o seu PC: detecta GPU, memória de vídeo, RAM, paginação e HAGS, escolhe console, DLSS, geração de quadros e texturas, e verifica tudo antes de jogar.\n\nPrimeiro, a pasta do jogo: a que tem game_scarlett_master.exe. Se o VILauncher já conhece uma, ela vem preenchida.", "This launcher starts the game through the repository's victory.exe with the right settings for your PC: it detects the GPU, video memory, RAM, page file and HAGS, picks the console, DLSS, frame generation and textures, and checks everything before playing.\n\nFirst, the game folder: the one with game_scarlett_master.exe. If VILauncher already knows one, it is filled in."),
                 13.5,
                 TEXT_MUTED,
             );
-        });
+        }
+        ui.add_space(6.);
         glass_card(ui, w, |ui, iw| {
             ui.spacing_mut().item_spacing.y = 12.;
             self.game_folder_block(ui, iw);
