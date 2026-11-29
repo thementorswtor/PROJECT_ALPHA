@@ -397,8 +397,8 @@ foreach ($name in $names) {
     $avg = { param($p) if ($r.Count) { [math]::Round(($r | Measure-Object -Property $p -Average).Average, 1) } else { '' } }
     $fps = & $avg 'fps'
     $delta = if ($ref -and $fps -ne '') { '{0:+0.0;-0.0}%' -f (100.0 * ($fps / $ref - 1)) } else { '' }
-    $live = $all | Select-Object -First 1
-    $md += "| $name | $($r.Count)/$($all.Count) | $fps | $delta | $(& $avg 'median_ms') | $(& $avg 'p95_ms') | $(& $avg 'vram_max_mb') | $(& $avg 'left_out_per_frame') | $($live.live_drawn_ms) | $($live.live_left_out_ms) | $($configs[$name].Note) |"
+    $first = $all | Select-Object -First 1 # not $live: names are case-insensitive and $Live is the [switch] parameter
+    $md += "| $name | $($r.Count)/$($all.Count) | $fps | $delta | $(& $avg 'median_ms') | $(& $avg 'p95_ms') | $(& $avg 'vram_max_mb') | $(& $avg 'left_out_per_frame') | $($first.live_drawn_ms) | $($first.live_left_out_ms) | $($configs[$name].Note) |"
 }
 $md | Set-Content (Join-Path $out 'summary.md')
 $md | ForEach-Object { Write-Host $_ }
