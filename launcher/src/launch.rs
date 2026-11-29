@@ -221,6 +221,22 @@ pub fn describe(c: &Choices, framegen: &str) -> String {
     if c.heat_decals {
         s += t!(", calor e decalques", ", heat haze and decals");
     }
+    if !c.effects_off.is_empty() {
+        s += &tf!(", efeitos desligados: {}", ", effects off: {}", c.effects_off.join(" "));
+    }
+    let e = &c.engine;
+    if !e.shadows.is_empty() {
+        s += &tf!(", sombras {} px", ", shadows {} px", e.shadows);
+    }
+    if !e.lod.is_empty() {
+        s += &tf!(", detalhe {}", ", detail {}", e.lod);
+    }
+    if !e.small_cull.is_empty() {
+        s += &tf!(", objetos pequenos {}", ", small objects {}", e.small_cull);
+    }
+    if e.volumetric_low {
+        s += t!(", volumétrico baixo", ", low volumetric");
+    }
     if c.mnk {
         s += t!(", teclado e mouse", ", keyboard and mouse");
     }
@@ -271,6 +287,8 @@ mod tests {
             fps_limit: String::new(),
             vsync: false,
             heat_decals: false,
+            effects_off: Vec::new(),
+            engine: Default::default(),
             mnk: false,
             overrides: Default::default(),
             pad_generic: true,

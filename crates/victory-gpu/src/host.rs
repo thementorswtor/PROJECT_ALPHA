@@ -889,19 +889,67 @@ pub(crate) fn made_host() -> Option<&'static Host> {
 /// The host GPU, created on first use; `None` without one (a run then
 /// behaves as before: nothing executes).
 /// The most of the card's memory taken as this process's budget, in bytes, whatever the system
-/// gives (`VICTORY_VRAM_BUDGET_MB=<n>`, 2048 at least; not given: the system's budget). The
+/// gives (`VICTORY_VRAM_BUDGET_MB=<n>`, 2048 at least; `0` or `off`: the system's budget). The
 /// texture queue's line, the card copies of title buffers and what is kept for render targets
 /// are all sized from the budget, so a smaller one leaves the rest of the card to other
 /// programs, and keeps a card with little memory from being filled to the point where the
 /// system moves its memory into the PC's.
-fn vram_budget_cap() -> Option<u64> {
-    static CAP: OnceLock<Option<u64>> = OnceLock::new();
-    *CAP.get_or_init(|| {
-        let mb = std::env::var("VICTORY_VRAM_BUDGET_MB").ok()?.trim().parse::<u64>().ok()?;
-        let mb = mb.max(2048);
+///
+/// Not given: 6,000 MB on an 8 GB card ([`default_budget_cap`]), else the system's budget. A
+/// native PC title of the same engine family keeps its pool far under the card
+/// (docs/reference-pc-title.md); here the 6,000 MB cap took the peak in use from 6,701 to
+/// 6,256 MB with no fps lost (3 runs each, RTX 4060 8 GB, 2026-11-29), headroom that keeps the
+/// system from moving card memory into the PC's (the device losses on 16 GB PCs began there).
+fn vram_budget_cap(system_budget: u64) -> Option<u64> {
+    static ASKED: OnceLock<Option<Option<u64>>> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        let v = std::env::var("VICTORY_VRAM_BUDGET_MB").ok()?;
+        let v = v.trim();
+        if v.is_empty() {
+            return None;
+        }
+        if v == "0" || v.eq_ignore_ascii_case("off") {
+            tracing::info!("the card's memory: the system's budget as it is (VICTORY_VRAM_BUDGET_MB=0)");
+            return Some(None);
+        }
+        let mb = v.parse::<u64>().ok()?.max(2048);
         tracing::info!(mb, "the card's memory: no more than this is taken as the budget (VICTORY_VRAM_BUDGET_MB)");
-        Some(mb << 20)
-    })
+        Some(Some(mb << 20))
+    });
+    match asked {
+        Some(cap) => cap,
+        None => {
+            let cap = default_budget_cap(system_budget);
+            static SAID: std::sync::Once = std::sync::Once::new();
+            if let Some(c) = cap {
+                SAID.call_once(|| tracing::info!(mb = c >> 20, system_mb = system_budget >> 20, "the card's memory: an 8 GB card's budget held to this (VICTORY_VRAM_BUDGET_MB=0: the system's)"));
+            }
+            cap
+        }
+    }
+}
+
+/// The cap for a card the system gives `system_budget` bytes: 6,000 MB when that budget is an
+/// 8 GB card's (6.5 to 7.5 GB; the RTX 4060's is 7,256 MiB), none otherwise (smaller cards have
+/// little to spare, larger ones have the room).
+fn default_budget_cap(system_budget: u64) -> Option<u64> {
+    const MIB: u64 = 1 << 20;
+    (6_656 * MIB..=7_680 * MIB).contains(&system_budget).then_some(6_000 * MIB)
+}
+
+#[cfg(test)]
+mod budget_cap_tests {
+    use super::default_budget_cap;
+
+    #[test]
+    fn an_8_gb_card_is_held_to_6000_mb_and_others_keep_the_system_budget() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(default_budget_cap(7_256 * MIB), Some(6_000 * MIB), "RTX 4060 8 GB");
+        assert_eq!(default_budget_cap(7_019 * MIB), Some(6_000 * MIB));
+        assert_eq!(default_budget_cap(5_400 * MIB), None, "6 GB card: little to spare");
+        assert_eq!(default_budget_cap(10_900 * MIB), None, "12 GB card: room enough");
+        assert_eq!(default_budget_cap(14_500 * MIB), None);
+    }
 }
 
 /// The host if it has been made (never makes it).
@@ -11343,8 +11391,8 @@ impl Host {
             );
             self.log_video_memory("right after that change");
         }
-        // (`VICTORY_VRAM_BUDGET_MB`: no more than that is taken as the budget)
-        let budget = vram_budget_cap().map_or(own.Budget, |cap| own.Budget.min(cap));
+        // (`VICTORY_VRAM_BUDGET_MB`, 6,000 MB on an 8 GB card: no more than that is taken as the budget)
+        let budget = vram_budget_cap(own.Budget).map_or(own.Budget, |cap| own.Budget.min(cap));
         Some([budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
     }
 

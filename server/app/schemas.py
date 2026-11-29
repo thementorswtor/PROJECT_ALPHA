@@ -31,6 +31,11 @@ SETTING_ENUMS: dict[str, tuple[str, ...]] = {
     "mip_drop": MIP_DROP,
     "residency": RESIDENCY,
 }
+# The Gráficos page's own items (launcher graphics.rs): "" = the game's own value.
+ANISOTROPY = ("", "2", "4", "8", "16")
+FPS_LIMITS = ("", "40", "60", "120", "none")
+# graphics.rs EFFECTS: the optional effects the page can leave out.
+EFFECTS = ("ao", "volbeams", "glare", "heathaze", "farshadow", "rtshadow", "waterlight")
 SWITCH_NAME = re.compile(r"^VICTORY_[A-Z0-9_]{1,64}$")
 
 # Path-like text: a backslash, a drive (C:\ or C:/), a UNC or file:// link, an environment
@@ -113,6 +118,13 @@ def _overrides(v: dict[str, str]) -> dict[str, str]:
     return v
 
 
+class CurrentGraphics(Strict):
+    anisotropy: Literal[ANISOTROPY] = ""
+    fps_limit: Literal[FPS_LIMITS] = ""
+    vsync: bool = False
+    effects_off: Annotated[list[Literal[EFFECTS]], Field(max_length=len(EFFECTS))] = []
+
+
 class Current(Strict):
     console: Literal[CONSOLES]
     dlss: Literal[DLSS]
@@ -122,6 +134,8 @@ class Current(Strict):
     residency: Literal[RESIDENCY]
     keyboard_mouse: bool
     overrides: Annotated[dict[str, str], Field(max_length=200), AfterValidator(_overrides)] = {}
+    # The Gráficos page (launchers from 0.2.5 send it; older ones do not).
+    graphics: CurrentGraphics | None = None
 
 
 class Run(Strict):
@@ -175,12 +189,22 @@ class Switch(BaseModel):
     reason: str
 
 
+class Graphics(BaseModel):
+    anisotropy: str = ""
+    fps_limit: str = ""
+    vsync: bool = False
+    effects_off: list[str] = []
+    reason: str = ""
+
+
 class RecommendResponse(BaseModel):
     summary: str
     settings: Settings
     reasons: Reasons
     switches: list[Switch]
     warnings: list[str]
+    # The Gráficos page's items (absent in answers cached before it existed).
+    graphics: Graphics | None = None
     model: str
     cached: bool
 
@@ -229,7 +253,19 @@ OUTPUT_SCHEMA: dict = {
             },
         },
         "warnings": {"type": "array", "items": {"type": "string"}},
+        "graphics": {
+            "type": "object",
+            "properties": {
+                "anisotropy": _enum(ANISOTROPY),
+                "fps_limit": _enum(FPS_LIMITS),
+                "vsync": {"type": "boolean"},
+                "effects_off": {"type": "array", "items": _enum(EFFECTS)},
+                "reason": {"type": "string"},
+            },
+            "required": ["anisotropy", "fps_limit", "vsync", "effects_off", "reason"],
+            "additionalProperties": False,
+        },
     },
-    "required": ["summary", "settings", "reasons", "switches", "warnings"],
+    "required": ["summary", "settings", "reasons", "switches", "warnings", "graphics"],
     "additionalProperties": False,
 }

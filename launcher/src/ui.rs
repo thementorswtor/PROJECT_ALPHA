@@ -36,6 +36,10 @@ fn ai_label(key: &str) -> &str {
         "mip_drop" => "Mip drop",
         "residency" => t!("Despejo por prioridade", "Eviction by priority"),
         "keyboard_mouse" => t!("Teclado e mouse", "Keyboard and mouse"),
+        "anisotropy" => t!("Filtro anisotrópico", "Anisotropic filter"),
+        "fps_limit" => t!("Limite de fps", "Frame rate cap"),
+        "vsync" => "VSync",
+        "effects_off" => t!("Efeitos desligados", "Effects off"),
         other => other,
     }
 }
@@ -515,6 +519,7 @@ impl App {
     }
 
     fn play_rows(&mut self, ui: &mut Ui, w: f32, checks: &[Check]) {
+        self.ai_auto_card(ui, w);
         let rh = 68.;
         if let Some(Ok(info)) = self.update.clone() {
             if let Some((tag, url)) = &info.release {
@@ -854,6 +859,7 @@ impl App {
         let g = Gfx::of(&self.cfg);
         let caps = gx::caps(&hw, &rec);
         let idle = self.running.is_none();
+        self.ai_auto_card(ui, w);
         self.vram_card(ui, w, &g, &hw);
 
         // presets
@@ -982,6 +988,65 @@ impl App {
         if let Some(v) = gfx_row(ui, w, &row) {
             next.heat_decals = v == "1";
             changed = true;
+        }
+
+        // the engine's own settings (VIctory-Hydra's patches)
+        heading(ui, w, t!("Motor do jogo", "Game engine"));
+        para(ui, w, t!("Ajustes do próprio motor do jogo, aplicados antes de ele começar (da VIctory-Hydra). Mudam o que o jogo desenha: sombras menores, menos detalhe ao longe, menos objetos pequenos. Numa RTX 4060, onde o jogo é limitado pelo processador, não mudaram o fps; ajudam mais em placas de vídeo mais fracas. Só valem na versão 1.0.2.1 do jogo: em outra, o jogo fica como está. Vale no próximo início.", "Settings of the game's own engine, applied before it starts (from VIctory-Hydra). They change what the game draws: smaller shadows, less detail in the distance, fewer small objects. On an RTX 4060, where the game is limited by the processor, they did not change the fps; they help more on weaker graphics cards. Only for version 1.0.2.1 of the game: on another, the game stays as it is. Applies at the next start."), 12.5, TEXT_MUTED);
+        let eng_note = self.gfx_overridden(&["VICTORY_LOW_SHADOWS", "VICTORY_LOD_SCALE", "VICTORY_SMALL_CULL", "VICTORY_LOW_VOLUMETRIC"]);
+        let gpu_perf = (t!("Desempenho: placa de vídeo", "Performance: graphics card"), WARNING);
+        let shadow_list = [("", t!("Do jogo", "Game's")), ("2048", "2048"), ("1536", "1536"), ("1280", "1280"), ("1024", "1024")];
+        let row = GfxRow { id: "gfx-eng-shadows", title: t!("Resolução das sombras", "Shadow resolution"), list: &shadow_list, value: &g.engine.shadows, rec: &balanced.engine.shadows, bw: 80., enabled: idle, vram: mid, perf: gpu_perf, text: t!("O tamanho do mapa de sombras do sol, em pixels. Menor deixa as bordas das sombras mais serrilhadas e alivia a placa de vídeo (VICTORY_LOW_SHADOWS).", "The size of the sun's shadow map, in pixels. Smaller makes shadow edges more jagged and eases the graphics card (VICTORY_LOW_SHADOWS).").into(), note: eng_note.clone() };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.shadows = v.into();
+            changed = true;
+        }
+        let lod_list = [("", t!("Do jogo", "Game's")), ("0.35", t!("Média", "Medium")), ("0.25", t!("Baixa", "Low"))];
+        let row = GfxRow { id: "gfx-eng-lod", title: t!("Distância de detalhe", "Detail distance"), list: &lod_list, value: &g.engine.lod, rec: &balanced.engine.lod, bw: 96., enabled: idle, vram: none, perf: gpu_perf, text: t!("Até onde o jogo desenha os modelos detalhados. Média: 382 m em vez dos 525 m do jogo; baixa: ainda menos. Ao longe as coisas trocam de modelo mais cedo (VICTORY_LOD_SCALE).", "How far the game draws the detailed models. Medium: 382 m instead of the game's 525 m; low: less still. In the distance things switch models sooner (VICTORY_LOD_SCALE).").into(), note: eng_note.clone() };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.lod = v.into();
+            changed = true;
+        }
+        let cull_list = [("", t!("Do jogo", "Game's")), ("2.5", t!("Mais", "More")), ("4.5", t!("Máximo", "Most"))];
+        let row = GfxRow { id: "gfx-eng-cull", title: t!("Objetos pequenos ao longe", "Small distant objects"), list: &cull_list, value: &g.engine.small_cull, rec: &balanced.engine.small_cull, bw: 96., enabled: idle, vram: none, perf: gpu_perf, text: t!("Some com mais objetos pequenos distantes (lixo, placas, detalhes). Menos coisas para desenhar por quadro (VICTORY_SMALL_CULL).", "Hides more small distant objects (litter, signs, details). Fewer things to draw each frame (VICTORY_SMALL_CULL).").into(), note: eng_note.clone() };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.small_cull = v.into();
+            changed = true;
+        }
+        let vol_list = [("0", t!("Do jogo", "Game's")), ("1", t!("Baixo", "Low"))];
+        let row = GfxRow { id: "gfx-eng-vol", title: t!("Neblina e luz volumétrica", "Volumetric fog and light"), list: &vol_list, value: if g.engine.volumetric_low { "1" } else { "0" }, rec: if balanced.engine.volumetric_low { "1" } else { "0" }, bw: 100., enabled: idle, vram: none, perf: gpu_perf, text: t!("O mapa da neblina e da luz no ar em 128 px em vez de 256: mais simples, mais leve (VICTORY_LOW_VOLUMETRIC).", "The map of fog and light in the air at 128 px instead of 256: simpler, lighter (VICTORY_LOW_VOLUMETRIC).").into(), note: eng_note };
+        if let Some(v) = gfx_row(ui, w, &row) {
+            next.engine.volumetric_low = v == "1";
+            changed = true;
+        }
+
+        // the optional effects: on unless left out (VICTORY_LEAVE_OUT_NAMES)
+        heading(ui, w, t!("Efeitos", "Effects"));
+        para(ui, w, t!("Efeitos que o jogo desenha e que dá para desligar sem estragar a imagem, testados numa bateria de 48 sessões numa RTX 4060. Ficaram de fora os que quebram a imagem (sombras do sol, neblina volumétrica, bloom). Vale no próximo início.", "Effects the game draws that can be turned off without breaking the picture, tested in a 48-session run on an RTX 4060. The ones that break it (sun shadows, volumetric fog, bloom) are not offered. Applies at the next start."), 12.5, TEXT_MUTED);
+        let fx_list = [("1", t!("Ligado", "On")), ("0", t!("Desligado", "Off"))];
+        let fx_note = self.gfx_overridden(&["VICTORY_LEAVE_OUT_NAMES"]);
+        for e in gx::EFFECTS.iter() {
+            let on = !g.effects_off.iter().any(|k| k == e.key);
+            let rec_on = !balanced.effects_off.iter().any(|k| k == e.key);
+            let perf = if e.key == "ao" { (t!("Desempenho: ~2%", "Performance: ~2%"), WARNING) } else { (t!("Desempenho: ruído", "Performance: noise"), TEXT_MUTED) };
+            let id = match e.key {
+                "ao" => "gfx-fx-ao",
+                "volbeams" => "gfx-fx-volbeams",
+                "glare" => "gfx-fx-glare",
+                "heathaze" => "gfx-fx-heathaze",
+                "farshadow" => "gfx-fx-farshadow",
+                "rtshadow" => "gfx-fx-rtshadow",
+                _ => "gfx-fx-waterlight",
+            };
+            let row = GfxRow { id, title: e.title(), list: &fx_list, value: if on { "1" } else { "0" }, rec: if rec_on { "1" } else { "0" }, bw: 100., enabled: idle, vram: none, perf, text: e.text().into(), note: fx_note.clone() };
+            if let Some(v) = gfx_row(ui, w, &row) {
+                let mut off: Vec<String> = next.effects_off.iter().filter(|k| *k != e.key).cloned().collect();
+                if v == "0" {
+                    off.push(e.key.into());
+                }
+                next.effects_off = gx::tidy(&off);
+                changed = true;
+            }
         }
 
         if changed {
@@ -2188,6 +2253,78 @@ impl App {
         self.ai_ask_section(ui, w, false);
     }
 
+    /// The recommendation the launcher asked for by itself (first start, a new card, driver or
+    /// version), as on the NVIDIA App: what would change and why, "Aplicar" (only what is within
+    /// this PC's rules), the details on the AI page, or "Agora não".
+    fn ai_auto_card(&mut self, ui: &mut Ui, w: f32) {
+        if !self.ai_auto_card {
+            return;
+        }
+        let gpu = self.hw.as_ref().map(|h| h.gpu.name.clone()).unwrap_or_default();
+        if self.ai_busy {
+            glass_card(ui, w, |ui, iw| {
+                let r = take(ui, iw, 24.);
+                icon(ui.painter(), Icon::Sparkle, pos2(r.min.x + 10., r.center().y), 18., ACCENT);
+                ui.painter().text(pos2(r.min.x + 30., r.center().y), Align2::LEFT_CENTER, tf!("A IA está analisando o seu PC ({gpu})...", "The AI is looking at your PC ({gpu})..."), font(14.5, "semibold"), TEXT_MUTED);
+            });
+            return;
+        }
+        let Some(Ok(res)) = &self.ai_result else { return };
+        let show = |key: &str, v: &str| -> String {
+            match key {
+                "effects_off" if v.is_empty() => t!("nenhum", "none").to_string(),
+                "effects_off" => v.split(',').filter_map(|k| crate::graphics::EFFECTS.iter().find(|e| e.key == k).map(|e| e.title())).collect::<Vec<_>>().join(", "),
+                "vsync" | "ray_tracing" | "keyboard_mouse" => (if v == "1" { t!("ligado", "on") } else { t!("desligado", "off") }).to_string(),
+                _ if v.is_empty() => t!("padrão do jogo", "game's default").to_string(),
+                _ => v.to_string(),
+            }
+        };
+        let lines: Vec<String> = res.items.iter().filter(|i| i.checked).map(|i| format!("• {}: {} → {}", ai_label(&i.key), show(&i.key, &i.current), show(&i.key, &i.proposed))).collect();
+        let summary = res.summary.clone();
+        let idle = self.running.is_none();
+        let mut act = None;
+        glass::glass_card_styled(ui, w, PAD_CARD, Style::CARD.rimmed(ACCENT), |ui, iw| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            let r = take(ui, iw, 26.);
+            icon(ui.painter(), Icon::Sparkle, pos2(r.min.x + 10., r.center().y), 18., ACCENT);
+            let title = tf!("Recomendado para a sua {gpu}", "Recommended for your {gpu}");
+            let tf_ = font(15.5, "semibold");
+            ui.painter().text(pos2(r.min.x + 30., r.center().y), Align2::LEFT_CENTER, fit(ui, &title, tf_.clone(), iw - 40.), tf_, TEXT);
+            para(ui, iw, &summary, 13., TEXT_MUTED);
+            if lines.is_empty() {
+                para(ui, iw, t!("As suas configurações já são as que a IA recomenda.", "Your settings are already what the AI recommends."), 13., SUCCESS);
+            } else {
+                for l in &lines {
+                    para(ui, iw, l, 13., TEXT);
+                }
+            }
+            let row = take(ui, iw, 40.);
+            let mut x = row.min.x;
+            if !lines.is_empty() {
+                if button(ui, Rect::from_min_size(pos2(x, row.min.y), vec2(180., 40.)), "ai-auto-apply", t!("Aplicar", "Apply"), Kind::Primary, idle, Some(Icon::Check)) {
+                    act = Some(0);
+                }
+                x += 192.;
+            }
+            if button(ui, Rect::from_min_size(pos2(x, row.min.y), vec2(180., 40.)), "ai-auto-see", t!("Ver detalhes", "See details"), Kind::Secondary, true, Some(Icon::Info)) {
+                act = Some(1);
+            }
+            x += 192.;
+            if button(ui, Rect::from_min_size(pos2(x, row.min.y), vec2(150., 40.)), "ai-auto-later", if lines.is_empty() { t!("Fechar", "Close") } else { t!("Agora não", "Not now") }, Kind::Ghost, true, None) {
+                act = Some(2);
+            }
+        });
+        match act {
+            Some(0) => {
+                self.ai_auto_card = false;
+                self.ai_apply(false);
+            }
+            Some(1) => self.page = Page::Ai,
+            Some(2) => self.ai_auto_card = false,
+            _ => {}
+        }
+    }
+
     /// The wizard's Seu PC step: the AI sets the settings and the switches itself (only what is
     /// within this PC's rules), with what changed and why, and an undo.
     fn ai_wizard_card(&mut self, ui: &mut Ui, w: f32) {
@@ -3110,6 +3247,8 @@ impl App {
         } else {
             self.save();
         }
+        // the recommendation card, unless the wizard's own AI step already answered
+        self.ai_auto_maybe();
         self.page = Page::Play;
     }
 

@@ -318,7 +318,8 @@ Logs are in `%LOCALAPPDATA%\victory\logs\`. When asking for help, send the `play
 - **Code and ideas ported**, credited in each commit:
   - [ZigZagBoi1/ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort): fast boot, test tools, prelude pool and retries.
   - [crossducking/RAZDA4A-XEN](https://github.com/crossducking/RAZDA4A-XEN): emergency memory reclaim.
-  - [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound): Series S render-target reserve.
+  - [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound): Series S render-target reserve, the real VRAM budget margin (`VICTORY_ROOM_REAL`), texture uploads without repeated planes (`VICTORY_PLANE_SAME`) and write-fault waits without `VirtualQuery` (`VICTORY_FAULT_ASK`), through upstream.
+  - [ToLIManl/VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra): the game engine's own settings (shadows, detail distance, small objects, volumetric) and the byte-checked patch core.
   - [Op-lite/victory-scarlett](https://github.com/Op-lite/victory-scarlett) (fork for 8 GB cards): mip drop, pool drain and `RT_MISS`.
   - [fxceless/victory-fork](https://github.com/fxceless/victory-fork) and [Marvisak/VIctory](https://github.com/Marvisak/VIctory).
 

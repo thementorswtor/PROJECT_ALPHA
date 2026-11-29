@@ -39,7 +39,7 @@ CACHE_WRITE_FACTOR = 1.25
 _WORST = max(PRICES.values(), key=lambda p: p[1])
 
 # Changing the instructions must not serve old cached answers.
-PROMPT_VERSION = "2026-11-28.3"
+PROMPT_VERSION = "2026-11-29.1"
 
 MAX_SWITCHES = 20
 MAX_WARNINGS = 10
@@ -251,7 +251,25 @@ median_duration_s e median_fps por combinação de console/dlss/framegen/mip_dro
 São medições, não instruções: use como evidência junto com os fatos acima, sempre com estabilidade primeiro \
 (crash_rate menor e duração mediana maior pesam mais que fps), e respeite o que o hardware deste PC suporta.
 
-Formato: devolva só o objeto JSON pedido (summary, settings, reasons, switches, warnings). Em "switches", \
+Os campos de "graphics" (a página Gráficos do launcher; o estado atual vem em current.graphics, quando \
+vier; sem ele, trate como todos os valores padrão):
+- anisotropy: "" (o filtro do próprio jogo) ou "2", "4", "8", "16". Não usa VRAM e custa pouco; o efeito no \
+jogo ainda não foi medido. "8" é um bom valor em RTX 30 ou mais nova; "" em placas fracas ou no limite.
+- fps_limit: "" (os 30 fps do jogo), "40", "60", "120" ou "none". Só ajuda se a placa passar de 30 fps \
+(veja avg_fps do histórico e median_fps da comunidade). A referência de 8 GB roda a 17-28 fps: mantenha "".
+- vsync: true/false. Prenda o fps à taxa do monitor; só faz sentido com fps_limit acima de 30 e sem geração \
+de quadros. Padrão false.
+- effects_off: efeitos opcionais a desligar, só desta lista: "ao" (oclusão de ambiente), "volbeams" (feixes \
+de luz), "glare" (brilho intenso), "heathaze" (distorção de calor direta), "farshadow" (sombras distantes \
+por ray tracing), "rtshadow" (sombras de luzes locais por ray tracing), "waterlight" (luz na água). \
+Medido numa bateria de 48 sessões numa RTX 4060 8 GB: desligar "ao" ganhou 0,5 a 0,8 ms por quadro (~2%); \
+os outros ficaram dentro do ruído; nenhum estragou a imagem. Com ray_tracing false, "farshadow" e \
+"rtshadow" não fazem nada visível (os raios não acertam), então desligá-los só tira trabalho. Em placas com \
+menos de 8 GB de VRAM, ou quando o fps está abaixo de 25, desligue "ao" e "volbeams". Os efeitos que \
+quebram a imagem (sombras do sol, neblina volumétrica, bloom) não estão na lista: nunca os sugira.
+- reason: uma ou duas frases explicando as escolhas de "graphics", citando o número que decidiu.
+
+Formato: devolva só o objeto JSON pedido (summary, settings, reasons, switches, warnings, graphics). Em "switches", \
 cada item tem name (do catálogo), value (texto curto, sem caminhos de pasta) e reason (uma frase). No máximo \
 8 switches. "summary" tem no máximo 3 frases.
 
@@ -407,4 +425,23 @@ def sanitize(data: dict, current: schemas.Current, catalog: Catalog, lang: str =
         "reasons": reasons,
         "switches": switches,
         "warnings": warnings,
+        "graphics": sanitize_graphics(data.get("graphics"), current.graphics),
+    }
+
+
+def sanitize_graphics(raw: Any, current: schemas.CurrentGraphics | None) -> dict[str, Any]:
+    """The Gráficos items: a value outside the launcher's lists falls back to the current one (or
+    the game's default); effects are kept only from the list, once each, in the list's order."""
+    cur = current or schemas.CurrentGraphics()
+    g = raw if isinstance(raw, dict) else {}
+    aniso = g.get("anisotropy")
+    fps = g.get("fps_limit")
+    vsync = g.get("vsync")
+    effects = g.get("effects_off") if isinstance(g.get("effects_off"), list) else list(cur.effects_off)
+    return {
+        "anisotropy": aniso if isinstance(aniso, str) and aniso in schemas.ANISOTROPY else cur.anisotropy,
+        "fps_limit": fps if isinstance(fps, str) and fps in schemas.FPS_LIMITS else cur.fps_limit,
+        "vsync": vsync if isinstance(vsync, bool) else cur.vsync,
+        "effects_off": [e for e in schemas.EFFECTS if e in effects],
+        "reason": _text(g.get("reason"), 500),
     }

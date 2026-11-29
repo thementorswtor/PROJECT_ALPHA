@@ -6,6 +6,8 @@ import json
 
 import anthropic
 import httpx2
+import pytest
+from pydantic import ValidationError
 
 from app import claude, schemas
 from conftest import CATALOG, HEADERS, MODEL_ANSWER, message, request_body
@@ -58,11 +60,29 @@ def test_fallbacks_off_and_haiku_use_the_plain_endpoint(make_app):
 def test_response_shape(api):
     tc, _, _ = api
     r = post(tc, request_body()).json()
-    assert set(r) == {"summary", "settings", "reasons", "switches", "warnings", "model", "cached"}
+    assert set(r) == {"summary", "settings", "reasons", "switches", "warnings", "graphics", "model", "cached"}
     assert r["settings"] == MODEL_ANSWER["settings"]
     assert set(r["reasons"]) == set(schemas.SETTING_FIELDS)
     assert r["switches"] == [{"name": "VICTORY_ALLOCATOR_TRIM", "value": "1", "reason": "Libera RAM."}]
     assert r["model"] == "claude-opus-5-5" and r["cached"] is False
+    # an answer without "graphics" keeps the game's defaults
+    assert r["graphics"] == {"anisotropy": "", "fps_limit": "", "vsync": False, "effects_off": [], "reason": ""}
+
+
+def test_graphics_are_checked_against_the_lists():
+    cur = schemas.CurrentGraphics(anisotropy="4", fps_limit="", vsync=False, effects_off=["glare"])
+    raw = {"anisotropy": "32", "fps_limit": "60", "vsync": "yes", "effects_off": ["rtshadow", "sunshadow", "ao", "ao"], "reason": "Por causa da VRAM."}
+    g = claude.sanitize_graphics(raw, cur)
+    assert g == {"anisotropy": "4", "fps_limit": "60", "vsync": False, "effects_off": ["ao", "rtshadow"], "reason": "Por causa da VRAM."}
+    assert claude.sanitize_graphics(None, None)["effects_off"] == []
+    # the schema the model answers in names every effect, and the request takes the page's state
+    assert schemas.OUTPUT_SCHEMA["properties"]["graphics"]["properties"]["effects_off"]["items"]["enum"] == list(schemas.EFFECTS)
+    body = request_body()
+    body["current"]["graphics"] = {"anisotropy": "8", "fps_limit": "", "vsync": False, "effects_off": ["ao"]}
+    assert schemas.RecommendRequest.model_validate_json(json.dumps(body)).current.graphics.effects_off == ["ao"]
+    body["current"]["graphics"]["effects_off"] = ["bloom"]
+    with pytest.raises(ValidationError):
+        schemas.RecommendRequest.model_validate_json(json.dumps(body))
 
 
 def test_cache_hit_returns_the_stored_answer_without_a_call(api):

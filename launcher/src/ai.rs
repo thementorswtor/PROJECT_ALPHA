@@ -133,10 +133,23 @@ pub fn request_body(install_id: &str, version: &str, lang: &str, hw: &Hardware, 
             "residency": if cfg.residency_off { "off" } else { "on" },
             "keyboard_mouse": cfg.mnk,
             "overrides": overrides,
+            "graphics": current_graphics(cfg),
         },
         "history": hist,
     })
 }
+
+/// The Gráficos page's own items as the server takes them (values outside its lists go back to
+/// the game's default).
+fn current_graphics(cfg: &Config) -> Value {
+    let aniso = if ANISOTROPY.contains(&cfg.anisotropy.as_str()) { cfg.anisotropy.as_str() } else { "" };
+    let fps = if FPS_LIMITS.contains(&cfg.fps_limit.as_str()) { cfg.fps_limit.as_str() } else { "" };
+    json!({ "anisotropy": aniso, "fps_limit": fps, "vsync": cfg.vsync, "effects_off": crate::graphics::tidy(&cfg.effects_off) })
+}
+
+/// server/app/schemas.py ANISOTROPY / FPS_LIMITS.
+const ANISOTROPY: [&str; 5] = ["", "2", "4", "8", "16"];
+const FPS_LIMITS: [&str; 5] = ["", "40", "60", "120", "none"];
 
 /// The last line of a run's err.log that names the VRAM budget, with folders and the user name
 /// replaced (or None).
@@ -155,10 +168,11 @@ pub fn schema() -> Value {
     for f in settings_fields {
         reasons.insert(f.into(), json!({ "type": "string" }));
     }
+    let effects: Vec<&str> = crate::graphics::EFFECTS.iter().map(|e| e.key).collect();
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["summary", "settings", "reasons", "switches", "warnings"],
+        "required": ["summary", "settings", "reasons", "switches", "warnings", "graphics"],
         "properties": {
             "summary": s("Two or three sentences for the player."),
             "settings": {
@@ -185,7 +199,19 @@ pub fn schema() -> Value {
                     "properties": { "name": s("A VICTORY_* name from the catalog"), "value": { "type": "string" }, "reason": { "type": "string" } }
                 }
             },
-            "warnings": { "type": "array", "items": { "type": "string" } }
+            "warnings": { "type": "array", "items": { "type": "string" } },
+            "graphics": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["anisotropy", "fps_limit", "vsync", "effects_off", "reason"],
+                "properties": {
+                    "anisotropy": { "type": "string", "enum": ANISOTROPY },
+                    "fps_limit": { "type": "string", "enum": FPS_LIMITS },
+                    "vsync": { "type": "boolean" },
+                    "effects_off": { "type": "array", "items": { "type": "string", "enum": effects } },
+                    "reason": { "type": "string" }
+                }
+            }
         }
     })
 }
@@ -199,7 +225,11 @@ Facts measured in this project:\n\
 - On an 8 GB card with 16 GB of RAM, VRAM over budget spills into locked shared system RAM; the device hangs (DXGI device removed) or allocation fails with E_OUTOFMEMORY.\n\
 - Series S + DLSS performance + no frame generation + no ray tracing + mip drop 1 ran stable for 23 minutes at about 17-28 fps on an RTX 4060 8 GB with 16 GB RAM.\n\
 - Frame generation, ray tracing and Series X each exhausted memory on 8 GB VRAM / 16 GB RAM.\n\
-- VICTORY_RESIDENCY_PRIORITY is experimental. A per-frame texture upgrade cap was tried and reverted.\n\n\
+- VICTORY_RESIDENCY_PRIORITY is experimental. A per-frame texture upgrade cap was tried and reverted.\n\
+- graphics (the launcher's Graphics page): anisotropy \"\" (the game's) or 2-16, costs no VRAM; fps_limit \"\" (the game's 30) only helps above 30 fps; \
+vsync only with an fps_limit above 30 and no frame generation; effects_off only from the schema's list. In a 48-run test on an RTX 4060 8 GB, leaving out \
+\"ao\" saved about 2%, the others were within noise and none broke the picture; with ray tracing off, \"farshadow\" and \"rtshadow\" draw nothing useful. \
+Below 8 GB of VRAM or under 25 fps, leave out \"ao\" and \"volbeams\". Give one reason for the graphics choices in graphics.reason.\n\n\
 Rules: only use switch names that exist in the catalog below, with values of the kind it gives; propose few switches, only with a clear reason; prefer stability; \
 when the history shows a crash or out-of-memory end, lean lighter. Explain each choice in one short sentence. Never mention specific game titles. ",
     );
@@ -260,6 +290,20 @@ pub struct SwitchProposal {
     pub reason: String,
 }
 
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Default)]
+pub struct GraphicsProposal {
+    #[serde(default)]
+    pub anisotropy: String,
+    #[serde(default)]
+    pub fps_limit: String,
+    #[serde(default)]
+    pub vsync: bool,
+    #[serde(default)]
+    pub effects_off: Vec<String>,
+    #[serde(default)]
+    pub reason: String,
+}
+
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct Proposal {
     pub summary: String,
@@ -270,6 +314,9 @@ pub struct Proposal {
     pub switches: Vec<SwitchProposal>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// The Gráficos page's items (None from a server or cache that predates them).
+    #[serde(default)]
+    pub graphics: Option<GraphicsProposal>,
     /// The server's answer names the model and whether it came from its cache.
     #[serde(default)]
     pub model: Option<String>,
@@ -585,6 +632,22 @@ pub fn validate(p: &Proposal, cfg: &Config, rec: Option<&Recommendation>) -> (Ve
     let res_ok = s.residency == "on" || s.residency == "off";
     push("residency", (if cfg.residency_off { "off" } else { "on" }).to_string(), s.residency.clone(), res_ok, s.residency == "on");
     push("keyboard_mouse", yes(cfg.mnk), yes(s.keyboard_mouse), true, false);
+    if let Some(g) = &p.graphics {
+        let why = g.reason.clone();
+        let mut gpush = |key: &str, current: String, proposed: String, ok: bool| {
+            if !ok {
+                dropped.push(format!("{key} = {proposed}"));
+            } else if current != proposed {
+                items.push(Item { key: key.into(), current, proposed, reason: why.clone(), risky: false, checked: true });
+            }
+        };
+        gpush("anisotropy", cfg.anisotropy.clone(), g.anisotropy.clone(), ANISOTROPY.contains(&g.anisotropy.as_str()));
+        gpush("fps_limit", cfg.fps_limit.clone(), g.fps_limit.clone(), FPS_LIMITS.contains(&g.fps_limit.as_str()));
+        gpush("vsync", yes(cfg.vsync), yes(g.vsync), true);
+        let known = g.effects_off.iter().all(|k| crate::graphics::EFFECTS.iter().any(|e| e.key == k));
+        let fx = |v: &[String]| crate::graphics::tidy(v).join(",");
+        gpush("effects_off", fx(&cfg.effects_off), fx(&g.effects_off), known);
+    }
     for sw in &p.switches {
         let Some(known) = crate::switches::find(&sw.name) else {
             dropped.push(tf!("{} (fora do catálogo)", "{} (not in the catalog)", sw.name));
@@ -620,6 +683,10 @@ pub fn apply(items: &[Item], cfg: &mut Config) {
             "mip_drop" => cfg.mip_drop = it.proposed.clone(),
             "residency" => cfg.residency_off = it.proposed != "on",
             "keyboard_mouse" => cfg.mnk = on,
+            "anisotropy" => cfg.anisotropy = it.proposed.clone(),
+            "fps_limit" => cfg.fps_limit = it.proposed.clone(),
+            "vsync" => cfg.vsync = on,
+            "effects_off" => cfg.effects_off = crate::graphics::tidy(&it.proposed.split(',').filter(|k| !k.is_empty()).map(String::from).collect::<Vec<_>>()),
             // empty = the default: the override goes (undo of a switch that was not set)
             name if it.proposed.is_empty() => {
                 cfg.overrides.remove(name);
@@ -643,6 +710,30 @@ mod tests {
             "switches": [{ "name": "VICTORY_LIST_VIEWS", "value": "0", "reason": "r" }],
             "warnings": []
         })
+    }
+
+    #[test]
+    fn graphics_items_are_checked_and_applied() {
+        let mut v = answer();
+        v["graphics"] = json!({ "anisotropy": "8", "fps_limit": "", "vsync": false, "effects_off": ["rtshadow", "ao"], "reason": "Sem ray tracing." });
+        let p: Proposal = serde_json::from_value(v).unwrap();
+        let mut cfg = Config { console: "series-s".into(), dlss: "performance".into(), framegen: "0".into(), mip_drop: "1".into(), residency_off: true, mnk: true, ..Config::default() };
+        let (items, dropped) = validate(&p, &cfg, None);
+        assert!(dropped.iter().all(|d| !d.starts_with("effects_off")), "{dropped:?}");
+        let get = |k: &str| items.iter().find(|i| i.key == k).map(|i| (i.current.as_str(), i.proposed.as_str(), i.checked));
+        assert_eq!(get("anisotropy"), Some(("", "8", true)));
+        assert_eq!(get("effects_off"), Some(("", "ao,rtshadow", true)), "table order");
+        assert_eq!(get("fps_limit"), None, "unchanged: no item");
+        assert!(items.iter().filter(|i| ["anisotropy", "effects_off"].contains(&i.key.as_str())).all(|i| i.reason == "Sem ray tracing."));
+        apply(&items, &mut cfg);
+        assert_eq!((cfg.anisotropy.as_str(), cfg.effects_off.clone()), ("8", vec!["ao".to_string(), "rtshadow".to_string()]));
+        // an effect outside the list drops the item; an older answer has no graphics at all
+        let mut v = answer();
+        v["graphics"] = json!({ "anisotropy": "", "fps_limit": "", "vsync": false, "effects_off": ["sunshadow"], "reason": "" });
+        let (items, dropped) = validate(&serde_json::from_value(v).unwrap(), &Config::default(), None);
+        assert!(items.iter().all(|i| i.key != "effects_off") && dropped.iter().any(|d| d.starts_with("effects_off")));
+        let old: Proposal = serde_json::from_value(answer()).unwrap();
+        assert!(old.graphics.is_none());
     }
 
     #[test]
@@ -670,8 +761,8 @@ mod tests {
         let (h, b) = messages_request("claude-haiku-5-5", true, "en", &user);
         assert!(h.iter().all(|(n, _)| *n != "anthropic-beta") && b.get("fallbacks").is_none(), "Haiku 5.5 has no server-side fallback");
         let req = schema();
-        assert_eq!(req["required"], json!(["summary", "settings", "reasons", "switches", "warnings"]));
-        assert_eq!(test_request("claude-opus-5-5")["max_tokens"], 16);
+        assert_eq!(req["required"], json!(["summary", "settings", "reasons", "switches", "warnings", "graphics"]));
+        assert_eq!(req["properties"]["graphics"]["properties"]["effects_off"]["items"]["enum"], json!(["ao", "volbeams", "glare", "heathaze", "farshadow", "rtshadow", "waterlight"]), "server/app/schemas.py EFFECTS");        assert_eq!(test_request("claude-opus-5-5")["max_tokens"], 16);
     }
 
     #[test]
@@ -763,6 +854,7 @@ mod tests {
         assert_eq!(b["current"]["residency"], "off");
         assert_eq!(b["current"]["mip_drop"], "auto");
         assert_eq!(b["current"]["overrides"], json!({ "VICTORY_THIN": "0" }), "values that look like paths never leave");
+        assert_eq!(b["current"]["graphics"], json!({ "anisotropy": "", "fps_limit": "", "vsync": false, "effects_off": [] }));
         assert_eq!(b["history"][0]["exit_reason"], "unknown");
         assert_eq!(b["history"][0]["budget_line"], "budget 6.1 GB at <caminho>");
         for v in [&b["history"][0]["budget_line"], &b["hardware"]["gpu"]["name"]] {

@@ -288,6 +288,9 @@ pub struct App {
     ai_ask_pending: bool,
     /// Asked from the wizard: the answer's safe items are applied as soon as it arrives.
     pub ai_auto: bool,
+    /// Asked by the launcher itself at start (a new card, driver or version): the answer is
+    /// shown as a card on Jogar and Gráficos, applied only on "Aplicar".
+    pub ai_auto_card: bool,
     /// The answer applied automatically (its ticked items are what changed), for the summary
     /// and "Desfazer".
     pub ai_applied: Option<AiResult>,
@@ -448,6 +451,7 @@ impl App {
             ai_note: (String::new(), Level::Ok),
             ai_ask_pending: false,
             ai_auto: false,
+            ai_auto_card: false,
             ai_applied: None,
             pads: Vec::new(),
             pads_at: None,
@@ -824,6 +828,27 @@ impl App {
         std::thread::spawn(move || {
             let _ = tx.send(Msg::AiKeyTest(crate::ai::test_key(&key, &model)));
         });
+    }
+
+    /// What the automatic recommendation was last asked for: the card, its driver, this version.
+    pub fn ai_auto_key(&self) -> Option<String> {
+        let hw = self.hw.as_ref()?;
+        Some(format!("{}|{}|{}", hw.gpu.name, hw.gpu.driver, VERSION))
+    }
+
+    /// Asks the project's server by itself once per card, driver and launcher version, like the
+    /// NVIDIA App's optimal settings. Not with the player's own key (that costs them), not before
+    /// the wizard (it has its own AI step), not in screenshots or headless runs.
+    pub fn ai_auto_maybe(&mut self) {
+        if self.shot.is_some() || self.cfg.ai_byok || !self.cfg.wizard_done || self.ai_busy || self.ai_server().is_empty() {
+            return;
+        }
+        let Some(k) = self.ai_auto_key() else { return };
+        if self.cfg.ai_auto_for == k {
+            return;
+        }
+        self.ai_auto_card = true;
+        self.ai_ask();
     }
 
     /// The ticked items of the last answer applied (one save).
@@ -2049,6 +2074,7 @@ impl App {
                     self.rec = Some(rec);
                     self.recheck();
                     self.ask_commands();
+                    self.ai_auto_maybe();
                 }
                 Msg::Commands(exe, c, v) => {
                     if self.commands_for.as_ref() == Some(&exe) {
@@ -2181,6 +2207,22 @@ impl App {
                     }));
                     if self.ai_auto && matches!(self.ai_result, Some(Ok(_))) {
                         self.ai_auto_apply();
+                        // the wizard's answer counts as this card's recommendation
+                        if let Some(k) = self.ai_auto_key() {
+                            self.cfg.ai_auto_for = k;
+                            self.save();
+                        }
+                    }
+                    if self.ai_auto_card {
+                        match (&self.ai_result, self.ai_auto_key()) {
+                            // asked once per card, driver and version
+                            (Some(Ok(_)), Some(k)) => {
+                                self.cfg.ai_auto_for = k;
+                                self.save();
+                            }
+                            // no card for a failure: asked again at the next start
+                            _ => self.ai_auto_card = false,
+                        }
                     }
                 }
                 Msg::AiKeyTest(r) => {
