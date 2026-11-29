@@ -13,7 +13,7 @@ name: Release
 # variables > Actions):
 #   secret   SIGNPATH_API_TOKEN
 #   variable SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG
-#   variable SIGNPATH_ARTIFACT_CONFIGURATION_SLUG (optional; .signpath/artifact-configuration.xml)
+#   variable SIGNPATH_ARTIFACT_CONFIGURATION_SLUG (optional; the configuration is in launcher/README.md)
 
 on:
   push:
