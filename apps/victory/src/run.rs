@@ -187,7 +187,7 @@ pub fn run(
                     native_1440p::HEIGHT,
                     mode.name()
                 );
-                cfg.cache_subdir(&format!("images/native-1440p-upscaler-{}-sdr", mode.name()))?
+                cfg.cache_subdir(&format!("images/native-1440p-upscaler-{}-sdr", mode.image_tag()))?
             }
             other => {
                 if let Some((_, Err(e))) = other {
@@ -201,7 +201,7 @@ pub fn run(
         match native_1440p::prepare_upscaler(&mut prepared, mode) {
             Ok(()) => {
                 println!("display        the title's output, scene at {} of it through its FidelityFX path ({})", mode.scale(), mode.name());
-                cfg.cache_subdir(&format!("images/upscaler-{}", mode.name()))?
+                cfg.cache_subdir(&format!("images/upscaler-{}", mode.image_tag()))?
             }
             Err(e) => {
                 println!("upscaling      the title's FidelityFX path was not patched in: {e:#}");
