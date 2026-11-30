@@ -10,6 +10,15 @@ use std::time::SystemTime;
 /// The VILauncher switches play-vn.ps1 embeds, used when settings.json has none.
 pub const FALLBACK_SWITCHES: &str = "VICTORY_ALLOCATOR_TRIM=1\nVICTORY_AMBIENT=0.8\nVICTORY_AMBIENT_AIR=1.5\nVICTORY_AMBIENT_SPECULAR=1\nVICTORY_BUDGET_PACK=1\nVICTORY_CARD_AWAKE=1\nVICTORY_CARD_BUFFERS_MIN_KB=64\nVICTORY_CARD_REHASH_RUNS=1\nVICTORY_CARD_STEPS=2\nVICTORY_EARLY_DEPTH=1\nVICTORY_HEAP_SYNC_AT_SUBMIT=1\nVICTORY_HEAP_SYNC_FIRST=1\nVICTORY_INDIRECT_BATCH=2\nVICTORY_INDIRECT_WINDOW=1\nVICTORY_JOIN_COPIES=1\nVICTORY_JOIN_PARTS=8\nVICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298\nVICTORY_LEVELS_ON_DEMAND=0\nVICTORY_MAP_THREADS=1\nVICTORY_PIPELINE_BOOK=1\nVICTORY_POOL_SMALL=0\nVICTORY_PRELUDE_UPLOADS=1\nVICTORY_QUEUE_HOST_TEXTURES=0\nVICTORY_RELAY=2\nVICTORY_RELAY_COPY=1\nVICTORY_RIPE_BLOCKS=0\nVICTORY_SHOW_AFTER=1\nVICTORY_SHOW_NEW_LATER=1\nVICTORY_SLOT_EVICT=1\nVICTORY_SOFT_VIEWS=copies\nVICTORY_SPANS_QUICK=1\nVICTORY_SYNC_FINE=1\nVICTORY_SYNC_IN_PLACE=1\nVICTORY_TABLED_REREAD=1\nVICTORY_TEXTURE_CATCHUP=0\nVICTORY_TEXTURE_NO_WAIT=1\nVICTORY_TEXTURE_POOL=1\nVICTORY_TEXTURE_STAGE_MS=16\nVICTORY_THIN=1\nVICTORY_UPLOAD_AHEAD=1\nVICTORY_WC_NO_BACK=1\nVICTORY_WC_NO_BACK_MIN_KB=1024\nVICTORY_WIDE_BACK=1";
 
+/// Project Alpha's values for the texture queue, over the list it inherits (play-vn.ps1's
+/// embedded one above, or VILauncher's settings.json). That list has `VICTORY_TEXTURE_STAGE_MS=16`
+/// and `VICTORY_TEXTURE_CATCHUP=0`, tuned for frame rate: in the open world they left textures
+/// waiting for minutes (roads, faces and vehicles black; one slot 24,654 frames). With 48 ms a pass
+/// and the backlog's catch-up on (and the runtime's 7 GB budget on 8 GB cards), far fewer stayed
+/// black (RTX 4060 8 GB, 16 GB of RAM, the player's own save, 2026-11-29). The F1 menu's values and
+/// the player's own still come after these.
+const TEXTURE_DEFAULTS: [(&str, &str); 2] = [("VICTORY_TEXTURE_STAGE_MS", "48"), ("VICTORY_TEXTURE_CATCHUP", "1")];
+
 /// The switches the choices decide (the menu's values for them are not passed on as they are).
 const CONTROLLED: [&str; 5] = ["VICTORY_BVH_BUILDER", "VICTORY_TEXTURE_MIP_DROP", "VICTORY_RESIDENCY_PRIORITY", "VICTORY_MNK", "VICTORY_MNK_BINDINGS"];
 
@@ -183,6 +192,9 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
         None => (FALLBACK_SWITCHES, t!("lista embutida (play-vn.ps1)", "built-in list (play-vn.ps1)")),
     };
     let mut set = parse_switches(text);
+    for (k, v) in TEXTURE_DEFAULTS {
+        set.set(k, v);
+    }
     let dlss = c.dlss.as_str();
     let fg_x = c.framegen.as_str();
     let fg_on = fg_x.len() == 1 && ("2"..="6").contains(&fg_x);
@@ -402,6 +414,18 @@ mod tests {
         assert_eq!(set.get("VICTORY_HDR"), Some(""), "empty: removed at the start");
         assert_eq!(set.get("VICTORY_TEXTURE_MIP_DROP"), Some("3"), "over the rules' choice");
         assert_eq!(set.0.last().map(|(k, _)| k.as_str()), Some("VICTORY_NEW_ONE"));
+    }
+
+    #[test]
+    fn texture_queue_values_come_over_the_inherited_list() {
+        for switches in [None, Some("VICTORY_TEXTURE_STAGE_MS=16\nVICTORY_TEXTURE_CATCHUP=0\nVICTORY_THIN=1")] {
+            let (set, _) = build(&choices(), &Vars::default(), switches, &places());
+            assert_eq!((set.get("VICTORY_TEXTURE_STAGE_MS"), set.get("VICTORY_TEXTURE_CATCHUP")), (Some("48"), Some("1")), "{switches:?}");
+        }
+        let mut c = choices();
+        c.overrides.insert("VICTORY_TEXTURE_STAGE_MS".into(), "16".into());
+        let (set, _) = build(&c, &Vars::default(), None, &places());
+        assert_eq!(set.get("VICTORY_TEXTURE_STAGE_MS"), Some("16"), "the player's own value wins");
     }
 
     #[test]
