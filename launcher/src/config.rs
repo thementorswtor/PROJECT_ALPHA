@@ -120,6 +120,11 @@ pub struct Config {
     /// (app.rs ai_auto_maybe): asked again when one of them changes.
     #[serde(default)]
     pub ai_auto_for: String,
+    /// The victory.exe (its size and modified time, `app::exe_stamp`) whose shaders were last
+    /// prepared: a different one (an update) is offered the quick preparation before Play, since
+    /// a new translator finds an empty shader cache and its first session translates while it plays.
+    #[serde(default)]
+    pub prepared_exe: String,
     /// The first-run wizard was finished or skipped.
     #[serde(default)]
     pub wizard_done: bool,
@@ -221,6 +226,7 @@ impl Default for Config {
             effects_off: Vec::new(),
             engine: Default::default(),
             ai_auto_for: String::new(),
+            prepared_exe: String::new(),
             wizard_done: false,
             check_updates: true,
             minimize_on_play: true,
