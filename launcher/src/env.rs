@@ -202,6 +202,14 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
     if dlss != "off" {
         set.set("VICTORY_DLSS", "1");
         set.set("VICTORY_DLSS_MODE", dlss);
+        // Performance with DLSS's model M: a 960x540 scene for 1080p that looks close to the
+        // larger modes. On an RTX 4060 8 GB it played 39 % faster than balanced in the heavy scenes
+        // of the player's own save (21.9 fps against 15.8; stutters over 100 ms 36 against 119), and
+        // the player found the picture acceptable (2026-11-29). The F1 menu's and the player's own
+        // value still come after it.
+        if dlss == "performance" {
+            set.set("VICTORY_DLSS_PRESET", "m");
+        }
         set.set("VICTORY_STREAMLINE_DIR", sl);
         if fg_on {
             set.set("VICTORY_FRAMEGEN", "1");
@@ -414,6 +422,21 @@ mod tests {
         assert_eq!(set.get("VICTORY_HDR"), Some(""), "empty: removed at the start");
         assert_eq!(set.get("VICTORY_TEXTURE_MIP_DROP"), Some("3"), "over the rules' choice");
         assert_eq!(set.0.last().map(|(k, _)| k.as_str()), Some("VICTORY_NEW_ONE"));
+    }
+
+    #[test]
+    fn performance_takes_dlss_model_m_and_the_player_can_change_it() {
+        let mut c = choices();
+        c.dlss = "performance".into();
+        let (set, _) = build(&c, &Vars::default(), None, &places());
+        assert_eq!(set.get("VICTORY_DLSS_PRESET"), Some("m"));
+        c.dlss = "balanced".into();
+        let (set, _) = build(&c, &Vars::default(), None, &places());
+        assert_eq!(set.get("VICTORY_DLSS_PRESET"), None, "other modes keep DLSS's own model");
+        c.dlss = "performance".into();
+        c.overrides.insert("VICTORY_DLSS_PRESET".into(), "k".into());
+        let (set, _) = build(&c, &Vars::default(), None, &places());
+        assert_eq!(set.get("VICTORY_DLSS_PRESET"), Some("k"), "the player's own value wins");
     }
 
     #[test]

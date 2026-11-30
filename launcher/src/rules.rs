@@ -67,7 +67,7 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
         why.dlss = t!("Pasta do Streamline (sl.interposer.dll) não encontrada: DLSS desligado até configurá-la.", "Streamline folder (sl.interposer.dll) not found: DLSS off until it is set.").into();
         "off"
     } else if v <= 8 {
-        why.dlss = tf!("RTX com {v} GB: Desempenho renderiza menos pixels e economiza VRAM (configuração dos 23 min estáveis).", "RTX with {v} GB: Performance renders fewer pixels and saves VRAM (the setup of the 23 stable minutes).");
+        why.dlss = tf!("RTX com {v} GB: Desempenho com o modelo M do DLSS renderiza menos pixels, economiza VRAM e fica perto da nitidez dos modos maiores (39% mais fps que o Equilibrado nas cenas pesadas).", "RTX with {v} GB: Performance with DLSS's model M renders fewer pixels, saves VRAM and looks close to the larger modes (39% more fps than Balanced in heavy scenes).");
         "performance"
     } else if v <= 12 {
         why.dlss = tf!("RTX com {v} GB: Equilibrado é um meio-termo entre nitidez e memória.", "RTX with {v} GB: Balanced is a middle ground between sharpness and memory.");
