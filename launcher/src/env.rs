@@ -19,6 +19,14 @@ pub const FALLBACK_SWITCHES: &str = "VICTORY_ALLOCATOR_TRIM=1\nVICTORY_AMBIENT=0
 /// the player's own still come after these.
 const TEXTURE_DEFAULTS: [(&str, &str); 2] = [("VICTORY_TEXTURE_STAGE_MS", "48"), ("VICTORY_TEXTURE_CATCHUP", "1")];
 
+/// The runtime's loop that keeps the card's clocks up between submissions, off over the inherited
+/// `VICTORY_CARD_AWAKE=1`. In the open world the card is already 93-94 % busy, and that loop is
+/// more work on it: off, the median rose from 25.3 to 26.7 fps and the slowest tenth from 21.0
+/// to 23.5 fps, with a clean picture (RTX 4060 8 GB, 16 GB of RAM, the player's own save,
+/// 2026-11-30; upstream's VIctory-Hydra fork reached the same default). The F1 menu's values and
+/// the player's own still come after it.
+const CARD_DEFAULTS: [(&str, &str); 1] = [("VICTORY_CARD_AWAKE", "0")];
+
 /// The switches the choices decide (the menu's values for them are not passed on as they are).
 const CONTROLLED: [&str; 5] = ["VICTORY_BVH_BUILDER", "VICTORY_TEXTURE_MIP_DROP", "VICTORY_RESIDENCY_PRIORITY", "VICTORY_MNK", "VICTORY_MNK_BINDINGS"];
 
@@ -192,7 +200,7 @@ pub fn build(c: &Choices, menu: &Vars, switches: Option<&str>, places: &Places) 
         None => (FALLBACK_SWITCHES, t!("lista embutida (play-vn.ps1)", "built-in list (play-vn.ps1)")),
     };
     let mut set = parse_switches(text);
-    for (k, v) in TEXTURE_DEFAULTS {
+    for (k, v) in TEXTURE_DEFAULTS.into_iter().chain(CARD_DEFAULTS) {
         set.set(k, v);
     }
     let dlss = c.dlss.as_str();
@@ -449,6 +457,19 @@ mod tests {
         c.overrides.insert("VICTORY_TEXTURE_STAGE_MS".into(), "16".into());
         let (set, _) = build(&c, &Vars::default(), None, &places());
         assert_eq!(set.get("VICTORY_TEXTURE_STAGE_MS"), Some("16"), "the player's own value wins");
+    }
+
+    #[test]
+    fn the_card_is_not_kept_awake_over_the_inherited_list() {
+        for switches in [None, Some("VICTORY_CARD_AWAKE=1
+VICTORY_THIN=1")] {
+            let (set, _) = build(&choices(), &Vars::default(), switches, &places());
+            assert_eq!(set.get("VICTORY_CARD_AWAKE"), Some("0"), "{switches:?}");
+        }
+        let mut c = choices();
+        c.overrides.insert("VICTORY_CARD_AWAKE".into(), "1".into());
+        let (set, _) = build(&c, &Vars::default(), None, &places());
+        assert_eq!(set.get("VICTORY_CARD_AWAKE"), Some("1"), "the player's own value wins");
     }
 
     #[test]
