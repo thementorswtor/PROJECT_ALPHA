@@ -419,9 +419,27 @@ pub(super) struct Notice {
     buffers: Option<Buffers>,
     written: bool,
     done: bool,
+    /// How long it stays: [`NOTICE_FOR`], or [`SAID_FOR`] for a line of [`Notice::say`].
+    lasts: Duration,
 }
 
+/// How long a line of [`Notice::say`] stays (F8's "screenshot saved").
+const SAID_FOR: Duration = Duration::from_secs(4);
+
 impl Notice {
+    /// Shows `line` in place of whatever the notice said, for [`SAID_FOR`].
+    pub(super) fn say(&mut self, line: String) {
+        let line = line.to_ascii_uppercase();
+        self.shape = Shape { columns: (line.len() as u32).min(NOTICE_COLUMNS), lines: 1 };
+        self.lines = vec![line];
+        // (The old buffers stay: the card may still read them.)
+        std::mem::forget(self.buffers.take());
+        self.since = None;
+        self.written = false;
+        self.done = false;
+        self.lasts = SAID_FOR;
+    }
+
     pub(super) fn new() -> Notice {
         // The first start of a new victory.exe says first that it restarts by itself (menu.rs).
         let warmup = super::menu::warmup_seconds().map(super::menu::warmup_notice).unwrap_or_default();
@@ -429,7 +447,7 @@ impl Notice {
             warmup.into_iter().chain(crate::streamline::notice()).map(|l| l.to_ascii_uppercase()).collect();
         let columns = lines.iter().map(|l| l.len() as u32).max().unwrap_or(0).min(NOTICE_COLUMNS);
         let shape = Shape { columns, lines: lines.len() as u32 };
-        Notice { done: lines.is_empty(), lines, shape, since: None, buffers: None, written: false }
+        Notice { done: lines.is_empty(), lines, shape, since: None, buffers: None, written: false, lasts: NOTICE_FOR }
     }
 
     /// Records the copy of the notice onto `back` (as [`Panel::draw`]), at
@@ -439,7 +457,7 @@ impl Notice {
             return;
         }
         let since = *self.since.get_or_insert_with(Instant::now);
-        if since.elapsed() > NOTICE_FOR {
+        if since.elapsed() > self.lasts {
             // (Its buffers stay: the card may still read them.)
             std::mem::forget(self.buffers.take());
             self.done = true;

@@ -39,12 +39,24 @@ impl Mode {
         }
     }
 
-    /// The render size over the output size (DLSS's ratios).
+    /// The render size over the output size (DLSS's ratios, balanced's on the
+    /// title's tile grid), or for every mode [`scale_override`]
+    /// (`VICTORY_DLSS_SCALE`).
+    ///
+    /// Balanced is 0.6, not DLSS's 0.58: the title's tiled passes work in 8x4
+    /// tiles, and at 0.58 a 1920x1080 output makes a 1113x626 scene, off that
+    /// grid, where the sea showed dark tile blocks around the player's boat
+    /// (RTX 4060, 2026-11-29). 0.6 makes 1152x648 at 1080p, 1536x864 at 1440p
+    /// and 2304x1296 at 2160p, all on it, and the blocks were gone; DLSS takes
+    /// it as a quality-sized input (`pick_mode`), at balanced's cost.
     pub fn scale(self) -> f32 {
+        if let Some(s) = scale_override() {
+            return s;
+        }
         match self {
             Mode::Dlaa => 1.0,
             Mode::Quality => 2.0 / 3.0,
-            Mode::Balanced => 0.58,
+            Mode::Balanced => 0.6,
             Mode::Performance => 0.5,
             Mode::UltraPerformance => 1.0 / 3.0,
         }
@@ -78,6 +90,28 @@ impl Mode {
     pub fn render_size(self, output: [u32; 2]) -> [u32; 2] {
         output.map(|v| (v as f32 * self.scale()) as u32)
     }
+
+    /// The name of the title image patched for this mode, in the cache: the
+    /// mode's name, and the scale too when [`scale_override`] sets it (an image
+    /// patched at another scale is not served).
+    pub fn image_tag(self) -> String {
+        match scale_override() {
+            Some(s) => format!("{}-scale{}", self.name(), (s * 1000.0).round() as u32),
+            None => self.name().to_string(),
+        }
+    }
+}
+
+/// `VICTORY_DLSS_SCALE=<0.3 to 1.0>`: the scene's scale of the output for
+/// every mode, in place of DLSS's ratios (unset: those). For sizes between the
+/// modes that land on the title's 8x4 tile grid: the sea showed dark tile
+/// blocks at balanced's 1113x626 (1920x1080 out) and none at quality's
+/// 1280x720; 0.6 gives 1152x648 there and 1536x864 at 2560x1440.
+pub fn scale_override() -> Option<f32> {
+    static SCALE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| {
+        std::env::var("VICTORY_DLSS_SCALE").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|s| (0.3..=1.0).contains(s))
+    })
 }
 
 /// `VICTORY_DLSS_PRESET`: the DLSS model for every mode (`sl::DLSSPreset`).
@@ -368,12 +402,16 @@ mod tests {
             (Mode::UltraPerformance, abi::DLSS_ULTRA_PERFORMANCE),
         ] {
             let render = mode.render_size(out);
-            assert_eq!(pick_mode(render, out, optimal_1440p), Some(sl), "{mode:?} {render:?}");
+            // Balanced's scene (0.6, on the tile grid) lies between balanced's
+            // and quality's optimal sizes: the next larger, quality, takes it.
+            let picked = if mode == Mode::Balanced { abi::DLSS_MAX_QUALITY } else { sl };
+            assert_eq!(pick_mode(render, out, optimal_1440p), Some(picked), "{mode:?} {render:?}");
             assert_eq!(mode.sl_mode(), sl);
             assert_eq!(Mode::from_name(mode.name()), Some(mode));
         }
         assert_eq!(Mode::Quality.render_size(out), [1706, 960]);
-        assert_eq!(Mode::Balanced.render_size(out), [1484, 835]);
+        assert_eq!(Mode::Balanced.render_size(out), [1536, 864]);
+        assert_eq!(Mode::Balanced.render_size([1920, 1080]), [1152, 648], "on the 8x4 tile grid");
         // Series S: a 1280x720 scene for a 1920x1080 output is quality.
         let s = |mode: u32| optimal_1440p(mode).map(|[w, h]| [w * 3 / 4, h * 3 / 4]);
         assert_eq!(pick_mode([1280, 720], [1920, 1080], s), Some(abi::DLSS_MAX_QUALITY));

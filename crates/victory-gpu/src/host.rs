@@ -895,11 +895,14 @@ pub(crate) fn made_host() -> Option<&'static Host> {
 /// programs, and keeps a card with little memory from being filled to the point where the
 /// system moves its memory into the PC's.
 ///
-/// Not given: 6,000 MB on an 8 GB card ([`default_budget_cap`]), else the system's budget. A
+/// Not given: 7,000 MB on an 8 GB card ([`default_budget_cap`]), else the system's budget. A
 /// native PC title of the same engine family keeps its pool far under the card
-/// (docs/reference-pc-title.md); here the 6,000 MB cap took the peak in use from 6,701 to
-/// 6,256 MB with no fps lost (3 runs each, RTX 4060 8 GB, 2026-11-29), headroom that keeps the
-/// system from moving card memory into the PC's (the device losses on 16 GB PCs began there).
+/// (docs/reference-pc-title.md). A cap of 6,000 MB took the bench's peak in use from 6,701 to
+/// 6,256 MB with no fps lost (3 runs each, RTX 4060 8 GB, 2026-11-29), but in the open world it
+/// held the texture queue's line too short: roads, faces and signs stayed black while their
+/// textures waited, and without the cap they came with the peak in use only ~200 MB higher
+/// (6,053 MB of the system's 7,188). 7,000 keeps some headroom under the system's budget, where
+/// the device losses on 16 GB PCs began.
 fn vram_budget_cap(system_budget: u64) -> Option<u64> {
     static ASKED: OnceLock<Option<Option<u64>>> = OnceLock::new();
     let asked = *ASKED.get_or_init(|| {
@@ -929,12 +932,13 @@ fn vram_budget_cap(system_budget: u64) -> Option<u64> {
     }
 }
 
-/// The cap for a card the system gives `system_budget` bytes: 6,000 MB when that budget is an
-/// 8 GB card's (6.5 to 7.5 GB; the RTX 4060's is 7,256 MiB), none otherwise (smaller cards have
-/// little to spare, larger ones have the room).
+/// The cap for a card the system gives `system_budget` bytes: 7,000 MB when that budget is an
+/// 8 GB card's (6.5 to 7.5 GB; the RTX 4060's is 7,188 to 7,256 MiB), none otherwise (smaller
+/// cards have little to spare, larger ones have the room). The budget in use is the smaller of
+/// the cap and the system's.
 fn default_budget_cap(system_budget: u64) -> Option<u64> {
     const MIB: u64 = 1 << 20;
-    (6_656 * MIB..=7_680 * MIB).contains(&system_budget).then_some(6_000 * MIB)
+    (6_656 * MIB..=7_680 * MIB).contains(&system_budget).then_some(7_000 * MIB)
 }
 
 #[cfg(test)]
@@ -942,10 +946,11 @@ mod budget_cap_tests {
     use super::default_budget_cap;
 
     #[test]
-    fn an_8_gb_card_is_held_to_6000_mb_and_others_keep_the_system_budget() {
+    fn an_8_gb_card_is_held_to_7000_mb_and_others_keep_the_system_budget() {
         const MIB: u64 = 1 << 20;
-        assert_eq!(default_budget_cap(7_256 * MIB), Some(6_000 * MIB), "RTX 4060 8 GB");
-        assert_eq!(default_budget_cap(7_019 * MIB), Some(6_000 * MIB));
+        assert_eq!(default_budget_cap(7_256 * MIB), Some(7_000 * MIB), "RTX 4060 8 GB");
+        assert_eq!(default_budget_cap(7_188 * MIB), Some(7_000 * MIB));
+        assert_eq!(default_budget_cap(7_019 * MIB), Some(7_000 * MIB), "below the cap: the system's budget is the smaller");
         assert_eq!(default_budget_cap(5_400 * MIB), None, "6 GB card: little to spare");
         assert_eq!(default_budget_cap(10_900 * MIB), None, "12 GB card: room enough");
         assert_eq!(default_budget_cap(14_500 * MIB), None);
@@ -11013,6 +11018,20 @@ impl Host {
                 list.ResourceBarrier(&pre);
                 list.CopyResource(&back, texture);
             }
+            // F8 (`crate::shot::ask_shot`): this frame read back whole for `report\`, in every
+            // build, before the panel, the notice and the menu are drawn on it.
+            let shot = crate::shot::shot_wanted()
+                .then(|| {
+                    if composed {
+                        list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                        let res = crate::shot::read_back(&self.device, list, &back);
+                        list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                        res
+                    } else {
+                        crate::shot::read_back(&self.device, list, texture)
+                    }
+                })
+                .flatten();
             #[cfg(feature = "diagnostics")]
             let capture = crate::capture::wanted(frame)
                 .then(|| {
@@ -11098,6 +11117,17 @@ impl Host {
             }
             #[cfg(not(feature = "diagnostics"))]
             let _ = flown;
+            if let Some((buffer, footprint)) = shot {
+                // A list sent ahead is not waited for: its copy is read once the flights in the
+                // air have landed (one frame waits; a screenshot is rare).
+                if slot.is_some() {
+                    settle_now(WHY_SYNC);
+                }
+                match crate::shot::save_shot(&buffer, &footprint) {
+                    Ok(name) => p.notice.say(format!("Screenshot saved: report/{name}")),
+                    Err(e) => tracing::warn!(error = %e, "F8: screenshot not saved"),
+                }
+            }
             #[cfg(feature = "diagnostics")]
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);

@@ -1965,17 +1965,46 @@ pub(crate) const DYNAMIC: u32 = 1 << 18;
 /// play-1125-0127: 27,000 to 35,000 tables a frame, up to 3,285 of them
 /// refused, with 2,639 indirect draws and dispatches).
 fn dynamic_slots(count: u32, null: u32) -> u32 {
-    static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let most = *MOST.get_or_init(|| {
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
         std::env::var("VICTORY_DYNAMIC_SLOTS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(DYNAMIC << 2)
     });
-    if null < PORTABLE_VIEWS {
+    dynamic_slots_for(count, null, asked)
+}
+
+/// The most dynamic slots on a host view heap capped at [`PORTABLE_VIEWS`]
+/// (NVIDIA: its null slot is 999,999, so every NVIDIA card lands here):
+/// 2^19, which leaves the title at least 475,711.
+const PORTABLE_DYNAMIC_CAP: u32 = DYNAMIC << 1;
+
+/// The dynamic slots of a capped host heap without `VICTORY_DYNAMIC_SLOTS`:
+/// 393,216, leaving the title 606,783 (it asks 1,245,184 and gets 737,855
+/// with [`DYNAMIC`]; no session went past that). With [`DYNAMIC`] the slots
+/// ran out as a new area streamed in (4 of our sessions of 28 Nov: "no free
+/// dynamic descriptor slots"; upstream saw up to 1,900 draws dropped in five
+/// seconds, see-through patches on the character and a ghosted picture).
+/// After trustno1-coder/VIctory-NVIDIA d7c2d8a7. A title slot past the heap
+/// is logged ("title slot past the host heap", in `mirror`).
+const PORTABLE_DYNAMIC_DEFAULT: u32 = DYNAMIC + (DYNAMIC >> 1);
+
+/// [`dynamic_slots`] with the `VICTORY_DYNAMIC_SLOTS` value given (`asked`).
+fn dynamic_slots_for(count: u32, null: u32, asked: Option<u32>) -> u32 {
+    if null == 0 {
         return DYNAMIC;
     }
-    null.saturating_sub(count).min(most).max(DYNAMIC)
+    if null < PORTABLE_VIEWS {
+        let ceiling = PORTABLE_DYNAMIC_CAP.min(null.saturating_sub(1));
+        let floor = DYNAMIC.min(ceiling);
+        return match asked {
+            Some(a) => a.clamp(floor, ceiling),
+            // Room the title leaves is taken too (an even count keeps dynamic
+            // pairs aligned).
+            None => (null.saturating_sub(count) & !1).min(ceiling).max(PORTABLE_DYNAMIC_DEFAULT.min(ceiling)).max(floor),
+        };
+    }
+    null.saturating_sub(count).min(asked.unwrap_or(DYNAMIC << 2)).max(DYNAMIC).min(null.saturating_sub(1))
 }
 
 /// A descriptor heap from `make`, asked for once more when the driver is
@@ -2375,6 +2404,33 @@ impl HostHeap {
         let (due, census) = self.queue(super::queue_site::DUE).due_and_census(frame);
         let (order, known) = if max == 0 { (Vec::new(), Vec::new()) } else { due.ordered(max) };
         (order, known, census)
+    }
+
+    /// Diagnostics: the three slots due longest and not uploaded yet, each with what the queue
+    /// knows of it (frames since its write, looks that found its memory not there, bytes mapped at
+    /// its last upload) and its view: a line every 10 s from the pass, for surfaces that stay
+    /// black (a slot waited 24,654 frames in one session of 2026-11-29).
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn log_oldest_due(&self, frame: u64) {
+        let mut oldest: Vec<(u32, u64, u64, u64)> = {
+            let q = self.queue(super::queue_site::DUE);
+            q.slots
+                .iter()
+                .filter(|(_, w)| w.due <= frame && w.checked.2 == 0)
+                .map(|(&index, w)| (index, frame.saturating_sub(w.written), u64::from(w.looks), w.mapped))
+                .collect()
+        };
+        oldest.sort_unstable_by_key(|&(_, waited, _, _)| std::cmp::Reverse(waited));
+        for (index, waited, looks, mapped) in oldest.into_iter().take(3) {
+            tracing::info!(
+                index,
+                waited,
+                looks,
+                mapped,
+                view = %self.describe_slot(index).unwrap_or_default(),
+                "textures picked by index: a slot due longest"
+            );
+        }
     }
 
     /// The write of the entry the queue holds for title slot `index`, by its
@@ -6838,6 +6894,25 @@ mod tests {
         let mut plain = TextureQueue::default();
         plain.written(40, 1, 0, false);
         assert!(plain.take_out(40));
+    }
+
+    /// NVIDIA's capped heap (null 999,999) gets 393,216 dynamic slots for the
+    /// title's 1,245,184, more when the title leaves room, at most 2^19;
+    /// `VICTORY_DYNAMIC_SLOTS` is kept within that; uncapped hosts as before.
+    #[test]
+    fn dynamic_slots_on_capped_and_uncapped_heaps() {
+        let nvidia = PORTABLE_VIEWS - 1;
+        assert_eq!(dynamic_slots_for(1_245_184, nvidia, None), 393_216);
+        assert_eq!(nvidia - dynamic_slots_for(1_245_184, nvidia, None), 606_783);
+        assert_eq!(dynamic_slots_for(600_000, nvidia, None), 399_998);
+        assert_eq!(dynamic_slots_for(4, nvidia, None), PORTABLE_DYNAMIC_CAP);
+        assert_eq!(dynamic_slots_for(1_245_184, nvidia, Some(DYNAMIC)), DYNAMIC);
+        assert_eq!(dynamic_slots_for(1_245_184, nvidia, Some(900_000)), PORTABLE_DYNAMIC_CAP);
+        assert_eq!(dynamic_slots_for(1_245_184, nvidia, Some(10)), DYNAMIC);
+        let amd = UNCAPPED_VIEWS - 1;
+        assert_eq!(dynamic_slots_for(1_245_184, amd, None), 851_967);
+        assert_eq!(dynamic_slots_for(2_000_000, amd, None), DYNAMIC);
+        assert_eq!(dynamic_slots_for(4, 0, None), DYNAMIC);
     }
 
     #[test]
