@@ -3146,6 +3146,16 @@ impl State {
         for (count, now) in HEAP_TEXTURES_QUEUE.iter().zip(census) {
             count.store(now, Ordering::Relaxed);
         }
+        // The slots due longest, named every 10 s (diagnostics: surfaces that stay black).
+        #[cfg(feature = "diagnostics")]
+        {
+            static NAMED: AtomicU64 = AtomicU64::new(0);
+            let now = crate::host::now_ms();
+            if now.saturating_sub(NAMED.load(Ordering::Relaxed)) >= 10_000 {
+                NAMED.store(now, Ordering::Relaxed);
+                host.log_oldest_due(frame);
+            }
+        }
         // Where the card's memory is, and what the due slots would need
         // (`VICTORY_CARD_ACCOUNTING=1`; a line when the card first has no
         // room, and every five seconds after it).

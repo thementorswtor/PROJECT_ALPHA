@@ -2406,6 +2406,33 @@ impl HostHeap {
         (order, known, census)
     }
 
+    /// Diagnostics: the three slots due longest and not uploaded yet, each with what the queue
+    /// knows of it (frames since its write, looks that found its memory not there, bytes mapped at
+    /// its last upload) and its view: a line every 10 s from the pass, for surfaces that stay
+    /// black (a slot waited 24,654 frames in one session of 2026-11-29).
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn log_oldest_due(&self, frame: u64) {
+        let mut oldest: Vec<(u32, u64, u64, u64)> = {
+            let q = self.queue(super::queue_site::DUE);
+            q.slots
+                .iter()
+                .filter(|(_, w)| w.due <= frame && w.checked.2 == 0)
+                .map(|(&index, w)| (index, frame.saturating_sub(w.written), u64::from(w.looks), w.mapped))
+                .collect()
+        };
+        oldest.sort_unstable_by_key(|&(_, waited, _, _)| std::cmp::Reverse(waited));
+        for (index, waited, looks, mapped) in oldest.into_iter().take(3) {
+            tracing::info!(
+                index,
+                waited,
+                looks,
+                mapped,
+                view = %self.describe_slot(index).unwrap_or_default(),
+                "textures picked by index: a slot due longest"
+            );
+        }
+    }
+
     /// The write of the entry the queue holds for title slot `index`, by its
     /// marks (0: none; [`QueueMarks`]); `None`: not known so (ask the queue).
     pub(crate) fn texture_slot_write(&self, index: u32) -> Option<u64> {
